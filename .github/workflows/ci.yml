@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    name: Svelte UI
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install dependencies
+        working-directory: web
+        run: npm ci
+      - name: Typecheck & build
+        working-directory: web
+        run: npm run check && npm run build
+      - name: Upload web dist
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          retention-days: 1
+
+  backend:
+    name: Go Server & Tests
+    needs: web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+      - name: Download web dist
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+      - name: Check formatting
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "Files need gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
+      - name: Vet & test (race)
+        run: |
+          go vet ./...
+          go test -race ./...
+      - name: Cross-compile binaries
+        run: |
+          GOOS=linux GOARCH=amd64 go build -o /tmp/perchframed-linux-amd64 ./cmd/perchframed
+          GOOS=linux GOARCH=arm64 go build -o /tmp/perchframed-linux-arm64 ./cmd/perchframed
+          GOOS=freebsd GOARCH=amd64 go build -o /tmp/perchframed-freebsd-amd64 ./cmd/perchframed
+
+  android-apk:
+    name: Android Kiosk APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Build APK
+        working-directory: android
+        run: bash build-apk.sh
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: perchframe-kiosk-apk
+          path: android/build/perchframe-kiosk.apk
+          retention-days: 14
