@@ -1,0 +1,203 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/ahze/perchframe/internal/auth"
+	"github.com/ahze/perchframe/internal/wallpanel"
+)
+
+func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
+	if s.auth.IsAdminRequest(r) {
+		return true
+	}
+	writeJSON(w, http.StatusUnauthorized, map[string]any{
+		"error":         "Admin passcode required",
+		"auth_required": true,
+	})
+	return false
+}
+
+func (s *Server) handleAuthUnlock(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !requireSameOriginWrite(w, r) {
+		return
+	}
+	var body struct {
+		PIN string `json:"pin"`
+	}
+	if err := decodeJSON(w, r, &body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	if err := s.auth.Verify(body.PIN); err != nil {
+		code := http.StatusUnauthorized
+		if errors.Is(err, auth.ErrRateLimited) {
+			code = http.StatusTooManyRequests
+		}
+		writeJSON(w, code, map[string]string{"error": err.Error()})
+		return
+	}
+	s.auth.IssueCookie(w)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":             true,
+		"admin_unlocked": true,
+	})
+}
+
+func (s *Server) handleAuthLock(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !requireSameOriginWrite(w, r) {
+		return
+	}
+	s.auth.ClearCookie(w)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleAuthPIN(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !requireSameOriginWrite(w, r) {
+		return
+	}
+	if !s.requireAdmin(w, r) {
+		return
+	}
+	if s.auth.EnvManaged() {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Admin passcode is managed by environment variable"})
+		return
+	}
+	var body struct {
+		PIN string `json:"pin"`
+	}
+	if err := decodeJSON(w, r, &body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	pin := strings.TrimSpace(body.PIN)
+	if pin != "" && len(pin) < 4 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Passcode must be at least 4 characters"})
+		return
+	}
+	if err := s.auth.SetPIN(pin); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if pin != "" {
+		s.auth.IssueCookie(w)
+	} else {
+		s.auth.ClearCookie(w)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":             true,
+		"has_pin":        s.auth.Enabled(),
+		"admin_unlocked": true,
+	})
+}
+
+func (s *Server) handleWallPanelControl(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !requireSameOriginWrite(w, r) {
+		return
+	}
+	if !s.requireAdmin(w, r) {
+		return
+	}
+	var body struct {
+		FrameID string `json:"frame_id"`
+		Action  string `json:"action"` // "brightness" | "screen_off" | "wake" | "volume" | "reload"
+		Value   int    `json:"value"`
+	}
+	if err := decodeJSON(w, r, &body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	switch body.Action {
+	case "brightness", "screen_off", "wake", "volume", "reload":
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown action"})
+		return
+	}
+
+	fp := s.getFrame(body.FrameID)
+	// Always broadcast over SSE so frames running the PerchFrame Android Kiosk App receive commands directly.
+	s.broadcastTo(fp.ID, "frame_command", map[string]any{
+		"action": body.Action,
+		"value":  body.Value,
+	})
+
+	if fp.WallPanelURL != "" {
+		wp := wallpanel.NewClient(fp.WallPanelURL)
+		var err error
+		switch body.Action {
+		case "brightness":
+			err = wp.SetBrightness(r.Context(), body.Value)
+		case "screen_off":
+			err = wp.ScreenOff(r.Context())
+		case "wake":
+			err = wp.Wake(r.Context())
+		case "volume":
+			err = wp.SetVolume(r.Context(), body.Value)
+		case "reload":
+			err = wp.Reload(r.Context())
+		default:
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown action"})
+			return
+		}
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "action": body.Action, "value": body.Value})
+}
+
+func redactKioskURL(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		return s
+	}
+	q := u.Query()
+	if q.Has("password") {
+		q.Set("password", "••••")
+		u.RawQuery = q.Encode()
+		return u.String()
+	}
+	return s
+}
+
+func redactSettingsForPublic(st UISettings) UISettings {
+	st.IngestToken = ""
+	if st.AlertWebhookURL != "" {
+		st.AlertWebhookURL = "configured"
+	}
+	st.WallPanelURL = redactKioskURL(st.WallPanelURL)
+	return st
+}
+
+func redactFramesForPublic(frames []FrameProfile) []FrameProfile {
+	out := make([]FrameProfile, len(frames))
+	for i, f := range frames {
+		f.WallPanelURL = redactKioskURL(f.WallPanelURL)
+		out[i] = f
+	}
+	return out
+}

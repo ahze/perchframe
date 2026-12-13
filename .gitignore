@@ -1,0 +1,9 @@
+perchframed
+birdframed
+data/
+web/node_modules/
+web/dist/*
+!web/dist/.keep
+android/build/
+android/.keystore/
+.DS_Store

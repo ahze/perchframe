@@ -1,0 +1,660 @@
+<script lang="ts">
+  import { onDestroy } from 'svelte';
+  import type { CritterMode, Detection, FrameProfile, MediaStyle, PropsMode, SpeciesSummary, WeatherInfo } from '../types';
+  import { detectionAction, sendFrameCommand } from '../api';
+  import PaperBird from './PaperBird.svelte';
+
+  interface Props {
+    species: SpeciesSummary | null;
+    detections: Detection[];
+    hasPin: boolean;
+    hasAudio?: boolean;
+    mediaStyle?: MediaStyle;
+    propsMode?: PropsMode;
+    critterMode?: CritterMode;
+    weather?: WeatherInfo;
+    localHour?: number;
+    frames?: FrameProfile[];
+    currentFrameId?: string;
+    playingUrl: string;
+    isPlaying: boolean;
+    onPlay: (url: string) => void;
+    onClose: () => void;
+    onMutated: () => void;
+  }
+
+  let {
+    species,
+    detections,
+    hasPin,
+    hasAudio = true,
+    mediaStyle = 'photo',
+    propsMode = 'fun',
+    critterMode = 'badge',
+    weather,
+    localHour,
+    frames = [],
+    currentFrameId = 'default',
+    playingUrl,
+    isPlaying,
+    onPlay,
+    onClose,
+    onMutated
+  }: Props = $props();
+
+  let busyId = $state<number | null>(null);
+  let feedback = $state('');
+  let feedbackError = $state(false);
+  let feedbackTimer: ReturnType<typeof setTimeout> | null = null;
+  let pinInput = $state('');
+  let localVerdicts = $state<Record<number, string>>({});
+  let pushLabel = $state('');
+  let pushTimer: ReturnType<typeof setTimeout> | null = null;
+
+  let otherFrames = $derived(frames.filter((f) => f.id !== currentFrameId));
+  let targetFrame = $derived(
+    otherFrames.find((f) => f.online) ?? otherFrames[0] ?? null
+  );
+
+  let lastSpeciesKey = '';
+  $effect(() => {
+    const key = species?.common_name ?? '';
+    if (key !== lastSpeciesKey) {
+      lastSpeciesKey = key;
+      localVerdicts = {};
+      pinInput = '';
+      feedback = '';
+      feedbackError = false;
+      pushLabel = '';
+      if (feedbackTimer) {
+        clearTimeout(feedbackTimer);
+        feedbackTimer = null;
+      }
+    }
+  });
+
+  onDestroy(() => {
+    if (feedbackTimer) clearTimeout(feedbackTimer);
+    if (pushTimer) clearTimeout(pushTimer);
+  });
+
+  async function showOnFrame(frameId: string) {
+    if (!species || !frameId) return;
+    try {
+      if (frameId === '__all__') {
+        const targets = otherFrames.filter((f) => f.online);
+        const list = targets.length > 0 ? targets : otherFrames;
+        await Promise.all(list.map((f) => sendFrameCommand(f.id, 'show_bird', undefined, species!.common_name)));
+        pushLabel = `Sent to ${list.length} frames ✓`;
+      } else {
+        const tf = otherFrames.find((f) => f.id === frameId);
+        await sendFrameCommand(frameId, 'show_bird', undefined, species.common_name);
+        pushLabel = `Sent to ${tf?.name ?? frameId} ✓`;
+      }
+      if (pushTimer) clearTimeout(pushTimer);
+      pushTimer = setTimeout(() => (pushLabel = ''), 2400);
+    } catch {
+      setStatus('Failed to send to frame', true);
+    }
+  }
+
+  function handleWindowKey(e: KeyboardEvent) {
+    if (species && e.key === 'Escape') {
+      onClose();
+    }
+  }
+
+  let clips = $derived(
+    species ? detections.filter((d) => d.common_name.toLowerCase() === species.common_name.toLowerCase()).slice(0, 14) : []
+  );
+
+  interface ClipGroup {
+    date: string;
+    label: string;
+    items: Detection[];
+  }
+
+  function formatDateHeading(isoDate: string): string {
+    if (!isoDate) return 'Recent';
+    const now = new Date();
+    const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const yest = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    const yestIso = `${yest.getFullYear()}-${String(yest.getMonth() + 1).padStart(2, '0')}-${String(yest.getDate()).padStart(2, '0')}`;
+    const [y, m, d] = isoDate.split('-').map(Number);
+    const dtObj = y && m && d ? new Date(y, m - 1, d) : null;
+    const shortStr = dtObj ? dtObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : isoDate;
+    if (isoDate === todayIso) return `Today · ${shortStr}`;
+    if (isoDate === yestIso) return `Yesterday · ${shortStr}`;
+    return dtObj ? dtObj.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) : isoDate;
+  }
+
+  let clipGroups = $derived.by<ClipGroup[]>(() => {
+    const groups: ClipGroup[] = [];
+    for (const clip of clips) {
+      const key = clip.date || 'unknown';
+      const last = groups[groups.length - 1];
+      if (last && last.date === key) {
+        last.items.push(clip);
+      } else {
+        groups.push({ date: key, label: formatDateHeading(clip.date), items: [clip] });
+      }
+    }
+    return groups;
+  });
+
+  function effectiveVerdict(clip: Detection): string {
+    return localVerdicts[clip.id] ?? clip.verified ?? '';
+  }
+
+  function setStatus(msg: string, isError = false) {
+    feedback = msg;
+    feedbackError = isError;
+    if (feedbackTimer) clearTimeout(feedbackTimer);
+    if (msg) {
+      feedbackTimer = setTimeout(() => {
+        feedback = '';
+        feedbackError = false;
+      }, 2600);
+    }
+  }
+
+  async function runAction(det: Detection, action: 'verify' | 'dismiss') {
+    if (busyId !== null) return;
+    if (hasPin && !pinInput.trim()) {
+      setStatus('Enter PIN first', true);
+      return;
+    }
+    const prev = effectiveVerdict(det);
+    const next = action === 'verify' ? 'correct' : 'false_positive';
+    // Optimistic update for instant tactile response
+    localVerdicts = { ...localVerdicts, [det.id]: next };
+    busyId = det.id;
+    setStatus(action === 'verify' ? 'Confirmed' : 'Marked false positive');
+    try {
+      await detectionAction(det.id, action, pinInput.trim() || undefined);
+      onMutated();
+    } catch (e) {
+      localVerdicts = { ...localVerdicts, [det.id]: prev };
+      setStatus(e instanceof Error ? e.message : 'Action failed', true);
+    } finally {
+      busyId = null;
+    }
+  }
+</script>
+
+<svelte:window onkeydown={handleWindowKey} />
+
+{#if species}
+  <div class="backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && onClose()}>
+    <div class="card" role="dialog" aria-modal="true" aria-labelledby="species-modal-title">
+      <div class="media-pane" class:paper={mediaStyle === 'paperbirb'} class:plate={mediaStyle === 'illustrated'}>
+        {#if mediaStyle === 'paperbirb'}
+          <div class="paper-pad">
+            <PaperBird
+              src={species.photo_url}
+              alt={species.common_name}
+              speciesName={species.common_name}
+              {propsMode}
+              {weather}
+              {localHour}
+            />
+          </div>
+        {:else}
+          <img
+            class="photo"
+            class:contain={mediaStyle === 'illustrated' || mediaStyle === 'classic'}
+            src={species.photo_url}
+            alt={species.common_name}
+          />
+        {/if}
+      </div>
+      <div class="right">
+        <div class="top-row">
+          <div>
+            <h2 id="species-modal-title">{species.common_name}</h2>
+            <div class="sci">{species.scientific_name}</div>
+          </div>
+          <button class="close" onclick={onClose} aria-label="Close">✕</button>
+        </div>
+
+        <div class="badges">
+          {#if species.is_life_bird}
+            <span class="meta-tag gold">★ New Life Bird!</span>
+          {:else if species.is_rare}
+            <span class="meta-tag rare">✦ Uncommon Visitor</span>
+          {/if}
+          {#if species.is_critter && critterMode !== 'show'}
+            <span class="meta-tag critter">🐾 Yard Critter</span>
+          {/if}
+          <span class="meta-tag emerald">{species.count} {species.count === 1 ? 'visit' : 'visits'}</span>
+          <span class="meta-tag surface">Peak {species.max_confidence}%</span>
+          {#if otherFrames.length === 1 && targetFrame}
+            <button type="button" class="action-btn push-frame-btn" onclick={() => showOnFrame(targetFrame.id)}>
+              {pushLabel || `Show on ${targetFrame.name}`}
+            </button>
+          {:else if otherFrames.length > 1}
+            <select
+              class="push-frame-sel"
+              aria-label="Show this bird on another frame"
+              value=""
+              onchange={(e) => {
+                const sel = e.currentTarget as HTMLSelectElement;
+                if (sel.value) void showOnFrame(sel.value);
+                sel.value = '';
+              }}
+            >
+              <option value="">{pushLabel || 'Show on frame...'}</option>
+              <option value="__all__">All Live Frames</option>
+              {#each otherFrames as f (f.id)}
+                <option value={f.id}>{f.online ? '● ' : '○ '}{f.name}</option>
+              {/each}
+            </select>
+          {/if}
+        </div>
+
+        {#if species.blurb}
+          <p class="blurb">{species.blurb}</p>
+        {/if}
+
+        {#if hasPin}
+          <div class="pin-row">
+            <label for="pinField">Edit PIN:</label>
+            <input id="pinField" type="password" inputmode="numeric" maxlength="8" bind:value={pinInput} placeholder="PIN" />
+          </div>
+        {/if}
+
+        <div class="clips-hdr-row">
+          <div class="clips-hdr">{hasAudio ? 'Recorded Calls' : 'Recent Detections'}</div>
+          <div class="feedback" class:error={feedbackError}>{feedback}</div>
+        </div>
+        <div class="clips">
+          {#each clipGroups as group (group.date)}
+            <div class="date-group">
+              <div class="date-hdr">
+                <span>{group.label}</span>
+                <span class="date-cnt">{group.items.length}</span>
+              </div>
+              <div class="date-rows">
+                {#each group.items as clip (clip.id)}
+                  {@const verdict = effectiveVerdict(clip)}
+                  <div class="clip-row">
+                    {#if hasAudio}
+                      <button
+                        class="clip-play"
+                        onclick={() => clip.audio_url && onPlay(clip.audio_url)}
+                      >
+                        <span>{playingUrl === clip.audio_url && isPlaying ? '❚❚' : '▶'}</span>
+                        <strong>{clip.time}</strong>
+                        <span class="clip-src">{clip.source} · {clip.confidence}%</span>
+                      </button>
+                    {:else}
+                      <div class="clip-play muted-row">
+                        <strong>{clip.time}</strong>
+                        <span class="clip-src">{clip.source} · {clip.confidence}%</span>
+                      </div>
+                    {/if}
+                    <div class="clip-actions">
+                      <button
+                        type="button"
+                        class="mini ok"
+                        class:active={verdict === 'correct' || verdict === 'confirmed'}
+                        disabled={busyId === clip.id}
+                        title="Confirm detection"
+                        onclick={() => runAction(clip, 'verify')}
+                      >
+                        ✓
+                      </button>
+                      <button
+                        type="button"
+                        class="mini del"
+                        class:active={verdict === 'false_positive'}
+                        disabled={busyId === clip.id}
+                        title="Mark false positive"
+                        onclick={() => runAction(clip, 'dismiss')}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  </div>
+                {/each}
+              </div>
+            </div>
+          {:else}
+            <div class="empty">No recent clips in this range.</div>
+          {/each}
+        </div>
+      </div>
+    </div>
+  </div>
+{/if}
+
+<style>
+  .backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgba(5, 8, 9, 0.78);
+    backdrop-filter: blur(14px);
+    z-index: 80;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 26px;
+  }
+
+  .card {
+    width: 100%;
+    max-width: 940px;
+    height: min(670px, 88vh);
+    max-height: 88vh;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 26px;
+    overflow: hidden;
+    display: grid;
+    grid-template-columns: 1.02fr 1fr;
+    grid-template-rows: minmax(0, 1fr);
+    box-shadow: 0 30px 90px rgba(0, 0, 0, 0.65);
+  }
+
+  .media-pane {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    background: var(--surface-2);
+    overflow: hidden;
+  }
+
+  .media-pane.paper {
+    background: radial-gradient(circle at 50% 45%, #243832 0%, #121a18 80%);
+  }
+
+  :global(body.theme-paper) .media-pane.paper {
+    background: radial-gradient(circle at 50% 45%, #f5f0e5 0%, #e4decb 80%);
+  }
+
+  .media-pane.plate {
+    background: #f5efe2;
+  }
+
+  .paper-pad {
+    position: absolute;
+    inset: 20px;
+  }
+
+  .photo {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 25%;
+    display: block;
+  }
+
+  .photo.contain {
+    inset: 12px;
+    width: calc(100% - 24px);
+    height: calc(100% - 24px);
+    object-fit: contain;
+    object-position: center;
+  }
+
+  .push-frame-btn,
+  .push-frame-sel {
+    padding: 5px 12px;
+    font-size: 12px;
+    font-weight: 700;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+    cursor: pointer;
+  }
+
+  .right {
+    padding: 22px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+    overflow-y: auto;
+  }
+
+  .top-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  h2 {
+    margin: 0;
+    font-family: var(--serif);
+    font-size: 30px;
+    line-height: 1.1;
+  }
+
+  .sci {
+    font-family: var(--serif);
+    font-style: italic;
+    font-size: 16px;
+    color: var(--muted);
+    margin-top: 2px;
+  }
+
+  .close {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+    font-size: 16px;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+  }
+
+  .blurb {
+    margin: 2px 0;
+    font-size: 14px;
+    line-height: 1.52;
+    color: var(--muted);
+  }
+
+  .pin-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--muted);
+  }
+
+  .pin-row input {
+    width: 96px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+    font-size: 14px;
+  }
+
+  .clips-hdr-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    min-height: 20px;
+    margin-top: 4px;
+  }
+
+  .feedback {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--accent);
+  }
+
+  .feedback.error {
+    color: var(--danger);
+  }
+
+  .clips-hdr {
+    font-size: 11px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--accent);
+  }
+
+  .clips {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .date-group {
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--surface-2);
+    overflow: hidden;
+  }
+
+  .date-hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 12px;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--muted);
+    border-bottom: 1px solid var(--border);
+    background: rgba(128, 128, 128, 0.06);
+  }
+
+  .date-cnt {
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+  }
+
+  .date-rows {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .clip-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 10px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .clip-row:last-child {
+    border-bottom: none;
+  }
+
+  .clip-play {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    border: none;
+    background: transparent;
+    color: var(--text);
+    font-size: 14px;
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .clip-play.muted-row {
+    cursor: default;
+  }
+
+  .clip-src {
+    color: var(--muted);
+    font-size: 13px;
+  }
+
+  .clip-actions {
+    display: flex;
+    gap: 10px;
+    flex-shrink: 0;
+  }
+
+  .mini {
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    font-weight: 800;
+    cursor: pointer;
+    font-size: 16px;
+    transition: transform 0.1s ease, background 0.15s ease, color 0.15s ease;
+  }
+
+  .mini:active {
+    transform: scale(0.9);
+  }
+
+  .mini.ok {
+    background: rgba(74, 222, 128, 0.16);
+    color: var(--accent);
+    border-color: rgba(74, 222, 128, 0.45);
+  }
+
+  .mini.ok.active {
+    background: var(--accent);
+    color: var(--accent-ink);
+    border-color: var(--accent);
+  }
+
+  .mini.del {
+    background: rgba(248, 113, 113, 0.14);
+    color: var(--danger);
+    border-color: rgba(248, 113, 113, 0.45);
+  }
+
+  .mini.del.active {
+    background: var(--danger);
+    color: #fff;
+    border-color: var(--danger);
+  }
+
+  .empty {
+    font-size: 13px;
+    color: var(--muted);
+  }
+
+  @media (max-width: 780px) {
+    .backdrop {
+      padding: 12px;
+      align-items: flex-end;
+    }
+
+    .card {
+      grid-template-columns: 1fr;
+      grid-template-rows: auto;
+      height: auto;
+      max-height: 90vh;
+      overflow-y: auto;
+    }
+
+    .media-pane {
+      min-height: 0;
+      height: 220px;
+    }
+
+    .right {
+      padding: 16px;
+      overflow-y: visible;
+    }
+  }
+</style>

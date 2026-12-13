@@ -1,0 +1,411 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"io/fs"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/ahze/perchframe/internal/auth"
+	"github.com/ahze/perchframe/internal/birdnet"
+	"github.com/ahze/perchframe/internal/config"
+	"github.com/ahze/perchframe/internal/frigate"
+	"github.com/ahze/perchframe/internal/ingest"
+	"github.com/ahze/perchframe/internal/media"
+	"github.com/ahze/perchframe/internal/notify"
+	"github.com/ahze/perchframe/internal/wallpanel"
+	"github.com/ahze/perchframe/internal/weather"
+)
+
+// Server wires BirdNET-Go, media cache, weather, WallPanel, SSE fan-out, and embedded UI.
+type Server struct {
+	cfg          config.Config
+	birdnet      *birdnet.Client
+	media        *media.Store
+	weather      *weather.Client
+	wallpanel    *wallpanel.Client
+	ingest       *ingest.Store
+	frigate      *frigate.Client
+	notifier     *notify.Dispatcher
+	auth         *auth.Manager
+	uiFS         fs.FS
+	settingsPath string
+	framesDir    string
+
+	mu            sync.RWMutex
+	settings      UISettings
+	frames        map[string]FrameProfile
+	location      birdnet.Location
+	lifeListCount map[string]int // lower common_name -> all-time count
+	lifeListReady bool
+	lastNightMode map[string]bool
+
+	// Lock ordering: always acquire s.mu before s.hubMu, never the reverse.
+	hubMu   sync.Mutex
+	clients map[*sseClient]struct{}
+}
+
+// NewServer creates a PerchFrame HTTP API + UI server.
+func NewServer(cfg config.Config, bn *birdnet.Client, ms *media.Store, wc *weather.Client, wp *wallpanel.Client, uiFS fs.FS) *Server {
+	s := &Server{
+		cfg:           cfg,
+		birdnet:       bn,
+		media:         ms,
+		weather:       wc,
+		wallpanel:     wp,
+		ingest:        ingest.NewStore(cfg.DataDir),
+		frigate:       frigate.NewClient(),
+		notifier:      notify.NewDispatcher(),
+		auth:          auth.NewManager(cfg.DataDir, cfg.EditPIN),
+		uiFS:          uiFS,
+		settingsPath:  filepath.Join(cfg.DataDir, "settings.json"),
+		framesDir:     filepath.Join(cfg.DataDir, "frames"),
+		frames:        make(map[string]FrameProfile),
+		lifeListCount: make(map[string]int),
+		lastNightMode: make(map[string]bool),
+		clients:       make(map[*sseClient]struct{}),
+		settings: UISettings{
+			SetupCompleted:  false,
+			Title:           cfg.Title,
+			BirdNETURL:      cfg.BirdNETURL,
+			Go2RTCURL:       cfg.Go2RTCURL,
+			WallPanelURL:    cfg.WallPanelURL,
+			Theme:           "dark",
+			MediaStyle:      media.StylePhoto,
+			RotateSec:       20,
+			NightMode:       "sun",
+			NightStart:      21,
+			NightEnd:        6,
+			Chime:           false,
+			FrigateURL:      cfg.FrigateURL,
+			FrigateCameras:  cfg.FrigateCameras,
+			IngestToken:     cfg.IngestToken,
+			AlertWebhookURL: cfg.AlertWebhookURL,
+			AlertOnLifeBird: true,
+			AlertOnRare:     true,
+		},
+	}
+	if raw, err := os.ReadFile(s.settingsPath); err == nil {
+		_ = json.Unmarshal(raw, &s.settings)
+		s.normalizeSettings()
+		s.applyConnectionSettings()
+	}
+	s.loadFrames()
+	return s
+}
+
+func atomicWriteFile(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Chmod(tmpName, 0o600); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return os.Rename(tmpName, path)
+}
+
+func (s *Server) nowInLocation(loc birdnet.Location) time.Time {
+	now := time.Now()
+	tz := strings.TrimSpace(loc.Timezone)
+	if tz != "" && tz != "Local" {
+		if l, err := time.LoadLocation(tz); err == nil {
+			return now.In(l)
+		}
+	}
+	return now
+}
+
+func (s *Server) StartBackground(ctx context.Context) {
+	// Initial location + life list warm-up
+	go func() {
+		if loc, err := s.birdnet.FetchLocation(ctx); err == nil {
+			s.mu.Lock()
+			s.location = loc
+			s.mu.Unlock()
+		}
+		s.refreshLifeList(ctx)
+	}()
+
+	// Upstream BirdNET-Go SSE subscriber -> fan out to all connected frames + optional alerts
+	go s.birdnet.SubscribeDetections(ctx, func(det birdnet.Detection) {
+		s.mu.RLock()
+		style := s.frames["default"].MediaStyle
+		s.mu.RUnlock()
+
+		det.PhotoURL = media.PhotoURL(det.CommonName, det.ScientificName, style)
+		s.recordAndBroadcastDetection(det)
+	})
+
+	// Optional Frigate NVR bird event poller
+	go s.frigateLoop(ctx)
+
+	// Kiosk (WallPanel / Fully Kiosk) night brightness scheduler
+	go s.nightLoop(ctx)
+}
+
+func (s *Server) nightLoop(ctx context.Context) {
+	ticker := time.NewTicker(1 * time.Minute)
+	defer ticker.Stop()
+	for {
+		s.applyWallPanelBrightness(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (s *Server) applyWallPanelBrightness(ctx context.Context) {
+	s.mu.RLock()
+	loc := s.location
+	hour := s.nowInLocation(loc).Hour()
+	framesCopy := make([]FrameProfile, 0, len(s.frames))
+	for _, fp := range s.frames {
+		if fp.WallPanelURL != "" {
+			framesCopy = append(framesCopy, fp)
+		}
+	}
+	s.mu.RUnlock()
+
+	var sunWeather weather.Info
+	var fetchedSun bool
+	type target struct {
+		id      string
+		wpURL   string
+		isNight bool
+	}
+	var updates []target
+	s.mu.RLock()
+	for _, fp := range framesCopy {
+		var isNight bool
+		switch fp.NightMode {
+		case "off":
+			isNight = false
+		case "sun":
+			if !fetchedSun && (loc.Latitude != 0 || loc.Longitude != 0) {
+				s.mu.RUnlock()
+				sunWeather = s.weather.Get(ctx, loc.Latitude, loc.Longitude)
+				fetchedSun = true
+				s.mu.RLock()
+			}
+			if sunWeather.Available {
+				isNight = isNightBySun(s.nowInLocation(loc), sunWeather, fp.SunsetOffsetMin, fp.SunriseOffsetMin)
+			} else {
+				isNight = inNightWindow(hour, 21, 6)
+			}
+		default:
+			isNight = inNightWindow(hour, fp.NightStart, fp.NightEnd)
+		}
+		if prev, ok := s.lastNightMode[fp.ID]; ok && prev == isNight {
+			continue
+		}
+		updates = append(updates, target{id: fp.ID, wpURL: fp.WallPanelURL, isNight: isNight})
+	}
+	s.mu.RUnlock()
+
+	for _, u := range updates {
+		wp := wallpanel.NewClient(u.wpURL)
+		var err error
+		if u.isNight {
+			err = wp.SetBrightness(ctx, 12)
+		} else {
+			_ = wp.Wake(ctx)
+			err = wp.SetBrightness(ctx, 210)
+		}
+		if err == nil {
+			s.mu.Lock()
+			s.lastNightMode[u.id] = u.isNight
+			s.mu.Unlock()
+		}
+	}
+}
+
+func inNightWindow(hour, start, end int) bool {
+	if start == end {
+		return false
+	}
+	if start > end {
+		return hour >= start || hour < end
+	}
+	return hour >= start && hour < end
+}
+
+func parseClockMinutes(s string) (int, bool) {
+	t, err := time.Parse("3:04 PM", strings.TrimSpace(s))
+	if err != nil {
+		t, err = time.Parse("15:04", strings.TrimSpace(s))
+		if err != nil {
+			return 0, false
+		}
+	}
+	return t.Hour()*60 + t.Minute(), true
+}
+
+func isNightBySun(now time.Time, w weather.Info, sunsetOffMin, sunriseOffMin int) bool {
+	if sunsetOffMin == 0 && sunriseOffMin == 0 {
+		return !w.IsDay
+	}
+	sr, ok1 := parseClockMinutes(w.Sunrise)
+	ss, ok2 := parseClockMinutes(w.Sunset)
+	if !ok1 || !ok2 {
+		return !w.IsDay
+	}
+	start := ((ss+sunsetOffMin)%1440 + 1440) % 1440
+	end := ((sr+sunriseOffMin)%1440 + 1440) % 1440
+	cur := now.Hour()*60 + now.Minute()
+	if start == end {
+		return false
+	}
+	if start > end {
+		return cur >= start || cur < end
+	}
+	return cur >= start && cur < end
+}
+
+func (s *Server) refreshLifeList(ctx context.Context) []birdnet.SpeciesSummary {
+	list, err := s.birdnet.FetchSpeciesSummary(ctx)
+	if err != nil {
+		return nil
+	}
+	s.mu.Lock()
+	for _, sp := range list {
+		s.lifeListCount[strings.ToLower(strings.TrimSpace(sp.CommonName))] = sp.Count
+	}
+	s.lifeListReady = true
+	s.mu.Unlock()
+	return list
+}
+
+// Handler returns the root HTTP mux.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", s.handleHealth)
+	mux.HandleFunc("/api/health", s.handleHealth)
+	mux.HandleFunc("/api/probe", s.handleProbe)
+	mux.HandleFunc("/api/state", s.handleState)
+	mux.HandleFunc("/api/events", s.handleEvents)
+	mux.HandleFunc("/api/photo/", s.handlePhoto)
+	mux.HandleFunc("/api/paperbirb/catalog", s.handlePaperBIRBCatalog)
+	mux.HandleFunc("/api/paperbirb/prop/", s.handlePaperBIRBProp)
+	mux.HandleFunc("/api/paperplume/catalog", s.handlePaperBIRBCatalog)
+	mux.HandleFunc("/api/paperplume/prop/", s.handlePaperBIRBProp)
+	mux.HandleFunc("/api/classic/perches", s.handleClassicPerches)
+	mux.HandleFunc("/api/classic/perch/", s.handleClassicPerch)
+	mux.HandleFunc("/api/export/ebird.csv", s.handleExportEBird)
+	mux.HandleFunc("/api/render.png", s.handleRenderPNG)
+	mux.HandleFunc("/api/summary", s.handleSummary)
+	mux.HandleFunc("/api/ingest", s.handleIngest)
+	mux.HandleFunc("/api/ingest/snapshot/", s.handleIngestSnapshot)
+	mux.HandleFunc("/api/notify/test", s.handleNotifyTest)
+	mux.HandleFunc("/api/audio/", s.handleAudio)
+	mux.HandleFunc("/api/detections/", s.handleDetectionAction)
+	mux.HandleFunc("/api/settings", s.handleSettings)
+	mux.HandleFunc("/api/frames", s.handleFrames)
+	mux.HandleFunc("/api/frames/", s.handleFrameByID)
+	mux.HandleFunc("/api/wallpanel/brightness", s.handleWallPanelBrightness)
+	mux.HandleFunc("/api/wallpanel/control", s.handleWallPanelControl)
+	mux.HandleFunc("/api/auth/unlock", s.handleAuthUnlock)
+	mux.HandleFunc("/api/auth/lock", s.handleAuthLock)
+	mux.HandleFunc("/api/auth/pin", s.handleAuthPIN)
+	mux.Handle("/", s.spaHandler())
+	return mux
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "version": "1.0.0"})
+}
+
+func requireSameOriginWrite(w http.ResponseWriter, r *http.Request) bool {
+	if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs == "cross-site" {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "cross-site request blocked"})
+		return false
+	}
+	if orig := strings.TrimSpace(r.Header.Get("Origin")); orig != "" {
+		if u, err := url.Parse(orig); err != nil || !strings.EqualFold(u.Host, r.Host) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "origin mismatch"})
+			return false
+		}
+	}
+	if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch {
+		ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
+		if !strings.HasPrefix(ct, "application/json") {
+			writeJSON(w, http.StatusUnsupportedMediaType, map[string]string{"error": "application/json required"})
+			return false
+		}
+	}
+	return true
+}
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, 64*1024)
+	return json.NewDecoder(r.Body).Decode(dst)
+}
+
+func (s *Server) spaHandler() http.Handler {
+	fileServer := http.FileServer(http.FS(s.uiFS))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+			return
+		}
+		p := strings.TrimPrefix(r.URL.Path, "/")
+		if p == "" {
+			p = "index.html"
+		}
+		if f, err := s.uiFS.Open(p); err == nil {
+			_ = f.Close()
+			if strings.HasPrefix(p, "assets/") {
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			} else {
+				w.Header().Set("Cache-Control", "no-store")
+			}
+			fileServer.ServeHTTP(w, r)
+			return
+		}
+		// Never serve index.html for missing hashed assets
+		if strings.HasPrefix(p, "assets/") {
+			http.NotFound(w, r)
+			return
+		}
+		// Fallback to index.html for SPA routes
+		raw, err := fs.ReadFile(s.uiFS, "index.html")
+		if err != nil {
+			log.Printf("missing embedded index.html: %v", err)
+			http.Error(w, "UI not built", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(raw)
+	})
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}

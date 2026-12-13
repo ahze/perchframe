@@ -1,0 +1,38 @@
+#!/bin/sh
+# PROVIDE: perchframe
+# REQUIRE: NETWORKING DAEMON birdnet_go
+# KEYWORD: shutdown
+
+. /etc/rc.subr
+
+name="perchframe"
+rcvar="perchframe_enable"
+
+load_rc_config $name
+
+: ${perchframe_enable:="NO"}
+: ${perchframe_user:="birdnet"}
+: ${perchframe_listen:=":8082"}
+: ${perchframe_birdnet_url:="http://127.0.0.1:8080"}
+: ${perchframe_go2rtc_url:="http://127.0.0.1:1984"}
+: ${perchframe_data_dir:="/var/db/perchframe"}
+: ${perchframe_title:="Backyard Birds"}
+: ${perchframe_wallpanel_url:=""}
+
+pidfile="/var/run/${name}/${name}.pid"
+command="/usr/sbin/daemon"
+command_args="-f -r -R 3 -P ${pidfile} -t ${name} -T ${name} /usr/local/bin/perchframed"
+
+start_precmd="${name}_prestart"
+
+perchframe_prestart() {
+	install -d -o "${perchframe_user}" -m 0755 "/var/run/${name}" "${perchframe_data_dir}"
+	export PERCHFRAME_LISTEN="${perchframe_listen}"
+	export PERCHFRAME_BIRDNET_URL="${perchframe_birdnet_url}"
+	export PERCHFRAME_GO2RTC_URL="${perchframe_go2rtc_url}"
+	export PERCHFRAME_DATA_DIR="${perchframe_data_dir}"
+	export PERCHFRAME_TITLE="${perchframe_title}"
+	export PERCHFRAME_WALLPANEL_URL="${perchframe_wallpanel_url}"
+}
+
+run_rc_command "$1"

@@ -1,0 +1,214 @@
+:root {
+  --bg: #0c0f10;
+  --surface: #14191b;
+  --surface-2: #1c2326;
+  --border: rgba(255, 255, 255, 0.09);
+  --text: #f3f1ec;
+  --muted: #9aa5a0;
+  --accent: #4ade80;
+  --accent-ink: #062111;
+  --gold: #f5c451;
+  --danger: #f87171;
+  --glass: rgba(14, 18, 20, 0.7);
+  --glass-border: rgba(255, 255, 255, 0.14);
+  --serif: Georgia, "Iowan Old Style", "Palatino Linotype", "Book Antiqua", serif;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
+}
+
+body.theme-paper {
+  --bg: #f4efe6;
+  --surface: #fbf8f2;
+  --surface-2: #ece5d8;
+  --border: rgba(26, 46, 36, 0.12);
+  --text: #18251e;
+  --muted: #5a6a60;
+  --accent: #1f6f4a;
+  --accent-ink: #ffffff;
+  --gold: #b8740e;
+  --danger: #c0392b;
+  --glass: rgba(251, 248, 242, 0.86);
+  --glass-border: rgba(26, 46, 36, 0.14);
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+a,
+input,
+select,
+[role='button'] {
+  touch-action: manipulation;
+}
+
+/* Cheap Android/Pi touchscreens (PowerVR GE8300 etc.) stall on backdrop-filter blur */
+@media (pointer: coarse) {
+  :root {
+    --glass: rgba(14, 18, 20, 0.92);
+  }
+  body.theme-paper {
+    --glass: rgba(251, 248, 242, 0.96);
+  }
+  * {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+}
+
+button,
+nav {
+  font-family: inherit;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #4ade80;
+  box-shadow: 0 0 0 4px rgba(74, 222, 128, 0.22);
+  display: inline-block;
+  flex-shrink: 0;
+  animation: pulse 2.4s infinite;
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.6;
+    transform: scale(0.86);
+  }
+}
+
+.meta-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(10px);
+  font-size: 13px;
+  font-weight: 600;
+  color: #f3f1ec;
+}
+
+.meta-tag.surface {
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.meta-tag.emerald {
+  background: rgba(22, 101, 52, 0.78);
+  border-color: rgba(74, 222, 128, 0.55);
+  color: #dcfce7;
+}
+
+.meta-tag.gold {
+  background: rgba(161, 98, 7, 0.85);
+  border-color: rgba(250, 204, 21, 0.75);
+  color: #fef9c3;
+}
+
+.seg {
+  display: inline-flex;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 3px;
+  gap: 3px;
+}
+
+.seg button {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
+  padding: 7px 14px;
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.seg button.active {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.action-btn {
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  border-radius: 11px;
+  padding: 8px 14px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.action-btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.action-btn.danger {
+  background: rgba(248, 113, 113, 0.14);
+  border-color: rgba(248, 113, 113, 0.45);
+  color: var(--danger);
+}
+
+.meta-tag.critter {
+  background: rgba(180, 83, 9, 0.78);
+  border-color: rgba(251, 191, 36, 0.55);
+  color: #fef3c7;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (pointer: coarse) {
+  .seg button,
+  .action-btn {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
