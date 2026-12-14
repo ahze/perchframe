@@ -42,6 +42,7 @@ type Server struct {
 	mu            sync.RWMutex
 	settings      UISettings
 	frames        map[string]FrameProfile
+	frameNow      map[string]FrameNow
 	location      birdnet.Location
 	lifeListCount map[string]int // lower common_name -> all-time count
 	lifeListReady bool
@@ -50,6 +51,9 @@ type Server struct {
 	// Lock ordering: always acquire s.mu before s.hubMu, never the reverse.
 	hubMu   sync.Mutex
 	clients map[*sseClient]struct{}
+
+	precacheMu sync.Mutex
+	precache   PrecacheStatus
 }
 
 // NewServer creates a PerchFrame HTTP API + UI server.
@@ -68,6 +72,7 @@ func NewServer(cfg config.Config, bn *birdnet.Client, ms *media.Store, wc *weath
 		settingsPath:  filepath.Join(cfg.DataDir, "settings.json"),
 		framesDir:     filepath.Join(cfg.DataDir, "frames"),
 		frames:        make(map[string]FrameProfile),
+		frameNow:      make(map[string]FrameNow),
 		lifeListCount: make(map[string]int),
 		lastNightMode: make(map[string]bool),
 		clients:       make(map[*sseClient]struct{}),
@@ -308,6 +313,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/state", s.handleState)
 	mux.HandleFunc("/api/events", s.handleEvents)
 	mux.HandleFunc("/api/photo/", s.handlePhoto)
+	mux.HandleFunc("/api/species-facts", s.handleSpeciesFacts)
+	mux.HandleFunc("/api/cache/refresh", s.handleCacheRefresh)
+	mux.HandleFunc("/api/cache/precache", s.handleCachePrecache)
 	mux.HandleFunc("/api/paperbirb/catalog", s.handlePaperBIRBCatalog)
 	mux.HandleFunc("/api/paperbirb/prop/", s.handlePaperBIRBProp)
 	mux.HandleFunc("/api/paperplume/catalog", s.handlePaperBIRBCatalog)
@@ -336,6 +344,48 @@ func (s *Server) Handler() http.Handler {
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "version": "1.0.0"})
+}
+
+func (s *Server) handleSpeciesFacts(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	name := strings.TrimSpace(r.URL.Query().Get("name"))
+	sci := strings.TrimSpace(r.URL.Query().Get("sci"))
+	if name == "" && sci == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "name or sci query param required"})
+		return
+	}
+	facts := s.media.GetSpeciesFacts(r.Context(), name, sci)
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(facts)
+}
+
+func (s *Server) handleCacheRefresh(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !requireSameOriginWrite(w, r) {
+		return
+	}
+	if !s.requireAdmin(w, r) {
+		return
+	}
+	var body struct {
+		Pack string `json:"pack"`
+	}
+	_ = decodeJSON(w, r, &body)
+	removed := s.media.ClearArtCache(body.Pack)
+	s.broadcast("frame_command", map[string]string{"action": "reload"})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"removed": removed,
+		"rev":     media.CacheRevision(),
+	})
 }
 
 func requireSameOriginWrite(w http.ResponseWriter, r *http.Request) bool {

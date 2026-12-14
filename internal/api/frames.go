@@ -15,42 +15,69 @@ import (
 	"github.com/ahze/perchframe/internal/wallpanel"
 )
 
+// ViewArtRule overrides which art packs and mode one display section uses.
+type ViewArtRule struct {
+	Packs []media.Style `json:"packs,omitempty"`
+	Mode  string        `json:"mode,omitempty"` // "" (inherit frame) | "priority" | "rotate" | "random"
+}
+
+// FrameNow tracks what a physical frame is currently displaying on screen.
+type FrameNow struct {
+	View      string `json:"view,omitempty"`
+	Bird      string `json:"bird,omitempty"`
+	Style     string `json:"style,omitempty"`
+	Layout    string `json:"layout,omitempty"`
+	Night     bool   `json:"night,omitempty"`
+	UpdatedAt string `json:"updated_at,omitempty"`
+}
+
 // FrameProfile holds per-device display settings for one physical frame or browser.
 type FrameProfile struct {
-	ID                string        `json:"id"`
-	Name              string        `json:"name"`
-	DefaultView       string        `json:"default_view"` // "gallery" | "shadowbox" | "journal" | "species"
-	Theme             string        `json:"theme"`        // "dark" | "paper"
-	MediaStyle        media.Style   `json:"media_style"`  // "photo" | "illustrated" | "paperbirb"
-	MediaMode         string        `json:"media_mode"`   // "priority" | "rotate"
-	MediaPriority     []media.Style `json:"media_priority"`
-	MediaRotateHours  int           `json:"media_rotate_hours"`
-	MediaRotateOffset int           `json:"media_rotate_offset"`
-	PropsMode         string        `json:"props_mode"`   // "off" | "natural" | "fun"
-	CritterMode       string        `json:"critter_mode"` // "hide" | "badge" | "show"
-	RotateSec         int           `json:"rotate_sec"`
-	NightMode         string        `json:"night_mode,omitempty"` // "sun" | "custom" | "off"
-	NightStart        int           `json:"night_start"`
-	NightEnd          int           `json:"night_end"`
-	SunsetOffsetMin   int           `json:"sunset_offset_min,omitempty"`
-	SunriseOffsetMin  int           `json:"sunrise_offset_min,omitempty"`
-	Chime             bool          `json:"chime"`
-	HasAudio          *bool         `json:"has_audio"`
-	HideDock          bool          `json:"hide_dock"`
-	LockFrame         bool          `json:"lock_frame,omitempty"`
-	TVMat             bool          `json:"tv_mat"`
-	UIScale           int           `json:"ui_scale,omitempty"` // 85 | 100 | 115 | 130
-	WallPanelURL      string        `json:"wallpanel_url,omitempty"`
-	Online            bool          `json:"online,omitempty"`
-	NativeApp         bool          `json:"native_app,omitempty"`
-	ActiveMediaStyle  media.Style   `json:"active_media_style,omitempty"`
-	MediaRotateInMin  int           `json:"media_rotate_in_min,omitempty"`
+	ID                string                 `json:"id"`
+	Name              string                 `json:"name"`
+	SyncFrom          string                 `json:"sync_from,omitempty"`        // optional frame ID whose display settings this frame mirrors
+	Current           *FrameNow              `json:"current,omitempty"`          // live now-showing telemetry from the physical frame
+	DefaultView       string                 `json:"default_view"`               // "gallery" | "shadowbox" | "journal" | "species"
+	ViewMode          string                 `json:"view_mode,omitempty"`        // "single" | "cycle" | "random"
+	CycleViews        []string               `json:"cycle_views,omitempty"`      // subset of gallery, shadowbox, journal, species
+	ViewCycleMin      int                    `json:"view_cycle_min,omitempty"`   // minutes between idle view switches
+	GalleryLayout     string                 `json:"gallery_layout,omitempty"`   // "centered" | "field_guide" | "yard_stats" | "random"
+	AutoCycleViews    bool                   `json:"auto_cycle_views,omitempty"` // legacy alias for view_mode=cycle
+	Theme             string                 `json:"theme"`                      // "dark" | "paper"
+	InheritArtwork    bool                   `json:"inherit_artwork,omitempty"`  // when true, inherits Yard global art library & mode
+	MediaStyle        media.Style            `json:"media_style"`                // "photo" | "illustrated" | "paperbirb" | "classic"
+	MediaMode         string                 `json:"media_mode"`                 // "priority" | "rotate" | "random"
+	ViewMediaStyle    map[string]media.Style `json:"view_media_style,omitempty"`
+	ViewArtwork       map[string]ViewArtRule `json:"view_artwork,omitempty"`
+	MediaPriority     []media.Style          `json:"media_priority"`
+	MediaRotateHours  int                    `json:"media_rotate_hours"`
+	MediaRotateOffset int                    `json:"media_rotate_offset"`
+	PropsMode         string                 `json:"props_mode"`   // "off" | "natural" | "fun"
+	CritterMode       string                 `json:"critter_mode"` // "hide" | "badge" | "show"
+	RotateSec         int                    `json:"rotate_sec"`
+	NightMode         string                 `json:"night_mode,omitempty"` // "sun" | "custom" | "off"
+	NightStart        int                    `json:"night_start"`
+	NightEnd          int                    `json:"night_end"`
+	SunsetOffsetMin   int                    `json:"sunset_offset_min,omitempty"`
+	SunriseOffsetMin  int                    `json:"sunrise_offset_min,omitempty"`
+	Chime             bool                   `json:"chime"`
+	HasAudio          *bool                  `json:"has_audio"`
+	HideDock          bool                   `json:"hide_dock"`
+	LockFrame         bool                   `json:"lock_frame,omitempty"`
+	TVMat             bool                   `json:"tv_mat"`
+	UIScale           int                    `json:"ui_scale,omitempty"` // 85 | 100 | 115 | 130
+	WallPanelURL      string                 `json:"wallpanel_url,omitempty"`
+	Online            bool                   `json:"online,omitempty"`
+	NativeApp         bool                   `json:"native_app,omitempty"`
+	ActiveMediaStyle  media.Style            `json:"active_media_style,omitempty"`
+	MediaRotateInMin  int                    `json:"media_rotate_in_min,omitempty"`
 }
 
 type sseClient struct {
 	ch        chan []byte
 	frameID   string
 	nativeApp bool
+	preview   bool
 }
 
 func sanitizeFrameID(raw string) string {
@@ -81,6 +108,16 @@ func (s *Server) defaultFrameProfile() FrameProfile {
 
 func normalizeFrame(f FrameProfile) FrameProfile {
 	f.ID = sanitizeFrameID(f.ID)
+	if strings.TrimSpace(f.SyncFrom) != "" {
+		sf := sanitizeFrameID(f.SyncFrom)
+		if sf == f.ID {
+			f.SyncFrom = ""
+		} else {
+			f.SyncFrom = sf
+		}
+	} else {
+		f.SyncFrom = ""
+	}
 	if strings.TrimSpace(f.Name) == "" {
 		f.Name = strings.ToUpper(f.ID[:1]) + f.ID[1:]
 	}
@@ -89,11 +126,43 @@ func normalizeFrame(f FrameProfile) FrameProfile {
 	default:
 		f.DefaultView = "gallery"
 	}
+	switch f.ViewMode {
+	case "single", "cycle", "random":
+	default:
+		if f.AutoCycleViews {
+			f.ViewMode = "cycle"
+		} else {
+			f.ViewMode = "single"
+		}
+	}
+	f.AutoCycleViews = f.ViewMode == "cycle" || f.ViewMode == "random"
+	validViews := make([]string, 0, len(f.CycleViews))
+	seenViews := make(map[string]bool)
+	for _, v := range f.CycleViews {
+		if (v == "gallery" || v == "shadowbox" || v == "journal" || v == "species") && !seenViews[v] {
+			seenViews[v] = true
+			validViews = append(validViews, v)
+		}
+	}
+	if len(validViews) == 0 {
+		validViews = []string{"gallery", "shadowbox"}
+	}
+	f.CycleViews = validViews
+	if f.ViewCycleMin < 1 || f.ViewCycleMin > 60 {
+		f.ViewCycleMin = 3
+	}
+	switch f.GalleryLayout {
+	case "centered", "field_guide", "yard_stats", "random":
+	default:
+		f.GalleryLayout = "centered"
+	}
 	if f.Theme != "paper" {
 		f.Theme = "dark"
 	}
 	f.MediaStyle = media.NormalizeStyle(f.MediaStyle)
-	if f.MediaMode != "rotate" {
+	switch f.MediaMode {
+	case "priority", "rotate", "random":
+	default:
 		f.MediaMode = "priority"
 	}
 	if len(f.MediaPriority) == 0 {
@@ -114,6 +183,43 @@ func normalizeFrame(f FrameProfile) FrameProfile {
 	}
 	if f.MediaRotateOffset < 0 {
 		f.MediaRotateOffset = 0
+	}
+	if len(f.ViewMediaStyle) > 0 {
+		cleanVMS := make(map[string]media.Style, len(f.ViewMediaStyle))
+		for k, v := range f.ViewMediaStyle {
+			if (k == "gallery" || k == "shadowbox" || k == "journal" || k == "species") && v != "" {
+				cleanVMS[k] = media.NormalizeStyle(v)
+			}
+		}
+		if len(cleanVMS) > 0 {
+			f.ViewMediaStyle = cleanVMS
+		} else {
+			f.ViewMediaStyle = nil
+		}
+	}
+	if len(f.ViewArtwork) > 0 {
+		cleanVA := make(map[string]ViewArtRule, len(f.ViewArtwork))
+		for k, rule := range f.ViewArtwork {
+			if k != "gallery" && k != "shadowbox" && k != "journal" && k != "species" {
+				continue
+			}
+			var cleanPacks []media.Style
+			if len(rule.Packs) > 0 {
+				cleanPacks = media.NormalizeOrder(rule.Packs, rule.Packs[0])
+			}
+			mode := rule.Mode
+			if mode != "priority" && mode != "rotate" && mode != "random" {
+				mode = ""
+			}
+			if len(cleanPacks) > 0 || mode != "" {
+				cleanVA[k] = ViewArtRule{Packs: cleanPacks, Mode: mode}
+			}
+		}
+		if len(cleanVA) > 0 {
+			f.ViewArtwork = cleanVA
+		} else {
+			f.ViewArtwork = nil
+		}
 	}
 	switch f.PropsMode {
 	case "off", "natural", "fun_only", "fun":
@@ -200,6 +306,9 @@ func (s *Server) listFramesLocked() []FrameProfile {
 	nativeSet := make(map[string]bool)
 	s.hubMu.Lock()
 	for cl := range s.clients {
+		if cl.preview {
+			continue
+		}
 		onlineSet[cl.frameID] = true
 		if cl.nativeApp {
 			nativeSet[cl.frameID] = true
@@ -212,7 +321,12 @@ func (s *Server) listFramesLocked() []FrameProfile {
 	for _, fp := range s.frames {
 		fp.Online = onlineSet[fp.ID]
 		fp.NativeApp = nativeSet[fp.ID]
-		_, activeStyle, rotMin := effectiveMediaOrder(fp, now)
+		if nowState, ok := s.frameNow[fp.ID]; ok && fp.Online {
+			copyNow := nowState
+			fp.Current = &copyNow
+		}
+		eff := s.resolveEffectiveFrameLocked(fp)
+		_, activeStyle, rotMin := effectiveMediaOrder(eff, now)
 		fp.ActiveMediaStyle = activeStyle
 		fp.MediaRotateInMin = rotMin
 		out = append(out, fp)
@@ -229,6 +343,70 @@ func (s *Server) listFramesLocked() []FrameProfile {
 	return out
 }
 
+// resolveEffectiveFrameLocked merges display settings from f.SyncFrom and global Yard Art Library
+// while preserving f's own device-specific identity and hardware settings.
+func (s *Server) resolveEffectiveFrameLocked(f FrameProfile) FrameProfile {
+	eff := f
+	if f.SyncFrom != "" && f.SyncFrom != f.ID {
+		if src, ok := s.frames[f.SyncFrom]; ok {
+			// Follow at most one hop to prevent any accidental cycle
+			if src.SyncFrom != "" && src.SyncFrom != src.ID && src.SyncFrom != f.ID {
+				if src2, ok2 := s.frames[src.SyncFrom]; ok2 {
+					src = src2
+				}
+			}
+			eff = src
+			eff.ID = f.ID
+			eff.Name = f.Name
+			eff.SyncFrom = f.SyncFrom
+			eff.WallPanelURL = f.WallPanelURL
+			eff.Online = f.Online
+			eff.NativeApp = f.NativeApp
+			eff.HasAudio = f.HasAudio
+			eff.UIScale = f.UIScale
+			eff.TVMat = f.TVMat
+			eff.HideDock = f.HideDock
+			eff.LockFrame = f.LockFrame
+			eff.Chime = f.Chime
+		}
+	}
+
+	globalPacks := s.settings.EnabledMedia
+	if len(globalPacks) == 0 {
+		globalPacks = []media.Style{media.StylePaperBIRB, media.StyleClassic, media.StyleIllustrated, media.StylePhoto}
+	}
+	if eff.InheritArtwork {
+		eff.MediaMode = s.settings.DefaultMediaMode
+		if eff.MediaMode == "" {
+			eff.MediaMode = "priority"
+		}
+		eff.MediaPriority = append([]media.Style(nil), globalPacks...)
+		eff.MediaStyle = globalPacks[0]
+		if s.settings.DefaultMediaRotateHours >= 1 && s.settings.DefaultMediaRotateHours <= 24 {
+			eff.MediaRotateHours = s.settings.DefaultMediaRotateHours
+		}
+	} else {
+		allowed := make(map[media.Style]bool, len(globalPacks))
+		for _, g := range globalPacks {
+			allowed[g] = true
+		}
+		filtered := make([]media.Style, 0, len(eff.MediaPriority))
+		for _, st := range eff.MediaPriority {
+			if allowed[st] {
+				filtered = append(filtered, st)
+			}
+		}
+		if len(filtered) == 0 {
+			filtered = append([]media.Style(nil), globalPacks...)
+		}
+		eff.MediaPriority = filtered
+		if !allowed[eff.MediaStyle] {
+			eff.MediaStyle = filtered[0]
+		}
+	}
+	return eff
+}
+
 func (s *Server) getFrame(id string) FrameProfile {
 	id = sanitizeFrameID(id)
 	s.mu.RLock()
@@ -240,6 +418,7 @@ func (s *Server) getFrame(id string) FrameProfile {
 			fp.Name = strings.ToUpper(id[:1]) + id[1:]
 		}
 	}
+	fp = s.resolveEffectiveFrameLocked(fp)
 	s.mu.RUnlock()
 	return fp
 }
@@ -319,10 +498,11 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 
 	frameID := sanitizeFrameID(r.URL.Query().Get("frame"))
 	isNative := r.URL.Query().Get("native") == "1"
-	if isNative && frameID != "default" && s.auth.IsAdminRequest(r) {
+	isPreview := r.URL.Query().Get("preview") == "1"
+	if isNative && !isPreview && frameID != "default" && s.auth.IsAdminRequest(r) {
 		s.ensureNativeFrame(frameID, r.URL.Query().Get("name"))
 	}
-	cl := &sseClient{ch: make(chan []byte, 16), frameID: frameID, nativeApp: isNative}
+	cl := &sseClient{ch: make(chan []byte, 16), frameID: frameID, nativeApp: isNative && !isPreview, preview: isPreview}
 	s.hubMu.Lock()
 	s.clients[cl] = struct{}{}
 	s.hubMu.Unlock()
@@ -417,9 +597,21 @@ func (s *Server) handleFrames(w http.ResponseWriter, r *http.Request) {
 	s.frames[fp.ID] = fp
 	s.saveFrameFile(fp)
 	delete(s.lastNightMode, fp.ID)
+
+	effSelf := s.resolveEffectiveFrameLocked(fp)
+	var followers []FrameProfile
+	for _, other := range s.frames {
+		if other.ID != fp.ID && other.SyncFrom == fp.ID {
+			delete(s.lastNightMode, other.ID)
+			followers = append(followers, s.resolveEffectiveFrameLocked(other))
+		}
+	}
 	s.mu.Unlock()
 
-	s.broadcastTo(fp.ID, "frame_updated", fp)
+	s.broadcastTo(fp.ID, "frame_updated", effSelf)
+	for _, fl := range followers {
+		s.broadcastTo(fl.ID, "frame_updated", fl)
+	}
 	writeJSON(w, http.StatusOK, fp)
 }
 
@@ -431,6 +623,40 @@ func (s *Server) handleFrameByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := sanitizeFrameID(parts[0])
+
+	if len(parts) == 2 && parts[1] == "now" && r.Method == http.MethodPost {
+		if !requireSameOriginWrite(w, r) {
+			return
+		}
+		var nowState FrameNow
+		if err := decodeJSON(w, r, &nowState); err != nil {
+			http.Error(w, "invalid json", http.StatusBadRequest)
+			return
+		}
+		nowState.View = strings.TrimSpace(nowState.View)
+		nowState.Bird = strings.TrimSpace(nowState.Bird)
+		nowState.Style = strings.TrimSpace(nowState.Style)
+		nowState.Layout = strings.TrimSpace(nowState.Layout)
+		nowState.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+
+		s.mu.Lock()
+		if id != "default" {
+			if _, exists := s.frames[id]; !exists {
+				s.mu.Unlock()
+				http.NotFound(w, r)
+				return
+			}
+		}
+		if s.frameNow == nil {
+			s.frameNow = make(map[string]FrameNow)
+		}
+		s.frameNow[id] = nowState
+		s.mu.Unlock()
+
+		s.broadcast("frame_now", map[string]any{"frame_id": id, "current": nowState})
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
 
 	if len(parts) == 2 && parts[1] == "command" && r.Method == http.MethodPost {
 		if !requireSameOriginWrite(w, r) {
@@ -497,6 +723,14 @@ func (s *Server) handleFrameByID(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		delete(s.frames, id)
 		delete(s.lastNightMode, id)
+		delete(s.frameNow, id)
+		for fid, other := range s.frames {
+			if other.SyncFrom == id {
+				other.SyncFrom = ""
+				s.frames[fid] = other
+				s.saveFrameFile(other)
+			}
+		}
 		_ = os.Remove(filepath.Join(s.framesDir, id+".json"))
 		s.mu.Unlock()
 		writeJSON(w, http.StatusOK, map[string]any{"deleted": id})

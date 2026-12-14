@@ -2,10 +2,28 @@ export type ViewName = 'gallery' | 'shadowbox' | 'journal' | 'species' | 'yard';
 export type RangeMode = 'today' | '7d' | 'all';
 export type ThemeMode = 'dark' | 'paper';
 export type MediaStyle = 'photo' | 'illustrated' | 'paperbirb' | 'classic';
-export type MediaMode = 'priority' | 'rotate';
+export type MediaMode = 'priority' | 'rotate' | 'random';
 export type PropsMode = 'off' | 'natural' | 'fun_only' | 'fun';
 export type CritterMode = 'hide' | 'badge' | 'show';
 export type NightMode = 'off' | 'sun' | 'custom';
+export type ViewMode = 'single' | 'cycle' | 'random';
+export type DisplayView = 'gallery' | 'shadowbox' | 'journal' | 'species';
+export type GalleryLayout = 'centered' | 'field_guide' | 'yard_stats' | 'random';
+
+export interface SpeciesFacts {
+  name?: string;
+  sci?: string;
+  family?: string;
+  ebird?: string;
+  habitat?: string;
+  diet?: string;
+  size?: string;
+  season?: string;
+  song?: string;
+  note?: string;
+  conservation?: string;
+  source?: string;
+}
 
 export interface UISettings {
   setup_completed?: boolean;
@@ -15,6 +33,9 @@ export interface UISettings {
   wallpanel_url?: string;
   theme: ThemeMode;
   media_style: MediaStyle;
+  enabled_media?: MediaStyle[];
+  default_media_mode?: MediaMode;
+  default_media_rotate_hours?: number;
   props_mode: PropsMode;
   rotate_sec: number;
   night_mode?: NightMode;
@@ -29,6 +50,7 @@ export interface UISettings {
   alert_webhook_url?: string;
   alert_on_life_bird?: boolean;
   alert_on_rare?: boolean;
+  ignored_species?: string[];
 }
 
 export interface WeatherInfo {
@@ -86,13 +108,37 @@ export interface SpeciesSummary {
   is_critter?: boolean;
 }
 
+export interface ViewArtRule {
+  packs?: MediaStyle[];
+  mode?: '' | MediaMode;
+}
+
+export interface FrameNow {
+  view?: string;
+  bird?: string;
+  style?: string;
+  layout?: string;
+  night?: boolean;
+  updated_at?: string;
+}
+
 export interface FrameProfile {
   id: string;
   name: string;
-  default_view: 'gallery' | 'shadowbox' | 'journal' | 'species';
+  sync_from?: string;
+  current?: FrameNow;
+  default_view: DisplayView;
+  view_mode?: ViewMode;
+  cycle_views?: DisplayView[];
+  view_cycle_min?: number;
+  gallery_layout?: GalleryLayout;
+  auto_cycle_views?: boolean;
   theme: ThemeMode;
+  inherit_artwork?: boolean;
   media_style: MediaStyle;
   media_mode: MediaMode;
+  view_media_style?: Partial<Record<DisplayView, MediaStyle>>;
+  view_artwork?: Partial<Record<DisplayView, ViewArtRule>>;
   media_priority: MediaStyle[];
   media_rotate_hours: number;
   media_rotate_offset: number;
@@ -115,6 +161,32 @@ export interface FrameProfile {
   native_app?: boolean;
   active_media_style?: MediaStyle;
   media_rotate_in_min?: number;
+}
+
+export interface Achievement {
+  id: string;
+  title: string;
+  description: string;
+  icon: string;
+  tier: 'bronze' | 'silver' | 'gold';
+  unlocked: boolean;
+  unlocked_at?: string;
+  detail?: string;
+  progress: number;
+}
+
+export interface CustomPackInfo {
+  id: string;
+  style_key: string;
+  name: string;
+  description?: string;
+  author?: string;
+  license?: string;
+  url?: string;
+  fit: string;
+  background: string;
+  recommended_views?: string[];
+  species_count: number;
 }
 
 export interface StateResponse {
@@ -148,4 +220,6 @@ export interface StateResponse {
   life_list_count: number;
   detections: Detection[];
   species: SpeciesSummary[];
+  achievements?: Achievement[];
+  custom_packs?: CustomPackInfo[];
 }

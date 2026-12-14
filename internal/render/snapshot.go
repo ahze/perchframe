@@ -7,10 +7,17 @@ import (
 	"image/draw"
 	_ "image/jpeg"
 	"image/png"
+	"strings"
 )
 
 // ComposeSnapshot renders a crisp framed PNG suitable for e-ink displays (Inky, TRMNL, Kindle, ESP32).
 func ComposeSnapshot(imgBytes []byte, width, height int, paperTheme bool) ([]byte, error) {
+	return ComposeSnapshotWithCaption(imgBytes, width, height, paperTheme, "", "")
+}
+
+// ComposeSnapshotWithCaption renders a framed e-ink PNG with an optional bottom caption bar
+// displaying the bird common name (title) and timestamp / metadata (subtitle).
+func ComposeSnapshotWithCaption(imgBytes []byte, width, height int, paperTheme bool, title, subtitle string) ([]byte, error) {
 	if width < 320 || width > 1600 {
 		width = 800
 	}
@@ -21,9 +28,13 @@ func ComposeSnapshot(imgBytes []byte, width, height int, paperTheme bool) ([]byt
 	canvas := image.NewRGBA(image.Rect(0, 0, width, height))
 	bg := color.RGBA{R: 18, G: 22, B: 23, A: 255}
 	border := color.RGBA{R: 52, G: 66, B: 62, A: 255}
+	fg := color.RGBA{R: 236, G: 242, B: 238, A: 255}
+	muted := color.RGBA{R: 158, G: 174, B: 166, A: 255}
 	if paperTheme {
 		bg = color.RGBA{R: 244, G: 239, B: 230, A: 255}
 		border = color.RGBA{R: 180, G: 170, B: 152, A: 255}
+		fg = color.RGBA{R: 28, G: 32, B: 30, A: 255}
+		muted = color.RGBA{R: 98, G: 94, B: 84, A: 255}
 	}
 	draw.Draw(canvas, canvas.Bounds(), &image.Uniform{C: bg}, image.Point{}, draw.Src)
 
@@ -31,14 +42,22 @@ func ComposeSnapshot(imgBytes []byte, width, height int, paperTheme bool) ([]byt
 	pad := max(14, min(width, height)/28)
 	drawRectBorder(canvas, pad/2, pad/2, width-pad/2, height-pad/2, border)
 
+	title = strings.TrimSpace(title)
+	subtitle = strings.TrimSpace(subtitle)
+	hasCaption := title != "" || subtitle != ""
+	captionH := 0
+	if hasCaption {
+		captionH = max(36, min(64, height/8))
+	}
+
 	if len(imgBytes) > 0 {
 		if src, _, err := image.Decode(bytes.NewReader(imgBytes)); err == nil {
 			innerW := width - pad*2
-			innerH := height - pad*2
+			innerH := height - pad*2 - captionH
 			sb := src.Bounds()
 			sw, sh := sb.Dx(), sb.Dy()
 			if sw > 0 && sh > 0 && innerW > 0 && innerH > 0 {
-				// Fit aspect-preserving inside inner frame
+				// Fit aspect-preserving inside inner frame above caption bar
 				scaleW := float64(innerW) / float64(sw)
 				scaleH := float64(innerH) / float64(sh)
 				scale := scaleW
@@ -48,9 +67,37 @@ func ComposeSnapshot(imgBytes []byte, width, height int, paperTheme bool) ([]byt
 				dw := max(1, int(float64(sw)*scale))
 				dh := max(1, int(float64(sh)*scale))
 				ox := (width - dw) / 2
-				oy := (height - dh) / 2
+				oy := pad + (innerH-dh)/2
 				blitBilinear(canvas, src, ox, oy, dw, dh)
 			}
+		}
+	}
+
+	if hasCaption {
+		barTop := height - pad/2 - captionH
+		for x := pad / 2; x < width-pad/2; x++ {
+			canvas.SetRGBA(x, barTop, border)
+		}
+		scale := 2
+		if width >= 1000 {
+			scale = 3
+		}
+		subScale := max(1, scale-1)
+		textY := barTop + (captionH-7*scale)/2
+		leftX := pad + 4
+		rightLimit := width - pad - 4
+
+		if subtitle != "" {
+			subW := measureText(subtitle, subScale)
+			subX := rightLimit - subW
+			if subX > leftX+60 {
+				subY := barTop + (captionH-7*subScale)/2
+				drawText(canvas, subX, subY, subtitle, subScale, muted, rightLimit)
+				rightLimit = subX - 14
+			}
+		}
+		if title != "" {
+			drawText(canvas, leftX, textY, title, scale, fg, rightLimit)
 		}
 	}
 

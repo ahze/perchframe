@@ -1,4 +1,22 @@
-import type { FrameProfile, RangeMode, StateResponse, UISettings } from './types';
+import type { FrameNow, FrameProfile, RangeMode, SpeciesFacts, StateResponse, UISettings } from './types';
+
+const factsCache = new Map<string, SpeciesFacts>();
+
+export async function fetchSpeciesFacts(name: string, sci = ''): Promise<SpeciesFacts> {
+  const key = `${name.toLowerCase().trim()}|${sci.toLowerCase().trim()}`;
+  const hit = factsCache.get(key);
+  if (hit) return hit;
+  const q = new URLSearchParams();
+  if (name) q.set('name', name);
+  if (sci) q.set('sci', sci);
+  const res = await fetch(`/api/species-facts?${q.toString()}`);
+  if (!res.ok) {
+    return { name, sci };
+  }
+  const data: SpeciesFacts = await res.json();
+  factsCache.set(key, data);
+  return data;
+}
 
 export async function fetchState(range: RangeMode, frameId = 'default'): Promise<StateResponse> {
   const q = new URLSearchParams({ range, frame: frameId });
@@ -49,6 +67,18 @@ export async function sendFrameCommand(
   }
 }
 
+export async function reportFrameNow(id: string, nowState: FrameNow): Promise<void> {
+  try {
+    await fetch(`/api/frames/${encodeURIComponent(id)}/now`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(nowState)
+    });
+  } catch {
+    // Best-effort live telemetry
+  }
+}
+
 export async function saveSettings(next: UISettings): Promise<UISettings> {
   const res = await fetch('/api/settings', {
     method: 'POST',
@@ -78,6 +108,47 @@ export async function testAlertWebhook(url?: string): Promise<{ ok?: boolean; er
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ url: url ?? '' })
   });
+  return res.json();
+}
+
+export interface PrecacheStatus {
+  running: boolean;
+  total: number;
+  done: number;
+  cached: number;
+  packs: number;
+  finished_at?: string;
+}
+
+export async function startPrecacheYardArt(): Promise<PrecacheStatus> {
+  const res = await fetch('/api/cache/precache', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}'
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+    throw new Error(err.error || `pre-cache failed: ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function getPrecacheStatus(): Promise<PrecacheStatus> {
+  const res = await fetch('/api/cache/precache');
+  if (!res.ok) throw new Error(`pre-cache status failed: ${res.status}`);
+  return res.json();
+}
+
+export async function refreshArtCache(pack = 'all'): Promise<{ ok: boolean; removed: number; rev: string }> {
+  const res = await fetch('/api/cache/refresh', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pack })
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+    throw new Error(err.error || `refresh cache failed: ${res.status}`);
+  }
   return res.json();
 }
 

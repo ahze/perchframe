@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
-  import { fetchState, playGentleChime, saveFrame, saveSettings } from './lib/api';
+  import { fetchState, playGentleChime, reportFrameNow, saveFrame, saveSettings } from './lib/api';
   import type {
     Detection,
     FrameProfile,
@@ -23,7 +23,9 @@
     return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   }
 
-  function parseInitialRoute() {
+  type YardTab = 'overview' | 'frames' | 'badges' | 'integrations';
+
+  function parseRoute() {
     const u = new URL(window.location.href);
     const frameId = (u.searchParams.get('frame') || 'default').trim().toLowerCase() || 'default';
     const r = u.searchParams.get('range');
@@ -31,16 +33,26 @@
     const segs = u.pathname.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
     let view: ViewName | null = null;
     let birdSlug = u.searchParams.get('bird') || '';
+    let yardTab: YardTab = 'overview';
+    let yardEditFrame = '';
     if (segs[0] === 'gallery' || segs[0] === 'shadowbox' || segs[0] === 'journal' || segs[0] === 'species' || segs[0] === 'yard') {
       view = segs[0];
     }
     if (segs[0] === 'species' && segs[1]) {
       birdSlug = segs[1];
     }
-    return { frameId, view, range, birdSlug };
+    if (segs[0] === 'yard') {
+      if (segs[1] === 'frames' || segs[1] === 'badges' || segs[1] === 'integrations') {
+        yardTab = segs[1];
+      }
+      if (segs[1] === 'frames' && segs[2]) {
+        yardEditFrame = decodeURIComponent(segs[2]);
+      }
+    }
+    return { frameId, view, range, birdSlug, yardTab, yardEditFrame };
   }
 
-  const init = parseInitialRoute();
+  const init = parseRoute();
 
   let frameId = $state(init.frameId);
   let data = $state<StateResponse | null>(null);
@@ -48,12 +60,16 @@
   let userPickedView = $state(init.view !== null);
   let range = $state<RangeMode>(init.range);
   let pendingBirdSlug = $state(init.birdSlug);
+  let yardTab = $state<YardTab>(init.yardTab);
+  let yardEditFrame = $state(init.yardEditFrame);
   let galleryBirdName = $state('');
   let dockHidden = $state(false);
   let forceShowDock = $state(false);
   let modalSpeciesName = $state('');
   let modalFallbackSpecies = $state<SpeciesSummary | null>(null);
   let arrival = $state<Detection | null>(null);
+  let badgeToast = $state<{ title: string; detail?: string; tier?: string } | null>(null);
+  let badgeToastTimer: ReturnType<typeof setTimeout> | null = null;
   let celebrateBird = $state('');
   let celebrateTimer: ReturnType<typeof setTimeout> | null = null;
   let loadError = $state('');
@@ -142,20 +158,39 @@
     return s > e ? h >= s || h < e : h >= s && h < e;
   });
 
-  let nightActive = $derived(manualNight !== null ? manualNight : autoNight);
+  const isPreview =
+    typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('preview') === '1';
 
-  function syncURL() {
+  let nightActive = $derived(isPreview ? false : (manualNight !== null ? manualNight : autoNight));
+
+  function syncURL(push = false) {
     const params = new URLSearchParams();
     if (frameId && frameId !== 'default') params.set('frame', frameId);
+    if (isPreview) params.set('preview', '1');
     if (view === 'species' && range !== 'today') params.set('range', range);
     let path = `/${view}`;
+    if (view === 'yard') {
+      if (yardTab === 'frames') {
+        path = yardEditFrame
+          ? `/yard/frames/${encodeURIComponent(yardEditFrame)}`
+          : '/yard/frames';
+      } else if (yardTab === 'badges') {
+        path = '/yard/badges';
+      } else if (yardTab === 'integrations') {
+        path = '/yard/integrations';
+      }
+    }
     if (modalSpecies) {
       path = `/species/${slugify(modalSpecies.common_name)}`;
     }
     const qs = params.toString();
     const nextUrl = qs ? `${path}?${qs}` : path;
     if (window.location.pathname + window.location.search !== nextUrl) {
-      window.history.replaceState(null, '', nextUrl);
+      if (push && !isPreview) {
+        window.history.pushState(null, '', nextUrl);
+      } else {
+        window.history.replaceState(null, '', nextUrl);
+      }
     }
   }
 
@@ -199,7 +234,12 @@
     document.body.classList.toggle('theme-paper', theme === 'paper');
   }
 
+  let lastInteractionAt = Date.now();
+  let lastAutoCycleAt = Date.now();
+  let viewCycleTimer: ReturnType<typeof setInterval> | null = null;
+
   function resetIdle() {
+    lastInteractionAt = Date.now();
     dockHidden = false;
     if (idleTimer) clearTimeout(idleTimer);
     if (view === 'gallery') {
@@ -227,6 +267,20 @@
   $effect(() => {
     const scale = activeFrame?.ui_scale || 100;
     document.documentElement.style.zoom = scale === 100 ? '' : `${scale}%`;
+  });
+
+  let lastReportedNowKey = '';
+  $effect(() => {
+    if (isPreview || !data || view === 'yard') return;
+    const bird = data.species[galleryIdx]?.common_name ?? galleryBirdName;
+    const key = `${frameId}|${view}|${bird}|${nightActive}`;
+    if (key === lastReportedNowKey) return;
+    lastReportedNowKey = key;
+    void reportFrameNow(frameId, {
+      view,
+      bird,
+      night: nightActive
+    });
   });
 
   let lastNativeNight: boolean | null = null;
@@ -278,10 +332,14 @@
         setupAutoOpened = false;
       }
       if (pendingBirdSlug) {
-        const found = next.species.find((s) => slugify(s.common_name) === pendingBirdSlug);
+        const found = next.species.find(
+          (s) => slugify(s.common_name) === pendingBirdSlug || s.common_name.toLowerCase() === pendingBirdSlug.toLowerCase()
+        );
         if (found) {
-          modalSpeciesName = found.common_name;
           galleryBirdName = found.common_name;
+          if (!isPreview) {
+            modalSpeciesName = found.common_name;
+          }
         }
         pendingBirdSlug = '';
       }
@@ -303,8 +361,9 @@
   function connectSSE() {
     if (sse) sse.close();
     const nb = nativeBridge();
-    const nativeParam = nb ? `&native=1&name=${encodeURIComponent(nb.getDeviceName?.() || '')}` : '';
-    sse = new EventSource(`/api/events?frame=${encodeURIComponent(frameId)}${nativeParam}`);
+    const nativeParam = nb && !isPreview ? `&native=1&name=${encodeURIComponent(nb.getDeviceName?.() || '')}` : '';
+    const previewParam = isPreview ? '&preview=1' : '';
+    sse = new EventSource(`/api/events?frame=${encodeURIComponent(frameId)}${nativeParam}${previewParam}`);
     sse.addEventListener('detection', (ev) => {
       try {
         const det: Detection = JSON.parse((ev as MessageEvent).data);
@@ -316,13 +375,46 @@
           if (celebrateTimer) clearTimeout(celebrateTimer);
           celebrateTimer = setTimeout(() => (celebrateBird = ''), 5500);
         }
-        if (activeFrame?.has_audio !== false && activeFrame?.chime) playGentleChime();
+        if (!isPreview && activeFrame?.has_audio !== false && activeFrame?.chime) playGentleChime();
+        const vm = activeFrame?.view_mode ?? (activeFrame?.auto_cycle_views ? 'cycle' : 'single');
+        const cv = activeFrame?.cycle_views?.length ? activeFrame.cycle_views : ['gallery', 'shadowbox'];
+        if (vm !== 'single' && view !== 'yard' && view !== 'gallery' && cv.includes('gallery') && !modalSpeciesName && !setupOpen && !nightActive) {
+          view = 'gallery';
+          lastAutoCycleAt = Date.now();
+          syncURL();
+        }
         load(range).then(() => {
           if (data && view === 'gallery') {
             const match = data.species.find((s) => s.common_name.toLowerCase() === det.common_name.toLowerCase());
             if (match) galleryBirdName = match.common_name;
           }
         });
+      } catch {
+        // Ignore
+      }
+    });
+    sse.addEventListener('badge_unlocked', (ev) => {
+      try {
+        const b = JSON.parse((ev as MessageEvent).data) as { title?: string; detail?: string; tier?: string };
+        if (b.title) {
+          badgeToast = { title: b.title, detail: b.detail, tier: b.tier };
+          if (badgeToastTimer) clearTimeout(badgeToastTimer);
+          badgeToastTimer = setTimeout(() => (badgeToast = null), 9000);
+          if (!isPreview && activeFrame?.has_audio !== false && activeFrame?.chime) playGentleChime();
+        }
+      } catch {
+        // Ignore
+      }
+    });
+    sse.addEventListener('frame_now', (ev) => {
+      try {
+        const msg = JSON.parse((ev as MessageEvent).data) as { frame_id?: string; current?: FrameProfile['current'] };
+        if (data && msg.frame_id && msg.current) {
+          data = {
+            ...data,
+            frames: data.frames.map((f) => (f.id === msg.frame_id ? { ...f, current: msg.current } : f))
+          };
+        }
       } catch {
         // Ignore
       }
@@ -401,23 +493,24 @@
     view = next;
     modalSpeciesName = '';
     resetIdle();
-    syncURL();
+    syncURL(true);
   }
 
   function openModal(sp: SpeciesSummary) {
     modalSpeciesName = sp.common_name;
     modalFallbackSpecies = sp;
-    syncURL();
+    syncURL(true);
   }
 
   function closeModal() {
     modalSpeciesName = '';
     modalFallbackSpecies = null;
-    syncURL();
+    syncURL(true);
   }
 
   function handleRangeChange(next: RangeMode) {
     range = next;
+    syncURL(true);
     load(next);
   }
 
@@ -461,18 +554,123 @@
     updateClock();
     clockTimer = setInterval(updateClock, 10000);
     load(range);
-    connectSSE();
-    pollTimer = setInterval(() => load(range), 25000);
+    const onVisibility = () => {
+      if (isPreview) return;
+      if (document.hidden) {
+        if (sse) {
+          sse.close();
+          sse = null;
+        }
+      } else {
+        connectSSE();
+        void load(range);
+      }
+    };
+    const onUnload = () => {
+      if (sse) {
+        sse.close();
+        sse = null;
+      }
+    };
+    const onPopState = () => {
+      if (isPreview) return;
+      const r = parseRoute();
+      userPickedView = true;
+      view = r.view ?? 'gallery';
+      yardTab = r.yardTab;
+      yardEditFrame = r.yardEditFrame;
+      if (r.range !== range) {
+        range = r.range;
+        void load(range);
+      }
+      if (r.birdSlug && data) {
+        const found = data.species.find((s) => slugify(s.common_name) === r.birdSlug);
+        modalSpeciesName = found ? found.common_name : '';
+      } else {
+        modalSpeciesName = '';
+      }
+    };
+    if (!isPreview) {
+      connectSSE();
+      pollTimer = setInterval(() => {
+        if (!document.hidden) load(range);
+      }, 25000);
+      document.addEventListener('visibilitychange', onVisibility);
+      window.addEventListener('pagehide', onUnload);
+      window.addEventListener('beforeunload', onUnload);
+      window.addEventListener('popstate', onPopState);
+    }
+    const onPreviewMsg = (ev: MessageEvent) => {
+      if (!isPreview || ev.origin !== window.location.origin) return;
+      const msg = ev.data as { type?: string; frame?: FrameProfile; view?: ViewName; bird?: string; reload?: boolean } | null;
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'perchframe_preview_view' && msg.view) {
+        userPickedView = true;
+        view = msg.view;
+        modalSpeciesName = '';
+        if (msg.bird) {
+          galleryBirdName = msg.bird;
+        }
+      } else if (msg.type === 'perchframe_preview_update' && msg.frame && data) {
+        const fp = msg.frame;
+        const mediaChanged =
+          data.frame.media_style !== fp.media_style ||
+          data.frame.media_mode !== fp.media_mode ||
+          data.frame.media_rotate_hours !== fp.media_rotate_hours ||
+          data.frame.media_rotate_offset !== fp.media_rotate_offset ||
+          (data.frame.media_priority ?? []).join(',') !== (fp.media_priority ?? []).join(',');
+        data = { ...data, frame: fp };
+        applyTheme(fp.theme);
+        ensureSlideTimer(false);
+        if (mediaChanged || msg.reload) load(range);
+      }
+    };
+    if (isPreview) {
+      window.addEventListener('message', onPreviewMsg);
+    }
+    viewCycleTimer = setInterval(() => {
+      if (isPreview) return;
+      const vm = activeFrame?.view_mode ?? (activeFrame?.auto_cycle_views ? 'cycle' : 'single');
+      if (vm === 'single') return;
+      if (modalSpeciesName || setupOpen || nightActive) return;
+      if (view === 'yard') return;
+      const pool: ViewName[] = activeFrame?.cycle_views?.length ? activeFrame.cycle_views : ['gallery', 'shadowbox'];
+      if (pool.length < 2) return;
+      const now = Date.now();
+      const intervalMs = Math.max(1, activeFrame?.view_cycle_min ?? 3) * 60_000;
+      if (now - lastInteractionAt < 120_000) return;
+      if (now - lastAutoCycleAt < intervalMs) return;
+      if (vm === 'random') {
+        const candidates = pool.filter((v) => v !== view);
+        view = candidates[Math.floor(Math.random() * candidates.length)] ?? pool[0];
+      } else {
+        const idx = pool.indexOf(view);
+        view = pool[(idx + 1) % pool.length];
+      }
+      lastAutoCycleAt = now;
+      syncURL();
+    }, 15000);
     resetIdle();
+    return () => {
+      if (isPreview) window.removeEventListener('message', onPreviewMsg);
+      else {
+        document.removeEventListener('visibilitychange', onVisibility);
+        window.removeEventListener('pagehide', onUnload);
+        window.removeEventListener('beforeunload', onUnload);
+        window.removeEventListener('popstate', onPopState);
+      }
+    };
   });
 
   onDestroy(() => {
     if (idleTimer) clearTimeout(idleTimer);
     if (slideTimer) clearInterval(slideTimer);
     if (toastTimer) clearTimeout(toastTimer);
+    if (badgeToastTimer) clearTimeout(badgeToastTimer);
     if (celebrateTimer) clearTimeout(celebrateTimer);
     if (pollTimer) clearInterval(pollTimer);
     if (clockTimer) clearInterval(clockTimer);
+    if (viewCycleTimer) clearInterval(viewCycleTimer);
     if (sse) sse.close();
   });
 </script>
@@ -484,6 +682,25 @@
       Reconnecting to BirdNET-Go...
       <button type="button" class="action-btn" onclick={() => load(range)}>Retry</button>
     </div>
+  {/if}
+
+  {#if badgeToast && !arrival}
+    <button
+      class="arrival badge-toast"
+      aria-live="polite"
+      onclick={() => {
+        badgeToast = null;
+        yardTab = 'badges';
+        switchView('yard');
+      }}
+    >
+      <span class="badge-toast-seal" aria-hidden="true">★</span>
+      <div class="arrival-text">
+        <div class="kicker">BADGE UNLOCKED{badgeToast.tier ? ` · ${badgeToast.tier.toUpperCase()}` : ''}</div>
+        <div class="title">{badgeToast.title}</div>
+        {#if badgeToast.detail}<div class="sub">{badgeToast.detail}</div>{/if}
+      </div>
+    </button>
   {/if}
 
   {#if arrival}
@@ -550,6 +767,16 @@
     {:else}
       <YardView
         state={data}
+        activeTab={yardTab}
+        selectedFrameId={yardEditFrame}
+        onTabChange={(t) => {
+          yardTab = t;
+          syncURL(true);
+        }}
+        onSelectFrame={(id) => {
+          yardEditFrame = id;
+          syncURL(true);
+        }}
         onUpdateFrame={handleUpdateFrame}
         onReload={() => load(range)}
         onPreviewNight={() => (manualNight = true)}
@@ -588,6 +815,15 @@
       onPlay={handlePlay}
       onClose={closeModal}
       onMutated={() => load(range)}
+      onIgnoreSpecies={!data.has_pin || data.admin_unlocked
+        ? async (commonName) => {
+            if (!data) return;
+            const cur = data.settings.ignored_species ?? [];
+            if (!cur.some((n) => n.toLowerCase() === commonName.toLowerCase())) {
+              await handleUpdateSettings({ ...data.settings, ignored_species: [...cur, commonName] });
+            }
+          }
+        : undefined}
     />
 
     <NightClock
@@ -745,7 +981,7 @@
     display: flex;
     gap: 6px;
     padding: 6px;
-    max-width: calc(100vw - 16px);
+    max-width: calc(100% - 16px);
     border-radius: 999px;
     background: var(--glass);
     border: 1px solid var(--glass-border);
@@ -806,7 +1042,32 @@
     }
 
     .arrival {
-      max-width: calc(100vw - 24px);
+      max-width: calc(100% - 24px);
     }
+  }
+
+  .arrival-text .sub {
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 2px;
+  }
+
+  .arrival.badge-toast {
+    border-color: rgba(245, 196, 81, 0.65);
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(245, 196, 81, 0.25);
+  }
+
+  .badge-toast-seal {
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: linear-gradient(135deg, #f5c451, #d97706);
+    color: #1f1302;
+    font-size: 24px;
+    font-weight: 800;
+    flex-shrink: 0;
   }
 </style>

@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { RangeMode, SpeciesSummary, StateResponse } from '../lib/types';
-  import { thumbUrl } from '../lib/sky';
+  import { photoUrlForStyle, resolveViewArtwork, thumbUrl } from '../lib/sky';
   import PaperBird from '../lib/components/PaperBird.svelte';
 
   interface Props {
@@ -12,7 +12,11 @@
 
   let { state: data, range, onRangeChange, onOpenModal }: Props = $props();
 
-  let activeStyle = $derived(data.active_media_style ?? data.frame.media_style);
+  let resolvedArt = $derived(resolveViewArtwork(data, 'species'));
+  let activeStyle = $derived(resolvedArt.primary);
+  function speciesPhoto(raw: string): string {
+    return photoUrlForStyle(raw, activeStyle, resolvedArt.packs);
+  }
   let isContainedArt = $derived(
     activeStyle === 'paperbirb' || activeStyle === 'illustrated' || activeStyle === 'classic'
   );
@@ -41,11 +45,17 @@
 
   <div class="grid">
     {#each data.species as sp (sp.common_name)}
-      <button class="card" onclick={() => onOpenModal(sp)}>
+      <div
+        class="card"
+        role="button"
+        tabindex="0"
+        onclick={() => onOpenModal(sp)}
+        onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && onOpenModal(sp)}
+      >
         <div class="img-stage" class:art={isContainedArt} class:plate={activeStyle === 'illustrated'}>
           {#if activeStyle === 'paperbirb'}
             <PaperBird
-              src={thumbUrl(sp.photo_url, 480)}
+              src={thumbUrl(speciesPhoto(sp.photo_url), 480)}
               alt={sp.common_name}
               speciesName={sp.common_name}
               propsMode={data.frame.props_mode}
@@ -54,7 +64,7 @@
               compact={true}
             />
           {:else}
-            <img class:contain={isContainedArt} src={thumbUrl(sp.photo_url, 480)} alt={sp.common_name} loading="lazy" />
+            <img class:contain={isContainedArt} src={thumbUrl(speciesPhoto(sp.photo_url), 480)} alt={sp.common_name} loading="lazy" />
           {/if}
           <div class="count">{sp.count}×</div>
           {#if sp.is_life_bird}
@@ -73,7 +83,7 @@
             Peak {sp.max_confidence}%
           </div>
         </div>
-      </button>
+      </div>
     {:else}
       <div class="empty-card">
         <h3>No species in this range yet</h3>
@@ -122,9 +132,12 @@
     overflow-y: auto;
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+    grid-auto-rows: max-content;
     gap: 16px;
     align-content: start;
     padding-bottom: 12px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
   }
 
   .card {
@@ -137,9 +150,8 @@
     border: 1px solid var(--border);
     color: var(--text);
     cursor: pointer;
-    display: grid;
-    grid-template-rows: 180px auto;
-    align-content: start;
+    display: flex;
+    flex-direction: column;
     transition: transform 0.15s ease, border-color 0.15s ease;
   }
 
@@ -155,9 +167,19 @@
   .img-stage {
     position: relative;
     width: 100%;
-    height: 180px;
+    height: 172px;
+    flex-shrink: 0;
     background: var(--surface-2);
     overflow: hidden;
+    box-sizing: border-box;
+  }
+
+  .body {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 12px 15px 14px;
+    flex-shrink: 0;
+    background: var(--surface);
   }
 
   .img-stage.art {
@@ -269,15 +291,9 @@
     font-weight: 800;
   }
 
-  .body {
-    padding: 13px 16px 15px;
-    flex-shrink: 0;
-    background: var(--surface);
-  }
-
   .name {
     font-family: var(--serif);
-    font-size: 20px;
+    font-size: 18px;
     font-weight: 700;
     line-height: 1.15;
   }
