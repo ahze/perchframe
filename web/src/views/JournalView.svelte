@@ -1,6 +1,7 @@
 <script lang="ts">
-  import type { Detection, SpeciesSummary, StateResponse } from '../lib/types';
-  import { thumbUrl } from '../lib/sky';
+  import type { Detection, SpeciesFacts, SpeciesSummary, StateResponse } from '../lib/types';
+  import { fetchSpeciesFacts } from '../lib/api';
+  import { photoUrlForStyle, resolveViewArtwork, thumbUrl } from '../lib/sky';
   import PaperBird from '../lib/components/PaperBird.svelte';
 
   interface Props {
@@ -43,11 +44,32 @@
       is_critter: selected.is_critter
     };
   });
-  let activeStyle = $derived(data.active_media_style ?? data.frame.media_style);
+  let resolvedArt = $derived(resolveViewArtwork(data, 'journal'));
+  let activeStyle = $derived(resolvedArt.primary);
+  function journalPhoto(raw: string): string {
+    return photoUrlForStyle(raw, activeStyle, resolvedArt.packs);
+  }
   let isContainedArt = $derived(
     activeStyle === 'paperbirb' || activeStyle === 'illustrated' || activeStyle === 'classic'
   );
   let activePlaying = $derived(Boolean(selected?.audio_url && playingUrl === selected.audio_url && isPlaying));
+  let facts = $state<SpeciesFacts | null>(null);
+
+  $effect(() => {
+    if (!selected) {
+      facts = null;
+      return;
+    }
+    const name = selected.common_name;
+    const sci = selected.scientific_name || '';
+    let cancelled = false;
+    void fetchSpeciesFacts(name, sci).then((res) => {
+      if (!cancelled) facts = res;
+    });
+    return () => {
+      cancelled = true;
+    };
+  });
 </script>
 
 <section class="journal">
@@ -56,7 +78,7 @@
       <div class="photo-wrap" class:art={isContainedArt} class:plate={activeStyle === 'illustrated'} role="button" tabindex="0" onclick={() => matchedSpecies && onOpenModal(matchedSpecies)} onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && matchedSpecies && onOpenModal(matchedSpecies)}>
         {#if activeStyle === 'paperbirb'}
           <PaperBird
-            src={selected.photo_url}
+            src={journalPhoto(selected.photo_url)}
             alt={selected.common_name}
             speciesName={selected.common_name}
             propsMode={data.frame.props_mode}
@@ -64,7 +86,7 @@
             localHour={data.local_hour}
           />
         {:else}
-          <img class:contain={isContainedArt} src={selected.photo_url} alt={selected.common_name} />
+          <img class:contain={isContainedArt} src={journalPhoto(selected.photo_url)} alt={selected.common_name} />
         {/if}
         <div class="conf-badge">{selected.confidence}% match</div>
         {#if selected.is_life_bird}
@@ -87,6 +109,13 @@
         <p class="blurb">
           {matchedSpecies?.blurb || 'Detected live by BirdNET-Go on your backyard microphone.'}
         </p>
+        {#if facts && (facts.habitat || facts.diet || facts.season)}
+          <div class="fact-pills">
+            {#if facts.habitat}<span class="fact-pill"><strong>Habitat:</strong> {facts.habitat}</span>{/if}
+            {#if facts.diet}<span class="fact-pill"><strong>Diet:</strong> {facts.diet}</span>{/if}
+            {#if facts.season}<span class="fact-pill"><strong>Season:</strong> {facts.season}</span>{/if}
+          </div>
+        {/if}
         {#if data.frame.has_audio !== false && selected.audio_url}
           <div class="audio-bar">
             <button class="audio-btn" onclick={() => onPlay(selected.audio_url!)}>
@@ -116,7 +145,7 @@
           class:selected={selected?.id === det.id}
           onclick={() => (selectedId = det.id)}
         >
-          <img class="thumb" class:contain={isContainedArt} src={thumbUrl(det.photo_url, 480)} alt={det.common_name} loading="lazy" />
+          <img class="thumb" class:contain={isContainedArt} src={thumbUrl(journalPhoto(det.photo_url), 480)} alt={det.common_name} loading="lazy" />
           <div class="info">
             <div class="name">{det.common_name}</div>
             <div class="sub">{det.source}</div>
@@ -157,7 +186,7 @@
   .photo-wrap {
     position: relative;
     flex: 1;
-    min-height: 300px;
+    min-height: 170px;
     background: var(--surface-2);
     cursor: pointer;
     overflow: hidden;
@@ -360,10 +389,42 @@
   .feed-list {
     flex: 1;
     overflow-y: auto;
-    padding: 10px 12px;
+    padding: 10px 12px 16px;
     display: flex;
     flex-direction: column;
     gap: 8px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+
+  .feed-list::-webkit-scrollbar {
+    width: 6px;
+  }
+
+  .feed-list::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .feed-list::-webkit-scrollbar-thumb {
+    background: var(--border);
+    border-radius: 999px;
+  }
+
+  .fact-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 10px;
+  }
+
+  .fact-pill {
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--muted);
   }
 
   .feed-row {

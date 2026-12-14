@@ -245,6 +245,10 @@ func (s *Server) handleNotifyTest(w http.ResponseWriter, r *http.Request) {
 func (s *Server) recordAndBroadcastDetection(det birdnet.Detection) {
 	s.birdnet.InvalidateCache()
 	s.mu.Lock()
+	if isIgnoredSpecies(s.settings.IgnoredSpecies, det.CommonName) {
+		s.mu.Unlock()
+		return
+	}
 	key := strings.ToLower(strings.TrimSpace(det.CommonName))
 	prevCount := s.lifeListCount[key]
 	ready := s.lifeListReady

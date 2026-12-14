@@ -15,7 +15,11 @@ import (
 	"time"
 )
 
-const userAgent = "PerchFrame/1.0 (https://perchframe.org; https://github.com/ahze/perchframe)"
+const (
+	userAgent        = "PerchFrame/1.0 (https://perchframe.org; https://github.com/ahze/perchframe)"
+	inkyBirdCommit   = "97884f2ad47d035dcec9f04627be0660200c16c1"
+	fuglerammeCommit = "7f5e73e8a225128c9572aa8e820395881d26473a"
+)
 
 var (
 	nonAlnumRe = regexp.MustCompile(`[^a-z0-9]+`)
@@ -33,9 +37,14 @@ const (
 	StyleClassic     Style = "classic"
 )
 
-// NormalizeStyle maps legacy style aliases ("paperplume") to canonical styles.
+// NormalizeStyle maps legacy style aliases ("paperplume") to canonical styles
+// and preserves valid drop-in custom art pack keys ("pack:<id>").
 func NormalizeStyle(st Style) Style {
-	switch strings.ToLower(strings.TrimSpace(string(st))) {
+	raw := strings.ToLower(strings.TrimSpace(string(st)))
+	if IsCustomPackStyle(Style(raw)) {
+		return Style(raw)
+	}
+	switch raw {
 	case "paperbirb", "paperplume":
 		return StylePaperBIRB
 	case "classic":
@@ -49,21 +58,23 @@ func NormalizeStyle(st Style) Style {
 
 // PaperProp describes a composable cut-paper prop from PaperBIRB's catalog.json.
 type PaperProp struct {
-	Slug     string   `json:"slug"`
-	Name     string   `json:"name"`
-	Layer    string   `json:"layer"`
-	Category string   `json:"category"`
-	Anchor   string   `json:"anchor"`
-	Triggers []string `json:"triggers"`
-	File     string   `json:"file"`
+	Slug                 string   `json:"slug"`
+	Name                 string   `json:"name"`
+	Layer                string   `json:"layer"`
+	Category             string   `json:"category"`
+	Anchor               string   `json:"anchor"`
+	Triggers             []string `json:"triggers"`
+	CompatibleArchetypes []string `json:"compatible_archetypes,omitempty"`
+	File                 string   `json:"file"`
 }
 
-// PaperCatalog holds PaperBIRB's canonical anchors, per-species anchor coordinates, relative scales, and prop definitions.
+// PaperCatalog holds PaperBIRB's canonical anchors, per-species anchor coordinates, relative scales, archetypes, and prop definitions.
 type PaperCatalog struct {
-	CanonicalAnchors map[string][2]int            `json:"canonical_anchors"`
-	SpeciesAnchors   map[string]map[string][2]int `json:"species_anchors"`
-	SpeciesScales    map[string]float64           `json:"species_scales,omitempty"`
-	Props            []PaperProp                  `json:"props"`
+	CanonicalAnchors  map[string][2]int            `json:"canonical_anchors"`
+	SpeciesAnchors    map[string]map[string][2]int `json:"species_anchors"`
+	SpeciesScales     map[string]float64           `json:"species_scales,omitempty"`
+	SpeciesArchetypes map[string]string            `json:"species_archetypes,omitempty"`
+	Props             []PaperProp                  `json:"props"`
 }
 
 // Store caches bird photos, illustrated plates, PaperBIRB SVGs, and Wikipedia field blurbs on disk.
@@ -134,8 +145,9 @@ func NewStore(dataDir string) (*Store, error) {
 				"neck":  {246, 276},
 				"feet":  {265, 416},
 			},
-			SpeciesAnchors: make(map[string]map[string][2]int),
-			SpeciesScales:  make(map[string]float64),
+			SpeciesAnchors:    make(map[string]map[string][2]int),
+			SpeciesScales:     make(map[string]float64),
+			SpeciesArchetypes: make(map[string]string),
 		},
 	}
 	if raw, err := os.ReadFile(s.blurbPath); err == nil {
@@ -205,6 +217,7 @@ func PhotoURLWithOrder(commonName, sciName string, order []Style) string {
 		}
 		q.Set("order", strings.Join(parts, ","))
 	}
+	q.Set("v", CacheRevision())
 	return fmt.Sprintf("/api/photo/%s.jpg?%s", slug, q.Encode())
 }
 
@@ -212,7 +225,12 @@ func PhotoURLWithOrder(commonName, sciName string, order []Style) string {
 func ParseOrder(raw string, fallback Style) []Style {
 	var parsed []Style
 	for _, tok := range strings.Split(raw, ",") {
-		switch strings.ToLower(strings.TrimSpace(tok)) {
+		norm := strings.ToLower(strings.TrimSpace(tok))
+		if IsCustomPackStyle(Style(norm)) {
+			parsed = append(parsed, Style(norm))
+			continue
+		}
+		switch norm {
 		case "paperbirb", "paperplume":
 			parsed = append(parsed, StylePaperBIRB)
 		case "classic":
@@ -304,6 +322,13 @@ func (s *Store) GetImageByOrderSized(ctx context.Context, slug, commonName, sciN
 		case StylePhoto:
 			if raw, ctype, ok := s.loadOrBuildPhoto(ctx, slug, commonName, sciName, wantThumb); ok {
 				return raw, ctype, StylePhoto, nil
+			}
+		default:
+			if IsCustomPackStyle(st) {
+				packID := strings.TrimPrefix(string(st), "pack:")
+				if raw, ctype, ok := s.GetCustomPackImage(packID, commonName, sciName); ok {
+					return raw, ctype, st, nil
+				}
 			}
 		}
 	}
@@ -563,7 +588,7 @@ func (s *Store) ensureInkyIndex() {
 		} `json:"species"`
 	}
 	diskPath := filepath.Join(s.plateDir, "index.json")
-	if err := s.getJSON(bgCtx, "https://raw.githubusercontent.com/veteranbv/inky-bird/main/catalog/index.json", &idx); err != nil {
+	if err := s.getJSON(bgCtx, "https://raw.githubusercontent.com/veteranbv/inky-bird/"+inkyBirdCommit+"/catalog/index.json", &idx); err != nil {
 		if raw, rerr := os.ReadFile(diskPath); rerr == nil {
 			_ = json.Unmarshal(raw, &idx)
 		}
@@ -597,7 +622,7 @@ func (s *Store) ensureInkyIndex() {
 		if !strings.HasPrefix(trimmed, "catalog/") {
 			trimmed = "catalog/" + trimmed
 		}
-		fullURL := "https://raw.githubusercontent.com/veteranbv/inky-bird/main/" + trimmed
+		fullURL := "https://raw.githubusercontent.com/veteranbv/inky-bird/" + inkyBirdCommit + "/" + trimmed
 		if sp.CommonName != "" {
 			nextIndex[strings.ToLower(strings.TrimSpace(sp.CommonName))] = fullURL
 		}
@@ -658,17 +683,36 @@ func (s *Store) ensurePaperIndex() {
 			EBirdCode      string            `json:"ebird_code"`
 			RelativeScale  float64           `json:"relative_scale"`
 			Anchors        map[string][2]int `json:"anchors"`
+			Archetype      string            `json:"archetype"`
 			File           string            `json:"file"`
 		} `json:"species"`
 		Props []PaperProp `json:"props"`
 	}
 	diskPath := filepath.Join(s.paperDir, "catalog.json")
-	if err := s.getJSON(bgCtx, "https://raw.githubusercontent.com/ahze/PaperBIRB/main/catalog.json", &idx); err != nil {
-		if raw, rerr := os.ReadFile(diskPath); rerr == nil {
-			_ = json.Unmarshal(raw, &idx)
+	prevRaw, prevErr := os.ReadFile(diskPath)
+	paperBaseURL := "https://paperbirb.perchframe.org/"
+	fetched := false
+	if err := s.getJSON(bgCtx, paperBaseURL+"catalog.json", &idx); err != nil {
+		paperBaseURL = "https://raw.githubusercontent.com/ahze/PaperBIRB/main/"
+		if err2 := s.getJSON(bgCtx, paperBaseURL+"catalog.json", &idx); err2 != nil {
+			if prevErr == nil {
+				_ = json.Unmarshal(prevRaw, &idx)
+			}
+		} else {
+			fetched = true
 		}
-	} else if raw, merr := json.Marshal(&idx); merr == nil {
-		_ = writeAtomic(diskPath, raw)
+	} else {
+		fetched = true
+	}
+	if fetched {
+		if raw, merr := json.Marshal(&idx); merr == nil {
+			if prevErr == nil && len(prevRaw) > 0 && shortHash(prevRaw) != shortHash(raw) {
+				invalidateDirFiles(s.paperDir, ".svg")
+				invalidateDirFiles(s.paperPropsDir, ".svg")
+				bumpCacheRevision()
+			}
+			_ = writeAtomic(diskPath, raw)
+		}
 	}
 	if len(idx.Species) == 0 && len(idx.Props) == 0 {
 		return
@@ -677,6 +721,7 @@ func (s *Store) ensurePaperIndex() {
 	nextIndex := make(map[string]string, len(idx.Species)*3)
 	speciesAnchors := make(map[string]map[string][2]int, len(idx.Species))
 	speciesScales := make(map[string]float64, len(idx.Species)*2)
+	speciesArchetypes := make(map[string]string, len(idx.Species)*2)
 	for _, sp := range idx.Species {
 		rel := sp.File
 		if rel == "" && sp.Slug != "" {
@@ -685,7 +730,7 @@ func (s *Store) ensurePaperIndex() {
 		if rel == "" {
 			continue
 		}
-		fullURL := "https://raw.githubusercontent.com/ahze/PaperBIRB/main/" + strings.TrimLeft(rel, "/")
+		fullURL := paperBaseURL + strings.TrimLeft(rel, "/")
 		if sp.CommonName != "" {
 			key := strings.ToLower(strings.TrimSpace(sp.CommonName))
 			nextIndex[key] = fullURL
@@ -694,6 +739,9 @@ func (s *Store) ensurePaperIndex() {
 			}
 			if sp.RelativeScale > 0 {
 				speciesScales[key] = sp.RelativeScale
+			}
+			if sp.Archetype != "" {
+				speciesArchetypes[key] = sp.Archetype
 			}
 		}
 		if sp.ScientificName != "" {
@@ -704,6 +752,9 @@ func (s *Store) ensurePaperIndex() {
 			}
 			if sp.RelativeScale > 0 {
 				speciesScales[key] = sp.RelativeScale
+			}
+			if sp.Archetype != "" {
+				speciesArchetypes[key] = sp.Archetype
 			}
 		}
 		if sp.EBirdCode != "" {
@@ -719,7 +770,7 @@ func (s *Store) ensurePaperIndex() {
 		if rel == "" {
 			rel = fmt.Sprintf("props/%s.svg", p.Slug)
 		}
-		nextPropURLs[Slug(p.Slug)] = "https://raw.githubusercontent.com/ahze/PaperBIRB/main/" + strings.TrimLeft(rel, "/")
+		nextPropURLs[Slug(p.Slug)] = paperBaseURL + strings.TrimLeft(rel, "/")
 	}
 
 	s.paperMu.Lock()
@@ -731,6 +782,9 @@ func (s *Store) ensurePaperIndex() {
 	}
 	if len(speciesScales) > 0 {
 		s.paperCatalog.SpeciesScales = speciesScales
+	}
+	if len(speciesArchetypes) > 0 {
+		s.paperCatalog.SpeciesArchetypes = speciesArchetypes
 	}
 	if len(idx.Props) > 0 {
 		s.paperCatalog.Props = idx.Props
@@ -749,10 +803,11 @@ func (s *Store) GetPaperCatalog() PaperCatalog {
 	s.paperMu.Lock()
 	defer s.paperMu.Unlock()
 	out := PaperCatalog{
-		CanonicalAnchors: make(map[string][2]int, len(s.paperCatalog.CanonicalAnchors)),
-		SpeciesAnchors:   make(map[string]map[string][2]int, len(s.paperCatalog.SpeciesAnchors)),
-		SpeciesScales:    make(map[string]float64, len(s.paperCatalog.SpeciesScales)),
-		Props:            append([]PaperProp(nil), s.paperCatalog.Props...),
+		CanonicalAnchors:  make(map[string][2]int, len(s.paperCatalog.CanonicalAnchors)),
+		SpeciesAnchors:    make(map[string]map[string][2]int, len(s.paperCatalog.SpeciesAnchors)),
+		SpeciesScales:     make(map[string]float64, len(s.paperCatalog.SpeciesScales)),
+		SpeciesArchetypes: make(map[string]string, len(s.paperCatalog.SpeciesArchetypes)),
+		Props:             append([]PaperProp(nil), s.paperCatalog.Props...),
 	}
 	for k, v := range s.paperCatalog.CanonicalAnchors {
 		out.CanonicalAnchors[k] = v
@@ -766,6 +821,9 @@ func (s *Store) GetPaperCatalog() PaperCatalog {
 	}
 	for sp, sc := range s.paperCatalog.SpeciesScales {
 		out.SpeciesScales[sp] = sc
+	}
+	for sp, arch := range s.paperCatalog.SpeciesArchetypes {
+		out.SpeciesArchetypes[sp] = arch
 	}
 	return out
 }
@@ -830,7 +888,7 @@ func (s *Store) ensureClassicIndex() {
 
 	var manifest map[string]any
 	diskPath := filepath.Join(s.classicDir, "manifest.json")
-	if err := s.getJSON(bgCtx, "https://raw.githubusercontent.com/arnegiacomo/fugleramme/main/assets/artwork/classic/manifest.json", &manifest); err != nil {
+	if err := s.getJSON(bgCtx, "https://raw.githubusercontent.com/arnegiacomo/fugleramme/"+fuglerammeCommit+"/assets/artwork/classic/manifest.json", &manifest); err != nil {
 		if raw, rerr := os.ReadFile(diskPath); rerr == nil {
 			_ = json.Unmarshal(raw, &manifest)
 		}
@@ -843,7 +901,7 @@ func (s *Store) ensureClassicIndex() {
 
 	nextIndex := make(map[string][]string, len(manifest))
 	var perches []string
-	const base = "https://raw.githubusercontent.com/arnegiacomo/fugleramme/main/assets/artwork/classic/"
+	const base = "https://raw.githubusercontent.com/arnegiacomo/fugleramme/" + fuglerammeCommit + "/assets/artwork/classic/"
 	var variantSuffixRe = regexp.MustCompile(`-\d+$`)
 	for rel := range manifest {
 		if strings.HasPrefix(rel, "birds/") && strings.HasSuffix(rel, ".webp") {
@@ -913,7 +971,7 @@ func (s *Store) GetClassicPerch(ctx context.Context, slug string) ([]byte, error
 	if raw, err := os.ReadFile(cachePath); err == nil && len(raw) > 512 {
 		return raw, nil
 	}
-	endpoint := "https://raw.githubusercontent.com/arnegiacomo/fugleramme/main/assets/artwork/classic/perches/" + safeSlug + ".webp"
+	endpoint := "https://raw.githubusercontent.com/arnegiacomo/fugleramme/" + fuglerammeCommit + "/assets/artwork/classic/perches/" + safeSlug + ".webp"
 	raw, err := s.download(ctx, endpoint)
 	if err != nil || len(raw) <= 512 {
 		return nil, fmt.Errorf("classic perch not found: %s", safeSlug)
@@ -958,7 +1016,9 @@ func (s *Store) download(ctx context.Context, target string) ([]byte, error) {
 }
 
 func mimeForExt(ext string) string {
-	switch ext {
+	switch strings.ToLower(ext) {
+	case ".svg":
+		return "image/svg+xml"
 	case ".png":
 		return "image/png"
 	case ".webp":

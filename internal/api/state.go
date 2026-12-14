@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/csv"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -52,6 +54,8 @@ type StateResponse struct {
 	LifeListCount       int                      `json:"life_list_count"`
 	Detections          []birdnet.Detection      `json:"detections"`
 	Species             []birdnet.SpeciesSummary `json:"species"`
+	Achievements        []Achievement            `json:"achievements,omitempty"`
+	CustomPacks         []media.CustomPackInfo   `json:"custom_packs,omitempty"`
 }
 
 func (s *Server) handleProbe(w http.ResponseWriter, r *http.Request) {
@@ -176,6 +180,15 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	normalizeDetectionsTZ(dets, now.Location())
 
 	lifeList := s.refreshLifeList(ctx)
+	if len(settings.IgnoredSpecies) > 0 {
+		filteredLife := make([]birdnet.SpeciesSummary, 0, len(lifeList))
+		for _, sp := range lifeList {
+			if !isIgnoredSpecies(settings.IgnoredSpecies, sp.CommonName) {
+				filteredLife = append(filteredLife, sp)
+			}
+		}
+		lifeList = filteredLife
+	}
 	lifeByName := make(map[string]birdnet.SpeciesSummary, len(lifeList))
 	for _, sp := range lifeList {
 		lifeByName[strings.ToLower(strings.TrimSpace(sp.CommonName))] = sp
@@ -183,10 +196,13 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 
 	mediaOrder, activeMediaStyle, rotateInMin := effectiveMediaOrder(frame, now)
 
-	// Tag critters & optionally hide non-bird detections per frame
+	// Tag critters & optionally hide non-bird or user-ignored detections
 	filteredDets := make([]birdnet.Detection, 0, len(dets))
 	for i := range dets {
 		d := dets[i]
+		if isIgnoredSpecies(settings.IgnoredSpecies, d.CommonName) {
+			continue
+		}
 		d.IsCritter = isCritterSpecies(d.CommonName, d.ScientificName)
 		if d.IsCritter && frame.CritterMode == "hide" {
 			continue
@@ -398,6 +414,8 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		LifeListCount:       len(lifeList),
 		Detections:          dets,
 		Species:             species,
+		Achievements:        s.evaluateAchievements(now, lifeList, species, dets, hourly, todayCount, len(todaySpeciesSet)),
+		CustomPacks:         s.media.ListCustomPacks(),
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -648,6 +666,12 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 	frame := s.getFrame(r.URL.Query().Get("frame"))
 	width, _ := strconv.Atoi(r.URL.Query().Get("w"))
 	height, _ := strconv.Atoi(r.URL.Query().Get("h"))
+	if width < 320 || width > 1600 {
+		width = 800
+	}
+	if height < 240 || height > 1200 {
+		height = 480
+	}
 	paperTheme := frame.Theme == "paper"
 	if th := r.URL.Query().Get("theme"); th == "paper" {
 		paperTheme = true
@@ -655,29 +679,78 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 		paperTheme = false
 	}
 
-	var imgBytes []byte
+	s.mu.RLock()
+	ignored := append([]string(nil), s.settings.IgnoredSpecies...)
+	s.mu.RUnlock()
+
+	var matched *birdnet.Detection
 	if dets, err := s.birdnet.FetchDetections(ctx, 10, ""); err == nil {
-		for _, d := range dets {
+		for i := range dets {
+			d := dets[i]
+			if isIgnoredSpecies(ignored, d.CommonName) {
+				continue
+			}
 			if frame.CritterMode == "hide" && isCritterSpecies(d.CommonName, d.ScientificName) {
 				continue
 			}
-			slug := media.Slug(d.CommonName)
-			// Prefer raster plates or photos for static e-ink PNG rendering
-			if raw, _, _, ierr := s.media.GetImageByOrderSized(ctx, slug, d.CommonName, d.ScientificName, []media.Style{media.StyleIllustrated, media.StylePhoto}, 1280); ierr == nil {
-				imgBytes = raw
-				break
-			}
+			matched = &dets[i]
+			break
 		}
 	}
 
-	pngBytes, err := render.ComposeSnapshot(imgBytes, width, height, paperTheme)
+	captionTitle := ""
+	captionSub := ""
+	cacheRev := media.CacheRevision()
+	etagKey := fmt.Sprintf("empty|%dx%d|%v|%s", width, height, paperTheme, cacheRev)
+	if matched != nil {
+		captionTitle = matched.CommonName
+		if matched.Time != "" {
+			captionSub = matched.Time
+		} else if matched.Timestamp != "" {
+			captionSub = matched.Timestamp
+		}
+		if matched.Source != "" {
+			if captionSub != "" {
+				captionSub += " - " + matched.Source
+			} else {
+				captionSub = matched.Source
+			}
+		}
+		etagKey = fmt.Sprintf("%d|%s|%s|%dx%d|%v|%s", matched.ID, matched.CommonName, matched.Timestamp, width, height, paperTheme, cacheRev)
+	}
+
+	sum := sha256.Sum256([]byte(etagKey))
+	etag := `"pf-` + hex.EncodeToString(sum[:8]) + `"`
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if inm := strings.TrimSpace(r.Header.Get("If-None-Match")); inm != "" && (inm == etag || inm == "W/"+etag) {
+		w.Header().Set("ETag", etag)
+		w.Header().Set("Cache-Control", "public, max-age=60")
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+
+	var imgBytes []byte
+	if matched != nil {
+		slug := media.Slug(matched.CommonName)
+		// Prefer raster plates or photos for static e-ink PNG rendering
+		if raw, _, _, ierr := s.media.GetImageByOrderSized(ctx, slug, matched.CommonName, matched.ScientificName, []media.Style{media.StyleIllustrated, media.StylePhoto}, 1280); ierr == nil {
+			imgBytes = raw
+		}
+	}
+
+	pngBytes, err := render.ComposeSnapshotWithCaption(imgBytes, width, height, paperTheme, captionTitle, captionSub)
 	if err != nil {
 		http.Error(w, "render failed", http.StatusInternalServerError)
 		return
 	}
+	// Avoid caching a caption-only fallback if upstream art fetch failed on a cold cache.
+	if matched != nil && len(imgBytes) == 0 {
+		w.Header().Set("Cache-Control", "no-store")
+	} else {
+		w.Header().Set("ETag", etag)
+		w.Header().Set("Cache-Control", "public, max-age=60")
+	}
 	w.Header().Set("Content-Type", "image/png")
-	w.Header().Set("Cache-Control", "public, max-age=60")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(pngBytes)
 }

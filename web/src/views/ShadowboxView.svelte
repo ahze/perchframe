@@ -2,7 +2,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { fade } from 'svelte/transition';
   import type { SpeciesSummary, StateResponse } from '../lib/types';
-  import { skyPhase, thumbUrl } from '../lib/sky';
+  import { photoUrlForStyle, resolveViewArtwork, skyPhase, thumbUrl } from '../lib/sky';
   import { loadPaperCatalog, speciesScale, type PaperCatalog } from '../lib/paperbirb';
   import PaperBird from '../lib/components/PaperBird.svelte';
 
@@ -14,33 +14,62 @@
   let { state: data, onOpenModal }: Props = $props();
 
   const STAGE_W = 1280;
-  const STAGE_H = 800;
+  const TIER_STEP = 235;
   const FEET_RATIO = 0.8125;
 
-  const SLOTS = [
-    // Upper canopy boughs (4 perches)
-    { cx: 215, branchY: 322, sizePx: 215, flip: false },
-    { cx: 475, branchY: 306, sizePx: 215, flip: false },
-    { cx: 810, branchY: 298, sizePx: 215, flip: true },
-    { cx: 1075, branchY: 318, sizePx: 215, flip: true },
-    // Lower sweeping boughs (5 perches)
-    { cx: 145, branchY: 562, sizePx: 205, flip: false },
-    { cx: 365, branchY: 536, sizePx: 205, flip: false },
-    { cx: 640, branchY: 504, sizePx: 205, flip: false },
-    { cx: 915, branchY: 540, sizePx: 205, flip: true },
-    { cx: 1135, branchY: 564, sizePx: 205, flip: true }
-  ];
+  interface PerchSlot {
+    cx: number;
+    branchY: number;
+    sizePx: number;
+    flip: boolean;
+  }
 
-  let activeStyle = $derived(data.active_media_style ?? data.frame.media_style);
-  let pageSize = $derived(activeStyle === 'paperbirb' ? SLOTS.length : activeStyle === 'illustrated' ? 6 : 8);
+  let resolvedArt = $derived(resolveViewArtwork(data, 'shadowbox'));
+  let activeStyle = $derived(resolvedArt.primary);
+  let isPaperTree = $derived(activeStyle === 'paperbirb');
+  let tierCount = $derived(Math.max(2, Math.ceil(data.species.length / 4)));
+  let treeH = $derived(Math.max(800, 320 + tierCount * TIER_STEP + 140));
+  let lowerTiers = $derived(Array.from({ length: Math.max(1, tierCount - 1) }, (_, idx) => idx + 1));
+
+  let treeSlots = $derived.by((): PerchSlot[] => {
+    const out: PerchSlot[] = [
+      // Tier 0: Upper canopy boughs (4 perches)
+      { cx: 215, branchY: 322, sizePx: 210, flip: false },
+      { cx: 475, branchY: 306, sizePx: 210, flip: false },
+      { cx: 810, branchY: 298, sizePx: 210, flip: true },
+      { cx: 1075, branchY: 318, sizePx: 210, flip: true }
+    ];
+    for (let t = 1; t < tierCount; t++) {
+      const baseY = 540 + (t - 1) * TIER_STEP;
+      const sway = t % 2 === 1 ? 0 : 10;
+      out.push(
+        { cx: 175, branchY: baseY + 20 - sway, sizePx: 204, flip: false },
+        { cx: 445, branchY: baseY - 2 + sway, sizePx: 204, flip: false },
+        { cx: 835, branchY: baseY - 2 - sway, sizePx: 204, flip: true },
+        { cx: 1105, branchY: baseY + 20 + sway, sizePx: 204, flip: true }
+      );
+    }
+    return out;
+  });
+
+  let pageSize = 8;
   let page = $state(0);
   let catalog = $state<PaperCatalog | null>(null);
-  let totalPages = $derived(Math.max(1, Math.ceil(data.species.length / pageSize)));
+  let totalPages = $derived(isPaperTree ? 1 : Math.max(1, Math.ceil(data.species.length / pageSize)));
   let safePage = $derived(page % totalPages);
-  let birds = $derived(data.species.slice(safePage * pageSize, (safePage + 1) * pageSize));
+  let birds = $derived(
+    isPaperTree ? data.species : data.species.slice(safePage * pageSize, (safePage + 1) * pageSize)
+  );
   let sky = $derived(skyPhase(data.local_hour, data.weather));
 
+  let treeScrollEl = $state<HTMLDivElement | null>(null);
+  let lastTreeTouch = 0;
   let pageTimer: ReturnType<typeof setInterval> | null = null;
+  let rafId: number | null = null;
+
+  function markTreeTouch() {
+    lastTreeTouch = Date.now();
+  }
 
   function stepPage(delta: number) {
     if (totalPages <= 1) return;
@@ -53,14 +82,62 @@
     });
     const sec = Math.max(12, data.frame.rotate_sec || 20);
     pageTimer = setInterval(() => {
-      if (totalPages > 1) {
+      if (!isPaperTree && totalPages > 1) {
         page = (page + 1) % totalPages;
       }
     }, sec * 1000);
+
+    // Smooth continuous top-to-bottom tree pan matched to frame rotate_sec (e.g. 20s)
+    const PAUSE_MS = 2500;
+    let phase: 'top' | 'down' | 'bottom' | 'up' = 'top';
+    let phaseElapsed = 0;
+    let lastFrameTs = performance.now();
+
+    const tick = (now: number) => {
+      const dt = Math.min(100, now - lastFrameTs);
+      lastFrameTs = now;
+      if (isPaperTree && treeScrollEl && Date.now() - lastTreeTouch >= 15000) {
+        const maxScroll = treeScrollEl.scrollHeight - treeScrollEl.clientHeight;
+        if (maxScroll > 20) {
+          const panMs = Math.max(8, data.frame.rotate_sec || 20) * 1000;
+          phaseElapsed += dt;
+          if (phase === 'top') {
+            if (phaseElapsed >= PAUSE_MS) {
+              phase = 'down';
+              phaseElapsed = 0;
+            }
+          } else if (phase === 'down') {
+            const p = Math.min(1, phaseElapsed / panMs);
+            treeScrollEl.scrollTop = maxScroll * p;
+            if (p >= 1) {
+              phase = 'bottom';
+              phaseElapsed = 0;
+            }
+          } else if (phase === 'bottom') {
+            if (phaseElapsed >= PAUSE_MS) {
+              phase = 'up';
+              phaseElapsed = 0;
+            }
+          } else {
+            const p = Math.min(1, phaseElapsed / panMs);
+            treeScrollEl.scrollTop = maxScroll * (1 - p);
+            if (p >= 1) {
+              phase = 'top';
+              phaseElapsed = 0;
+            }
+          }
+        }
+      } else {
+        phaseElapsed = 0;
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
   });
 
   onDestroy(() => {
     if (pageTimer) clearInterval(pageTimer);
+    if (rafId !== null) cancelAnimationFrame(rafId);
   });
 
   function paperUrl(sp: SpeciesSummary): string {
@@ -70,148 +147,214 @@
 </script>
 
 <section class={`shadowbox sky-${sky} mode-${activeStyle}`}>
-  <header class="sb-top">
-    <div>
-      <h1>{data.title}</h1>
-      <p>
-        {#if data.is_yesterday_fallback}
-          {data.species.length} recent species (from yesterday)
-        {:else}
-          {data.species_today} species today
-        {/if}
+  {#if !isPaperTree}
+    <header class="sb-top">
+      <div>
+        <h1>{data.title}</h1>
+        <p>
+          {#if data.is_yesterday_fallback}
+            {data.species.length} recent species (from yesterday)
+          {:else}
+            {data.species_today} species today
+          {/if}
+          {#if totalPages > 1}
+            · showing {safePage * pageSize + 1}–{Math.min((safePage + 1) * pageSize, data.species.length)} of {data.species.length}
+          {/if}
+          · tap any bird {data.frame.has_audio !== false ? 'to listen' : 'for details'}
+        </p>
+      </div>
+      <div class="sb-right">
         {#if totalPages > 1}
-          · showing {safePage * pageSize + 1}–{Math.min((safePage + 1) * pageSize, data.species.length)} of {data.species.length}
+          <div class="pager">
+            <button type="button" onclick={() => stepPage(-1)} aria-label="Previous flock">‹</button>
+            <span>{safePage + 1} / {totalPages}</span>
+            <button type="button" onclick={() => stepPage(1)} aria-label="Next flock">›</button>
+          </div>
         {/if}
-        · tap any bird {data.frame.has_audio !== false ? 'to listen' : 'for details'}
-      </p>
-    </div>
-    <div class="sb-right">
-      {#if totalPages > 1}
-        <div class="pager">
-          <button type="button" onclick={() => stepPage(-1)} aria-label="Previous flock">‹</button>
-          <span>{safePage + 1} / {totalPages}</span>
-          <button type="button" onclick={() => stepPage(1)} aria-label="Next flock">›</button>
-        </div>
-      {/if}
-      <div class="sb-date">{data.date_label}</div>
-    </div>
-  </header>
+        <div class="sb-date">{data.date_label}</div>
+      </div>
+    </header>
+  {/if}
 
   {#if activeStyle === 'paperbirb'}
-    <!-- PAPERBIRB MODE: Cut-Paper Oak Tree -->
+    <!-- PAPERBIRB MODE: Tall Growing Cut-Paper Oak Tree (vertical scroll) -->
     <svg class="sky-svg" viewBox="0 0 1280 800" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-      <defs>
-        <filter id="sb-hill-drop" x="-10%" y="-10%" width="120%" height="140%">
-          <feDropShadow dx="0" dy="-4" stdDeviation="8" flood-color="#000" flood-opacity="0.22" />
-        </filter>
-      </defs>
       <rect width="1280" height="800" class="sb-bg" />
-      <path d="M -40 820 Q 260 675 610 745 Q 980 810 1320 695 L 1320 820 Z" class="sb-hill-back" />
-      <path d="M -40 820 Q 340 725 690 770 Q 1020 815 1320 735 L 1320 820 Z" class="sb-hill" filter="url(#sb-hill-drop)" />
     </svg>
 
-    <div class="tree-stage">
-      <svg class="tree-svg" viewBox="0 0 1280 800" preserveAspectRatio="none" aria-hidden="true">
-        <defs>
-          <filter id="sb-tree-drop" x="-10%" y="-10%" width="120%" height="130%">
-            <feDropShadow dx="3" dy="7" stdDeviation="5" flood-color="#000" flood-opacity="0.28" />
-          </filter>
-        </defs>
+    <div
+      class="tree-scroll"
+      role="region"
+      aria-label="Scrollable bird tree"
+      bind:this={treeScrollEl}
+      onpointerdown={markTreeTouch}
+      onwheel={markTreeTouch}
+      ontouchstart={markTreeTouch}
+    >
+      <div class="tree-stage" style:aspect-ratio={`${STAGE_W} / ${treeH}`}>
+        <header class="sb-top">
+          <div>
+            <h1>{data.title}</h1>
+            <p>
+              {#if data.is_yesterday_fallback}
+                {data.species.length} recent species (from yesterday)
+              {:else}
+                {data.species_today} species today
+              {/if}
+              {#if tierCount > 2}
+                · scroll tree
+              {/if}
+              · tap any bird {data.frame.has_audio !== false ? 'to listen' : 'for details'}
+            </p>
+          </div>
+          <div class="sb-right">
+            <div class="sb-date">{data.date_label}</div>
+          </div>
+        </header>
+        <svg class="tree-svg" viewBox={`0 0 ${STAGE_W} ${treeH}`} preserveAspectRatio="none" aria-hidden="true">
+          <defs>
+            <filter id="sb-tree-drop" x="-10%" y="-5%" width="120%" height="112%">
+              <feDropShadow dx="3" dy="7" stdDeviation="5" flood-color="#000" flood-opacity="0.28" />
+            </filter>
+          </defs>
 
-        <!-- Unified organic cut-paper canopy silhouette (two layered paper clouds, no Venn edges) -->
-        <path
-          d="M 100 325 C 80 230, 175 155, 285 168 C 345 92, 485 68, 595 104 C 685 54, 845 68, 920 142 C 1035 128, 1175 190, 1185 305 C 1210 375, 1145 435, 1045 425 C 940 448, 790 432, 650 436 C 510 432, 355 446, 235 426 C 145 432, 82 385, 100 325 Z"
-          class="sb-canopy-back"
-          filter="url(#sb-tree-drop)"
-        />
-        <path
-          d="M 155 345 C 148 268, 228 212, 330 226 C 398 164, 515 148, 620 176 C 722 140, 856 164, 932 224 C 1028 216, 1126 266, 1126 342 C 1124 398, 1052 426, 956 416 C 842 430, 738 418, 638 422 C 538 418, 422 430, 315 416 C 218 424, 154 395, 155 345 Z"
-          class="sb-canopy-front"
-        />
+          <!-- Rolling woodland hills anchored at the tree roots -->
+          <path
+            d={`M -40 ${treeH + 10} Q 260 ${treeH - 125} 610 ${treeH - 60} Q 980 ${treeH + 5} 1320 ${treeH - 105} L 1320 ${treeH + 10} Z`}
+            class="sb-hill-back"
+          />
+          <path
+            d={`M -40 ${treeH + 10} Q 340 ${treeH - 75} 690 ${treeH - 35} Q 1020 ${treeH + 10} 1320 ${treeH - 65} L 1320 ${treeH + 10} Z`}
+            class="sb-hill"
+          />
 
-        <!-- Central oak trunk smoothly merging into upper bough Y-fork -->
-        <path
-          d="M 596 810 C 604 680, 610 530, 612 365 C 612 340, 618 322, 640 318 C 662 322, 668 340, 670 365 C 674 530, 682 680, 702 810 Z"
-          class="sb-trunk"
-          filter="url(#sb-tree-drop)"
-        />
-        <path
-          d="M 624 805 C 628 680, 632 530, 632 375 L 646 375 C 646 530, 648 680, 654 805 Z"
-          class="sb-trunk-hl"
-        />
+          <!-- Unified organic cut-paper canopy silhouette at the crown -->
+          <path
+            d="M 100 325 C 80 230, 175 155, 285 168 C 345 92, 485 68, 595 104 C 685 54, 845 68, 920 142 C 1035 128, 1175 190, 1185 305 C 1210 375, 1145 435, 1045 425 C 940 448, 790 432, 650 436 C 510 432, 355 446, 235 426 C 145 432, 82 385, 100 325 Z"
+            class="sb-canopy-back"
+            filter="url(#sb-tree-drop)"
+          />
+          <path
+            d="M 155 345 C 148 268, 228 212, 330 226 C 398 164, 515 148, 620 176 C 722 140, 856 164, 932 224 C 1028 216, 1126 266, 1126 342 C 1124 398, 1052 426, 956 416 C 842 430, 738 418, 638 422 C 538 418, 422 430, 315 416 C 218 424, 154 395, 155 345 Z"
+            class="sb-canopy-front"
+          />
 
-        <!-- Upper-left & upper-right boughs -->
-        <path
-          d="M 632 332 Q 545 304 475 304 Q 345 304 215 320 Q 130 330 70 342 L 76 364 Q 140 352 220 344 Q 350 330 475 332 Q 550 334 628 364 Z"
-          class="sb-branch-back"
-          filter="url(#sb-tree-drop)"
-        />
-        <path
-          d="M 648 332 Q 730 296 810 296 Q 940 296 1075 316 Q 1155 328 1212 340 L 1206 362 Q 1150 350 1070 340 Q 940 324 810 324 Q 735 324 654 362 Z"
-          class="sb-branch-back"
-          filter="url(#sb-tree-drop)"
-        />
+          <!-- Continuous oak trunk growing from the canopy all the way to the roots -->
+          <path
+            d={`M 590 ${treeH + 10} C 602 ${treeH - 120}, 610 ${Math.round(treeH * 0.55)}, 612 365 C 612 340, 618 322, 640 318 C 662 322, 668 340, 670 365 C 674 ${Math.round(treeH * 0.55)}, 684 ${treeH - 120}, 706 ${treeH + 10} Z`}
+            class="sb-trunk"
+            filter="url(#sb-tree-drop)"
+          />
+          <path
+            d={`M 622 ${treeH + 5} L 632 375 L 646 375 L 656 ${treeH + 5} Z`}
+            class="sb-trunk-hl"
+          />
 
-        <!-- Lower sweeping boughs + center fork -->
-        <path
-          d="M 625 516 Q 495 524 365 534 Q 250 544 145 560 Q 75 570 28 584 L 34 610 Q 85 596 152 586 Q 258 570 370 562 Q 500 554 625 552 Z"
-          class="sb-branch-front"
-          filter="url(#sb-tree-drop)"
-        />
-        <path
-          d="M 550 508 Q 640 498 730 510 L 726 538 Q 640 526 554 536 Z"
-          class="sb-branch-front"
-          filter="url(#sb-tree-drop)"
-        />
-        <path
-          d="M 658 516 Q 785 526 915 538 Q 1030 548 1135 562 Q 1205 572 1252 586 L 1246 612 Q 1195 598 1128 588 Q 1022 574 910 566 Q 780 556 658 552 Z"
-          class="sb-branch-front"
-          filter="url(#sb-tree-drop)"
-        />
+          <!-- Cut-paper oak knot hollow with a curious little squirrel peeking out -->
+          <g class="sb-knot" transform="translate(640 438)">
+            <!-- Bark rim & hollow shadow -->
+            <ellipse cx="0" cy="4" rx="22" ry="26" class="sb-knot-rim" />
+            <ellipse cx="0" cy="4" rx="17" ry="21" class="sb-knot-hole" />
+            <!-- Peeking cut-paper squirrel -->
+            <g class="sb-squirrel">
+              <!-- Fluffy tail curl peeking behind -->
+              <path d="M 10 10 C 26 2, 26 -14, 14 -16 C 9 -17, 7 -11, 11 -6 Z" class="sb-sq-tail" />
+              <!-- Perky ears -->
+              <path d="M -10 -7 L -13 -19 L -3 -12 Z" class="sb-sq-fur" />
+              <path d="M 10 -7 L 13 -19 L 3 -12 Z" class="sb-sq-fur" />
+              <path d="M -9 -9 L -11 -16 L -5 -12 Z" class="sb-sq-ear-in" />
+              <path d="M 9 -9 L 11 -16 L 5 -12 Z" class="sb-sq-ear-in" />
+              <!-- Head & muzzle -->
+              <ellipse cx="0" cy="-1" rx="13" ry="12" class="sb-sq-fur" />
+              <ellipse cx="0" cy="3" rx="9" ry="7" class="sb-sq-belly" />
+              <!-- Eyes & nose -->
+              <circle cx="-5" cy="-3" r="2.4" fill="#171412" />
+              <circle cx="5" cy="-3" r="2.4" fill="#171412" />
+              <circle cx="-5.7" cy="-3.8" r="0.85" fill="#ffffff" />
+              <circle cx="4.3" cy="-3.8" r="0.85" fill="#ffffff" />
+              <ellipse cx="0" cy="1.5" rx="2.3" ry="1.6" fill="#2a1d17" />
+              <!-- Tiny paws resting on the knot lip -->
+              <ellipse cx="-8" cy="15" rx="4.2" ry="3" class="sb-sq-fur" />
+              <ellipse cx="8" cy="15" rx="4.2" ry="3" class="sb-sq-fur" />
+            </g>
+            <!-- Lower bark lip overlapping squirrel base -->
+            <path d="M -19 16 Q 0 24 19 16 L 19 28 Q 0 34 -19 28 Z" class="sb-trunk" />
+          </g>
 
-        <!-- Cut-paper leaf sprigs along branch tips -->
-        <g class="sb-leaf" filter="url(#sb-tree-drop)">
-          <path d="M 92 346 Q 58 318 82 300 Q 108 318 98 344 Z" />
-          <path d="M 1184 342 Q 1218 314 1194 296 Q 1168 314 1178 340 Z" />
-          <path d="M 58 586 Q 26 556 50 538 Q 76 556 66 584 Z" />
-          <path d="M 1222 588 Q 1254 558 1230 540 Q 1204 558 1214 586 Z" />
-        </g>
-      </svg>
+          <!-- Tier 0: Upper-left & upper-right canopy boughs -->
+          <path
+            d="M 632 332 Q 545 304 475 304 Q 345 304 215 320 Q 130 330 70 342 L 76 364 Q 140 352 220 344 Q 350 330 475 332 Q 550 334 628 364 Z"
+            class="sb-branch-back"
+            filter="url(#sb-tree-drop)"
+          />
+          <path
+            d="M 648 332 Q 730 296 810 296 Q 940 296 1075 316 Q 1155 328 1212 340 L 1206 362 Q 1150 350 1070 340 Q 940 324 810 324 Q 735 324 654 362 Z"
+            class="sb-branch-back"
+            filter="url(#sb-tree-drop)"
+          />
 
-      {#key safePage}
-        <div class="perches" transition:fade={{ duration: 320 }}>
+          <!-- Tier 1..N: Repeating sweeping boughs down the trunk -->
+          {#each lowerTiers as t (t)}
+            {@const y = 540 + (t - 1) * TIER_STEP}
+            {@const sway = t % 2 === 1 ? 0 : 10}
+            <path
+              d={`M 624 ${y - 22} Q 520 ${y - 12 + sway} 445 ${y - 4 + sway} Q 305 ${y + 6} 175 ${y + 18 - sway} Q 95 ${y + 28 - sway} 42 ${y + 42 - sway} L 48 ${y + 66 - sway} Q 102 ${y + 52 - sway} 180 ${y + 42 - sway} Q 310 ${y + 32} 448 ${y + 24 + sway} Q 530 ${y + 18 + sway} 624 ${y + 14} Z`}
+              class={t % 2 === 1 ? 'sb-branch-front' : 'sb-branch-back'}
+              filter="url(#sb-tree-drop)"
+            />
+            <path
+              d={`M 656 ${y - 22} Q 760 ${y - 12 - sway} 835 ${y - 4 - sway} Q 975 ${y + 6} 1105 ${y + 18 + sway} Q 1185 ${y + 28 + sway} 1238 ${y + 42 + sway} L 1232 ${y + 66 + sway} Q 1178 ${y + 52 + sway} 1100 ${y + 42 + sway} Q 970 ${y + 32} 832 ${y + 24 - sway} Q 750 ${y + 18 - sway} 656 ${y + 14} Z`}
+              class={t % 2 === 1 ? 'sb-branch-front' : 'sb-branch-back'}
+              filter="url(#sb-tree-drop)"
+            />
+            <g class="sb-leaf" filter="url(#sb-tree-drop)">
+              <path d={`M 68 ${y + 44 - sway} Q 36 ${y + 14 - sway} 60 ${y - 4 - sway} Q 86 ${y + 14 - sway} 76 ${y + 42 - sway} Z`} />
+              <path d={`M 1212 ${y + 44 + sway} Q 1244 ${y + 14 + sway} 1220 ${y - 4 + sway} Q 1194 ${y + 14 + sway} 1204 ${y + 42 + sway} Z`} />
+            </g>
+          {/each}
+
+          <!-- Canopy tip leaf sprigs -->
+          <g class="sb-leaf" filter="url(#sb-tree-drop)">
+            <path d="M 92 346 Q 58 318 82 300 Q 108 318 98 344 Z" />
+            <path d="M 1184 342 Q 1218 314 1194 296 Q 1168 314 1178 340 Z" />
+          </g>
+        </svg>
+
+        <div class="perches">
           {#each birds as sp, i (sp.common_name)}
-            {@const slot = SLOTS[i]}
-            {@const leftPct = ((slot.cx - slot.sizePx / 2) / STAGE_W) * 100}
-            {@const topPct = ((slot.branchY - slot.sizePx * FEET_RATIO) / STAGE_H) * 100}
-            {@const widthPct = (slot.sizePx / STAGE_W) * 100}
-            <button
-              class="perched"
-              style:left={`${leftPct.toFixed(2)}%`}
-              style:top={`${topPct.toFixed(2)}%`}
-              style:width={`${widthPct.toFixed(2)}%`}
-              onclick={() => onOpenModal(sp)}
-              title={`${sp.common_name} (${sp.count}×)`}
-            >
-              <div
-                class="perched-bird"
-                style:transform={`scale(${speciesScale(catalog, sp.common_name)})`}
+            {@const slot = treeSlots[i]}
+            {#if slot}
+              {@const leftPct = ((slot.cx - slot.sizePx / 2) / STAGE_W) * 100}
+              {@const topPct = ((slot.branchY - slot.sizePx * FEET_RATIO) / treeH) * 100}
+              {@const widthPct = (slot.sizePx / STAGE_W) * 100}
+              <button
+                class="perched"
+                style:left={`${leftPct.toFixed(2)}%`}
+                style:top={`${topPct.toFixed(2)}%`}
+                style:width={`${widthPct.toFixed(2)}%`}
+                onclick={() => onOpenModal(sp)}
+                title={`${sp.common_name} (${sp.count}×)`}
               >
-                <PaperBird
-                  src={paperUrl(sp)}
-                  alt={sp.common_name}
-                  speciesName={sp.common_name}
-                  propsMode={data.frame.props_mode}
-                  weather={data.weather}
-                  localHour={data.local_hour}
-                  compact={true}
-                  showBackBranch={false}
-                  medallionFallback={true}
-                  flip={slot.flip}
-                />
-              </div>
-              <span class="pill">{sp.common_name} · {sp.count}×</span>
-            </button>
+                <div
+                  class="perched-bird"
+                  style:transform={`scale(${speciesScale(catalog, sp.common_name)})`}
+                >
+                  <PaperBird
+                    src={paperUrl(sp)}
+                    alt={sp.common_name}
+                    speciesName={sp.common_name}
+                    propsMode={data.frame.props_mode}
+                    weather={data.weather}
+                    localHour={data.local_hour}
+                    compact={true}
+                    showBackBranch={false}
+                    medallionFallback={true}
+                    flip={slot.flip}
+                  />
+                </div>
+                <span class="pill">{sp.common_name} · {sp.count}×</span>
+              </button>
+            {/if}
           {:else}
             <div class="sb-empty">
               <h2>Quiet tree for now</h2>
@@ -219,7 +362,7 @@
             </div>
           {/each}
         </div>
-      {/key}
+      </div>
     </div>
   {:else}
     <!-- CLASSIC CUTS (Specimen Collage) / INKY PLATES (Print Wall) / HD PHOTOS (Photo Wall) -->
@@ -229,7 +372,9 @@
           <button class="wall-item" onclick={() => onOpenModal(sp)}>
             <div class="wall-art">
               <img
-                src={activeStyle === 'classic' ? sp.photo_url : thumbUrl(sp.photo_url, 480)}
+                src={activeStyle === 'classic'
+                  ? photoUrlForStyle(sp.photo_url, activeStyle, resolvedArt.packs)
+                  : thumbUrl(photoUrlForStyle(sp.photo_url, activeStyle, resolvedArt.packs), 480)}
                 alt={sp.common_name}
                 loading="lazy"
               />
@@ -285,12 +430,27 @@
     z-index: 1;
   }
 
+  .tree-scroll {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 84px;
+  }
+
+  .tree-scroll::-webkit-scrollbar {
+    display: none;
+  }
+
   .tree-stage {
     position: relative;
-    z-index: 3;
-    width: min(100vw, 160vh);
-    height: min(100vh, 62.5vw);
+    width: min(100%, 1280px);
+    margin: 0 auto;
     flex-shrink: 0;
+    container-type: inline-size;
   }
 
   .tree-svg {
@@ -340,6 +500,35 @@
   }
   .sb-leaf {
     fill: #3a6b4c;
+  }
+  .sb-knot-rim {
+    fill: #5a4435;
+  }
+  .sb-knot-hole {
+    fill: #1b130e;
+  }
+  .sb-sq-fur {
+    fill: #a85c32;
+  }
+  .sb-sq-tail {
+    fill: #8f4a26;
+  }
+  .sb-sq-ear-in {
+    fill: #d9a07e;
+  }
+  .sb-sq-belly {
+    fill: #e8cfa9;
+  }
+  .sb-squirrel {
+    animation: sq-peek 7.5s ease-in-out infinite;
+  }
+  @keyframes sq-peek {
+    0%, 72%, 100% {
+      transform: translateY(0px);
+    }
+    80%, 88% {
+      transform: translateY(6px);
+    }
   }
 
   :global(body.theme-paper) .sb-bg {
@@ -484,16 +673,16 @@
 
   .pill {
     margin-top: -6px;
-    padding: 3px 10px;
+    padding: 3px clamp(6px, 0.8cqw, 10px);
     border-radius: 999px;
     background: var(--glass);
     border: 1px solid var(--glass-border);
     backdrop-filter: blur(8px);
     color: var(--text);
-    font-size: 12px;
+    font-size: clamp(9px, 1.05cqw, 12.5px);
     font-weight: 700;
     white-space: nowrap;
-    max-width: 125%;
+    max-width: 118%;
     overflow: hidden;
     text-overflow: ellipsis;
   }

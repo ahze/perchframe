@@ -64,7 +64,13 @@
 
   let backProp = $derived.by((): PaperPropDef | null => {
     if (!showBackBranch || !hasRemoteProps || !allowNatural) return null;
-    const pool = (catalog?.props ?? []).filter((p) => p.layer === 'back');
+    const allBack = (catalog?.props ?? []).filter((p) => p.layer === 'back');
+    if (allBack.length === 0) return null;
+    const arch = catalog?.species_archetypes?.[speciesName.toLowerCase().trim()];
+    const matched = arch
+      ? allBack.filter((p) => p.compatible_archetypes && p.compatible_archetypes.includes(arch))
+      : [];
+    const pool = matched.length > 0 ? matched : allBack.filter((p) => !p.compatible_archetypes || p.compatible_archetypes.length === 0);
     if (pool.length === 0) return null;
     return pool[seed % pool.length];
   });

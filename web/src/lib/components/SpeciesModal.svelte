@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import type { CritterMode, Detection, FrameProfile, MediaStyle, PropsMode, SpeciesSummary, WeatherInfo } from '../types';
-  import { detectionAction, sendFrameCommand } from '../api';
+  import type { CritterMode, Detection, FrameProfile, MediaStyle, PropsMode, SpeciesFacts, SpeciesSummary, WeatherInfo } from '../types';
+  import { detectionAction, fetchSpeciesFacts, sendFrameCommand } from '../api';
   import PaperBird from './PaperBird.svelte';
 
   interface Props {
@@ -21,6 +21,7 @@
     onPlay: (url: string) => void;
     onClose: () => void;
     onMutated: () => void;
+    onIgnoreSpecies?: (commonName: string) => Promise<void>;
   }
 
   let {
@@ -39,7 +40,8 @@
     isPlaying,
     onPlay,
     onClose,
-    onMutated
+    onMutated,
+    onIgnoreSpecies
   }: Props = $props();
 
   let busyId = $state<number | null>(null);
@@ -50,6 +52,9 @@
   let localVerdicts = $state<Record<number, string>>({});
   let pushLabel = $state('');
   let pushTimer: ReturnType<typeof setTimeout> | null = null;
+  let ignoreConfirm = $state(false);
+  let ignoreBusy = $state(false);
+  let facts = $state<SpeciesFacts | null>(null);
 
   let otherFrames = $derived(frames.filter((f) => f.id !== currentFrameId));
   let targetFrame = $derived(
@@ -66,11 +71,29 @@
       feedback = '';
       feedbackError = false;
       pushLabel = '';
+      ignoreConfirm = false;
+      ignoreBusy = false;
       if (feedbackTimer) {
         clearTimeout(feedbackTimer);
         feedbackTimer = null;
       }
     }
+  });
+
+  $effect(() => {
+    if (!species) {
+      facts = null;
+      return;
+    }
+    const name = species.common_name;
+    const sci = species.scientific_name || '';
+    let cancelled = false;
+    void fetchSpeciesFacts(name, sci).then((res) => {
+      if (!cancelled) facts = res;
+    });
+    return () => {
+      cancelled = true;
+    };
   });
 
   onDestroy(() => {
@@ -250,10 +273,58 @@
               {/each}
             </select>
           {/if}
+          {#if onIgnoreSpecies}
+            <button
+              type="button"
+              class="action-btn hide-species-btn"
+              class:confirm={ignoreConfirm}
+              disabled={ignoreBusy}
+              title="Hide this species from all views, life list, and alerts (reversible in Yard -> Integrations)"
+              onclick={async () => {
+                if (!species) return;
+                if (!ignoreConfirm) {
+                  ignoreConfirm = true;
+                  return;
+                }
+                ignoreBusy = true;
+                try {
+                  await onIgnoreSpecies(species.common_name);
+                  onClose();
+                } catch {
+                  setStatus('Failed to hide species', true);
+                  ignoreConfirm = false;
+                } finally {
+                  ignoreBusy = false;
+                }
+              }}
+            >
+              {ignoreBusy ? 'Hiding…' : ignoreConfirm ? 'Confirm Hide?' : 'Hide Species'}
+            </button>
+          {/if}
         </div>
 
         {#if species.blurb}
           <p class="blurb">{species.blurb}</p>
+        {/if}
+
+        {#if facts && (facts.habitat || facts.diet || facts.size || facts.song)}
+          <div class="modal-facts">
+            {#if facts.habitat}
+              <div class="mf-item"><span>Habitat</span><strong>{facts.habitat}</strong></div>
+            {/if}
+            {#if facts.diet}
+              <div class="mf-item"><span>Diet</span><strong>{facts.diet}</strong></div>
+            {/if}
+            {#if facts.size}
+              <div class="mf-item"><span>Size</span><strong>{facts.size}</strong></div>
+            {/if}
+            {#if facts.season}
+              <div class="mf-item"><span>Season</span><strong>{facts.season}</strong></div>
+            {/if}
+            {#if facts.song}
+              <div class="mf-item mf-wide"><span>Song &amp; Call</span><strong>{facts.song}</strong></div>
+            {/if}
+          </div>
         {/if}
 
         {#if hasPin}
@@ -410,6 +481,25 @@
     background: var(--surface-2);
     color: var(--text);
     cursor: pointer;
+  }
+
+  .hide-species-btn {
+    padding: 5px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 0.15s, color 0.15s, background 0.15s;
+  }
+
+  .hide-species-btn:hover,
+  .hide-species-btn.confirm {
+    border-color: rgba(248, 113, 113, 0.55);
+    color: #f87171;
+    background: rgba(248, 113, 113, 0.12);
   }
 
   .right {
@@ -656,5 +746,41 @@
       padding: 16px;
       overflow-y: visible;
     }
+  }
+
+  .modal-facts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 14px;
+  }
+
+  .mf-item {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    padding: 7px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .mf-item.mf-wide {
+    grid-column: 1 / -1;
+  }
+
+  .mf-item span {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  .mf-item strong {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text);
+    line-height: 1.3;
   }
 </style>

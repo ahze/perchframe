@@ -4,30 +4,208 @@
   import {
     controlFrameHardware,
     deleteFrame,
+    getPrecacheStatus,
     lockAdmin,
+    refreshArtCache,
     saveFrame,
     saveSettings,
     sendFrameCommand,
     setAdminPIN,
     setFrameBrightness,
+    startPrecacheYardArt,
     testAlertWebhook,
-    unlockAdmin
+    unlockAdmin,
+    type PrecacheStatus
   } from '../lib/api';
-  import type { FrameProfile, MediaStyle, StateResponse, ThemeMode } from '../lib/types';
+  import type { DisplayView, FrameProfile, MediaStyle, StateResponse, ThemeMode, ViewMode } from '../lib/types';
+
+  const DISPLAY_VIEWS: Array<{ id: DisplayView; label: string }> = [
+    { id: 'gallery', label: 'Gallery' },
+    { id: 'shadowbox', label: 'Shadowbox' },
+    { id: 'journal', label: 'Journal' },
+    { id: 'species', label: 'Species' }
+  ];
+  const VIEW_CYCLE_MINS = [2, 3, 5, 10, 15, 30];
+
+  type YardTab = 'overview' | 'frames' | 'badges' | 'integrations';
 
   interface Props {
     state: StateResponse;
+    activeTab?: YardTab;
+    selectedFrameId?: string;
+    onTabChange?: (tab: YardTab) => void;
+    onSelectFrame?: (id: string) => void;
     onUpdateFrame: (fp: FrameProfile) => Promise<void>;
     onReload: () => void;
     onPreviewNight: () => void;
     onOpenSetup: () => void;
   }
 
-  let { state: data, onUpdateFrame, onReload, onOpenSetup }: Props = $props();
+  let {
+    state: data,
+    activeTab: routeTab = 'overview',
+    selectedFrameId: routeFrameId = '',
+    onTabChange,
+    onSelectFrame,
+    onUpdateFrame,
+    onReload,
+    onOpenSetup
+  }: Props = $props();
 
-  type YardTab = 'overview' | 'frames' | 'integrations';
   let activeTab = $state<YardTab>('overview');
   let selectedFrameId = $state('');
+  let detailFrameId = $state('');
+  let detailDrawer = $state<'' | 'rename' | 'pair'>('');
+  let newFrameSyncFrom = $state('');
+
+  $effect(() => {
+    activeTab = routeTab;
+  });
+
+  $effect(() => {
+    detailFrameId = routeFrameId;
+    if (routeFrameId) {
+      selectedFrameId = routeFrameId;
+    }
+  });
+
+  function setTab(t: YardTab) {
+    activeTab = t;
+    if (t === 'frames') {
+      detailFrameId = '';
+      detailDrawer = '';
+      onSelectFrame?.('');
+    }
+    onTabChange?.(t);
+  }
+
+  function selectFrame(id: string) {
+    selectedFrameId = id;
+    if (activeTab === 'frames') {
+      detailFrameId = id;
+      detailDrawer = '';
+    }
+    onSelectFrame?.(id);
+  }
+
+  function backToFleet() {
+    detailFrameId = '';
+    detailDrawer = '';
+    onSelectFrame?.('');
+  }
+
+  function frameNowLabel(f: FrameProfile): string {
+    const c = f.current;
+    if (!c) return '';
+    if (c.night) return 'Sleeping · Night Clock';
+    const vw = c.view ? c.view.charAt(0).toUpperCase() + c.view.slice(1) : 'Gallery';
+    if (c.view === 'gallery' && c.bird) return `${vw} · ${c.bird}`;
+    return vw;
+  }
+
+  let followLivePreview = $state(true);
+
+  function fitMiniIframe(iframe: HTMLIFrameElement) {
+    const update = () => {
+      const parent = iframe.parentElement;
+      if (!parent) return;
+      const s = Math.max(0.12, parent.clientWidth / 1280);
+      iframe.style.transform = `scale(${s})`;
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    if (iframe.parentElement) ro.observe(iframe.parentElement);
+    return {
+      destroy() {
+        ro.disconnect();
+      }
+    };
+  }
+
+  $effect(() => {
+    const cur = editingFrame.current;
+    if (activeTab === 'frames' && detailFrameId && followLivePreview && cur && !cur.night) {
+      if (cur.view === 'gallery' || cur.view === 'shadowbox' || cur.view === 'journal' || cur.view === 'species') {
+        previewView = cur.view;
+        postPreview({ type: 'perchframe_preview_view', view: cur.view, bird: cur.bird });
+      }
+    }
+  });
+
+  function frameKindLabel(f: FrameProfile): string {
+    if (f.native_app) return 'Android Kiosk';
+    if (f.id === 'default') return 'Default Fallback';
+    return 'Web Display';
+  }
+
+  function frameSummary(f: FrameProfile): string {
+    const src = f.sync_from ? data.frames.find((x) => x.id === f.sync_from) : null;
+    if (src) return `Synced with ${src.name}`;
+    const th = f.theme === 'paper' ? 'Paper' : 'Dark';
+    const vm = f.view_mode ?? (f.auto_cycle_views ? 'cycle' : 'single');
+    const vw = vm === 'single' ? f.default_view : vm === 'random' ? 'Random Views' : 'Auto-Cycle';
+    const art = f.inherit_artwork
+      ? 'Yard Art'
+      : f.media_mode === 'random'
+        ? 'Random Art'
+        : f.media_mode === 'rotate'
+          ? `Rotate ${f.media_rotate_hours || 4}h`
+          : STYLE_LABELS[f.media_style] ?? f.media_style;
+    return `${th} · ${vw} · ${art}`;
+  }
+
+  async function cloneFrame(src: FrameProfile) {
+    const baseName = `${src.name} Copy`;
+    cmdError = '';
+    try {
+      const created = await saveFrame(
+        {
+          ...src,
+          id: `${src.id}-copy-${Math.floor(Date.now() % 10000)}`,
+          name: baseName,
+          sync_from: '',
+          wallpanel_url: ''
+        },
+        true
+      );
+      selectFrame(created.id);
+      onReload();
+    } catch (e) {
+      cmdError = e instanceof Error ? e.message : 'Failed to clone frame';
+    }
+  }
+
+  async function linkFrameTo(targetId: string) {
+    if (!targetId) {
+      // Unlink: copy current effective settings from the linked source into this frame so nothing changes visually
+      const src = editingFrame.sync_from ? data.frames.find((x) => x.id === editingFrame.sync_from) : null;
+      if (src) {
+        await patchFrame({
+          ...src,
+          id: editingFrame.id,
+          name: editingFrame.name,
+          wallpanel_url: editingFrame.wallpanel_url,
+          sync_from: ''
+        });
+      } else {
+        await patchFrame({ sync_from: '' });
+      }
+      return;
+    }
+    await patchFrame({ sync_from: targetId });
+  }
+
+  async function sendCardCmd(id: string, name: string, action: 'night' | 'wake' | 'reload') {
+    cmdError = '';
+    try {
+      await sendFrameCommand(id, action);
+      cmdNote = `Sent "${action}" to ${name}`;
+      if (cmdTimer) clearTimeout(cmdTimer);
+      cmdTimer = setTimeout(() => (cmdNote = ''), 2400);
+    } catch (e) {
+      cmdError = e instanceof Error ? e.message : 'Command failed';
+    }
+  }
   let newFrameName = $state('');
   let addingFrame = $state(false);
   let qrOpen = $state(false);
@@ -63,6 +241,204 @@
   let qrDataUrl = $state('');
   let dragIdx = $state<number | null>(null);
   let dragOverIdx = $state<number | null>(null);
+  let previewView = $state<DisplayView>('gallery');
+  let previewStageW = $state(400);
+  let previewIframeEl = $state<HTMLIFrameElement | null>(null);
+  let cacheBusy = $state(false);
+  let cacheDone = $state(false);
+  let precacheStatus = $state<PrecacheStatus | null>(null);
+  let precacheTimer: ReturnType<typeof setInterval> | null = null;
+  let viewArtOpen = $state(false);
+  let globalArtBusy = $state(false);
+
+  const SHORT_STYLE_LABELS: Record<MediaStyle, string> = {
+    paperbirb: 'PaperBIRB',
+    classic: 'Classic',
+    illustrated: 'Inky',
+    photo: 'Photos'
+  };
+
+  const PACK_ABOUT: Record<MediaStyle, { url: string; label: string }> = {
+    paperbirb: { url: 'https://paperbirb.perchframe.org', label: 'About ↗' },
+    classic: { url: 'https://github.com/arnegiacomo/fugleramme', label: 'About ↗' },
+    illustrated: { url: 'https://github.com/veteranbv/inky-bird', label: 'About ↗' },
+    photo: { url: 'https://www.inaturalist.org', label: 'About ↗' }
+  };
+
+  const PACK_HINT: Record<MediaStyle, string> = {
+    paperbirb: 'Best in all views (powers the Shadowbox oak tree)',
+    classic: 'Best in Gallery, Journal & Species',
+    illustrated: 'Best in Gallery & Species',
+    photo: 'Best in Gallery, Journal & Species'
+  };
+
+  function packThumbUrl(st: MediaStyle): string {
+    const sample = data.species[0];
+    const name = sample?.common_name || 'Northern Cardinal';
+    const sci = sample?.scientific_name || 'Cardinalis cardinalis';
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'northern-cardinal';
+    const q = new URLSearchParams({ name, sci, style: st, order: `${st},photo`, w: '160' });
+    return `/api/photo/${slug}.jpg?${q.toString()}`;
+  }
+
+  function speciesThumbUrl(name: string): string {
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'bird';
+    const order = [...globalEnabledPacks, 'photo'].join(',');
+    const q = new URLSearchParams({ name, style: globalEnabledPacks[0] ?? 'photo', order, w: '96' });
+    return `/api/photo/${slug}.jpg?${q.toString()}`;
+  }
+
+  let globalEnabledPacks = $derived<MediaStyle[]>(
+    data.settings.enabled_media && data.settings.enabled_media.length > 0
+      ? data.settings.enabled_media
+      : ['paperbirb', 'classic', 'illustrated', 'photo']
+  );
+
+  async function updateGlobalArtwork(partial: Partial<typeof data.settings>) {
+    globalArtBusy = true;
+    cmdError = '';
+    try {
+      await saveSettings({ ...data.settings, ...partial });
+      onReload();
+    } catch (e) {
+      cmdError = e instanceof Error ? e.message : 'Failed to save global artwork setting';
+    } finally {
+      globalArtBusy = false;
+    }
+  }
+
+  function toggleGlobalPack(st: MediaStyle) {
+    const cur = [...globalEnabledPacks];
+    const has = cur.includes(st);
+    if (has && cur.length <= 1) return;
+    const next = has ? cur.filter((x) => x !== st) : [...cur, st];
+    void updateGlobalArtwork({ enabled_media: next, media_style: next[0] });
+  }
+
+  function moveGlobalPack(idx: number, delta: -1 | 1) {
+    const cur = [...globalEnabledPacks];
+    const target = idx + delta;
+    if (target < 0 || target >= cur.length) return;
+    [cur[idx], cur[target]] = [cur[target], cur[idx]];
+    void updateGlobalArtwork({ enabled_media: cur, media_style: cur[0] });
+  }
+
+  let globalOrderedPacks = $derived<MediaStyle[]>([
+    ...globalEnabledPacks,
+    ...(['paperbirb', 'classic', 'illustrated', 'photo'] as MediaStyle[]).filter((s) => !globalEnabledPacks.includes(s))
+  ]);
+
+  function viewMatrixPacks(v: DisplayView): MediaStyle[] {
+    const rule = editingFrame.view_artwork?.[v];
+    if (rule?.packs && rule.packs.length > 0) {
+      return rule.packs.filter((s) => globalEnabledPacks.includes(s));
+    }
+    if (v === 'shadowbox') {
+      return globalEnabledPacks.includes('paperbirb') ? ['paperbirb'] : [globalEnabledPacks[0]];
+    }
+    const base = editingFrame.inherit_artwork ? globalEnabledPacks : currentPriority(editingFrame);
+    const filtered = base.filter((s) => globalEnabledPacks.includes(s));
+    return filtered.length > 0 ? filtered : [...globalEnabledPacks];
+  }
+
+  function toggleViewPack(v: DisplayView, st: MediaStyle) {
+    const cur = viewMatrixPacks(v);
+    const has = cur.includes(st);
+    if (has && cur.length <= 1) return;
+    const nextPacks = has ? cur.filter((x) => x !== st) : [...cur, st];
+    const prevMap = { ...(editingFrame.view_artwork ?? {}) };
+    prevMap[v] = { ...(prevMap[v] ?? {}), packs: nextPacks };
+    previewView = v;
+    void patchFrame({ view_artwork: prevMap });
+  }
+
+  function setViewArtMode(v: DisplayView, mode: '' | 'priority' | 'rotate' | 'random') {
+    const prevMap = { ...(editingFrame.view_artwork ?? {}) };
+    const nextRule = { ...(prevMap[v] ?? {}), mode };
+    if (!nextRule.mode && (!nextRule.packs || nextRule.packs.length === 0)) {
+      delete prevMap[v];
+    } else {
+      prevMap[v] = nextRule;
+    }
+    previewView = v;
+    void patchFrame({ view_artwork: prevMap });
+  }
+
+  function resetAllViewArt() {
+    void patchFrame({ view_artwork: {} });
+  }
+
+  function postPreview(payload: Record<string, unknown>) {
+    try {
+      previewIframeEl?.contentWindow?.postMessage(payload, window.location.origin);
+    } catch {
+      // Ignore before iframe loads
+    }
+  }
+
+  $effect(() => {
+    const fp = editingFrame;
+    if (activeTab === 'frames' && previewIframeEl) {
+      postPreview({ type: 'perchframe_preview_update', frame: $state.snapshot(fp) });
+    }
+  });
+
+  $effect(() => {
+    const v = previewView;
+    if (activeTab === 'frames' && previewIframeEl) {
+      postPreview({ type: 'perchframe_preview_view', view: v });
+    }
+  });
+
+  async function handleRefreshArtCache() {
+    cacheBusy = true;
+    cacheDone = false;
+    cmdError = '';
+    try {
+      await refreshArtCache('all');
+      cacheDone = true;
+      onReload();
+      setTimeout(() => (cacheDone = false), 2500);
+    } catch (e) {
+      cmdError = e instanceof Error ? e.message : 'Failed to refresh artwork cache';
+    } finally {
+      cacheBusy = false;
+    }
+  }
+
+  function stopPrecachePoll() {
+    if (precacheTimer) {
+      clearInterval(precacheTimer);
+      precacheTimer = null;
+    }
+  }
+
+  async function handlePrecacheYardArt() {
+    cmdError = '';
+    try {
+      precacheStatus = await startPrecacheYardArt();
+      stopPrecachePoll();
+      if (precacheStatus.running) {
+        precacheTimer = setInterval(async () => {
+          try {
+            const st = await getPrecacheStatus();
+            precacheStatus = st;
+            if (!st.running) {
+              stopPrecachePoll();
+            }
+          } catch {
+            stopPrecachePoll();
+          }
+        }, 1000);
+      }
+    } catch (e) {
+      cmdError = e instanceof Error ? e.message : 'Failed to pre-cache yard artwork';
+    }
+  }
+
+  onDestroy(() => {
+    stopPrecachePoll();
+  });
 
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
   let wallpanelTimer: ReturnType<typeof setTimeout> | null = null;
@@ -318,6 +694,56 @@
     void patchFrame({ theme });
   }
 
+  function effectiveViewMode(f: FrameProfile): ViewMode {
+    if (f.view_mode === 'cycle' || f.view_mode === 'random' || f.view_mode === 'single') return f.view_mode;
+    return f.auto_cycle_views ? 'cycle' : 'single';
+  }
+
+  function enabledCycleViews(f: FrameProfile): DisplayView[] {
+    return f.cycle_views?.length ? f.cycle_views : ['gallery', 'shadowbox'];
+  }
+
+  function setViewMode(mode: ViewMode) {
+    const cur = enabledCycleViews(editingFrame);
+    const nextViews: DisplayView[] =
+      mode === 'single' ? cur : cur.length >= 2 ? cur : ['gallery', 'shadowbox'];
+    void patchFrame({
+      view_mode: mode,
+      auto_cycle_views: mode !== 'single',
+      cycle_views: nextViews,
+      view_cycle_min: editingFrame.view_cycle_min || 3
+    });
+  }
+
+  function toggleCycleView(v: DisplayView) {
+    const cur = enabledCycleViews(editingFrame);
+    const has = cur.includes(v);
+    if (has && cur.length <= 1) return;
+    const next = has ? cur.filter((x) => x !== v) : [...cur, v];
+    void patchFrame({ cycle_views: next });
+  }
+
+  let vMode = $derived(effectiveViewMode(editingFrame));
+  let cViews = $derived(enabledCycleViews(editingFrame));
+  let galleryUsed = $derived(vMode === 'single' ? editingFrame.default_view === 'gallery' : cViews.includes('gallery'));
+  let previewUrl = $derived(`/gallery?frame=${encodeURIComponent(editingFrame.id)}&preview=1`);
+  let isInheritedArt = $derived(Boolean(editingFrame.inherit_artwork));
+  let dispArtMode = $derived(isInheritedArt ? (data.settings.default_media_mode ?? 'priority') : editingFrame.media_mode);
+  let dispRotateHrs = $derived(isInheritedArt ? (data.settings.default_media_rotate_hours || 4) : (editingFrame.media_rotate_hours || 4));
+  let dispArtOrder = $derived(
+    isInheritedArt ? globalEnabledPacks : allOrderedStyles(editingFrame).filter((st) => globalEnabledPacks.includes(st))
+  );
+  let badges = $derived(data.achievements ?? []);
+  let unlockedCount = $derived(badges.filter((b) => b.unlocked).length);
+  let badgeFilter = $state<'all' | 'unlocked' | 'almost'>('all');
+  let filteredBadges = $derived.by(() => {
+    if (badgeFilter === 'unlocked') return badges.filter((b) => b.unlocked);
+    if (badgeFilter === 'almost') {
+      return [...badges.filter((b) => !b.unlocked)].sort((a, b) => b.progress - a.progress);
+    }
+    return [...badges].sort((a, b) => Number(b.unlocked) - Number(a.unlocked) || b.progress - a.progress);
+  });
+
   function movePriority(index: number, delta: number) {
     const list = [...currentPriority(editingFrame)];
     const target = index + delta;
@@ -410,13 +836,16 @@
           ...data.frame,
           id: name,
           name,
+          sync_from: newFrameSyncFrom || '',
           wallpanel_url: ''
         },
         true
       );
       newFrameName = '';
+      newFrameSyncFrom = '';
       addingFrame = false;
-      selectedFrameId = created.id;
+      selectFrame(created.id);
+      detailDrawer = 'pair';
       qrOpen = true;
       onReload();
     } catch (e) {
@@ -436,7 +865,7 @@
     try {
       await deleteFrame(editingFrame.id);
       deleteArmed = false;
-      selectedFrameId = 'default';
+      selectFrame('default');
       onReload();
     } catch (e) {
       cmdError = e instanceof Error ? e.message : 'Failed to delete frame';
@@ -566,7 +995,7 @@
           role="tab"
           aria-selected={activeTab === 'overview'}
           class:active={activeTab === 'overview'}
-          onclick={() => (activeTab = 'overview')}
+          onclick={() => setTab('overview')}
         >
           Overview
         </button>
@@ -574,15 +1003,23 @@
           role="tab"
           aria-selected={activeTab === 'frames'}
           class:active={activeTab === 'frames'}
-          onclick={() => (activeTab = 'frames')}
+          onclick={() => setTab('frames')}
         >
           Frames <span class="tab-count">{data.frames.length}</span>
         </button>
         <button
           role="tab"
+          aria-selected={activeTab === 'badges'}
+          class:active={activeTab === 'badges'}
+          onclick={() => setTab('badges')}
+        >
+          Badges <span class="tab-count">{unlockedCount}/{badges.length || 12}</span>
+        </button>
+        <button
+          role="tab"
           aria-selected={activeTab === 'integrations'}
           class:active={activeTab === 'integrations'}
-          onclick={() => (activeTab = 'integrations')}
+          onclick={() => setTab('integrations')}
         >
           Integrations
         </button>
@@ -655,7 +1092,7 @@
           <div class="card">
             <div class="panel-hdr">
               <h2>Quick Frame Control</h2>
-              <button class="action-btn" onclick={() => (activeTab = 'frames')}>Configure →</button>
+              <button class="action-btn" onclick={() => setTab('frames')}>Configure →</button>
             </div>
 
             <div class="frame-tabs">
@@ -663,7 +1100,7 @@
                 <button
                   class="frame-chip"
                   class:active={f.id === editingFrame.id}
-                  onclick={() => (selectedFrameId = f.id)}
+                  onclick={() => selectFrame(f.id)}
                 >
                   <span class="dot-sm" class:on={f.online}></span>
                   <span>{f.name}</span>
@@ -738,7 +1175,7 @@
                   type="button"
                   class="link-btn"
                   onclick={() => {
-                    activeTab = 'frames';
+                    setTab('frames');
                     advancedOpen = true;
                   }}
                 >
@@ -773,93 +1210,229 @@
         </div>
       </div>
     {:else if activeTab === 'frames'}
-      <div class="single-col">
-        <div class="card">
-          <div class="panel-hdr">
-            <h2>Select Frame</h2>
-            <div class="hdr-actions">
-              <button class="action-btn" onclick={() => (addingFrame = !addingFrame)}>+ Add Frame</button>
+      {#if !detailFrameId}
+        <!-- OPTION B: Connected Frames Fleet Grid (/yard/frames) -->
+        <div class="fleet-wrap">
+          <div class="fleet-hdr">
+            <div>
+              <h2>Connected Frames</h2>
+              <p>Click any frame to configure its settings, link it to another frame, or open its live preview.</p>
             </div>
+            <button class="action-btn primary" onclick={() => (addingFrame = !addingFrame)}>+ Add Frame</button>
           </div>
 
           {#if addingFrame}
-            <div class="add-row">
-              <input
-                type="text"
-                bind:value={newFrameName}
-                placeholder="e.g. Kitchen Counter or Living Room TV"
-                onkeydown={(e) => e.key === 'Enter' && createNewFrame()}
-              />
-              <button class="action-btn primary" onclick={createNewFrame}>Create</button>
-            </div>
-          {/if}
-
-          <div class="frame-tabs">
-            {#each data.frames as f (f.id)}
-              <button
-                class="frame-chip"
-                class:active={f.id === editingFrame.id}
-                onclick={() => (selectedFrameId = f.id)}
-              >
-                <span class="dot-sm" class:on={f.online}></span>
-                <span>{f.name}</span>
-                {#if f.id === data.frame_id}
-                  <span class="this-tag">this</span>
-                {/if}
-              </button>
-            {/each}
-          </div>
-
-          <div class="url-strip">
-            <span class="url-lbl">Name:</span>
-            <input
-              class="url-input"
-              type="text"
-              bind:value={renameInput}
-              aria-label="Frame display name"
-              onkeydown={(e) => e.key === 'Enter' && saveFrameName()}
-            />
-            <button
-              class="action-btn copy-btn"
-              disabled={!renameInput.trim() || renameInput.trim() === editingFrame.name}
-              onclick={saveFrameName}
-            >
-              {renameSaved ? 'Saved ✓' : 'Rename'}
-            </button>
-          </div>
-
-          <div class="url-strip">
-            <span class="url-lbl">Pair:</span>
-            <input
-              bind:this={urlInputEl}
-              class="url-input"
-              type="text"
-              readonly
-              value={shareUrl(editingFrame.id)}
-              aria-label="Frame URL"
-              onclick={(e) => (e.currentTarget as HTMLInputElement).select()}
-            />
-            <button class="action-btn copy-btn" onclick={copyShareUrl}>
-              {copiedUrl ? 'Copied ✓' : 'Copy'}
-            </button>
-            <button class="action-btn copy-btn" class:primary={qrOpen} onclick={() => (qrOpen = !qrOpen)}>
-              QR
-            </button>
-          </div>
-
-          {#if qrOpen}
-            <div class="qr-pair top-qr">
-              {#if qrDataUrl}
-                <img class="qr-img" src={qrDataUrl} alt={`QR code for ${editingFrame.name}`} />
-              {/if}
-              <div class="qr-meta">
-                <div class="st-title">Scan to open {editingFrame.name}</div>
-                <div class="st-sub">Point a tablet or phone camera at this code to pair it instantly.</div>
+            <div class="card fleet-add-card">
+              <div class="add-row">
+                <input
+                  type="text"
+                  bind:value={newFrameName}
+                  placeholder="e.g. Laura's Frame or Kitchen Counter"
+                  onkeydown={(e) => e.key === 'Enter' && createNewFrame()}
+                />
+                <select class="hour-sel" aria-label="Link settings to existing frame" bind:value={newFrameSyncFrom}>
+                  <option value="">Independent settings</option>
+                  {#each data.frames.filter((x) => !x.sync_from) as src (src.id)}
+                    <option value={src.id}>Link to {src.name}</option>
+                  {/each}
+                </select>
+                <button class="action-btn primary" onclick={createNewFrame}>Create</button>
               </div>
             </div>
           {/if}
-        </div>
 
+          {#if cmdError || cmdNote}
+            <div class="status-msg" class:err={Boolean(cmdError)} style="margin-bottom:12px">{cmdError || cmdNote}</div>
+          {/if}
+
+          <div class="fleet-grid">
+            {#each [...data.frames].sort((a, b) => Number(Boolean(b.native_app)) - Number(Boolean(a.native_app)) || Number(Boolean(b.online)) - Number(Boolean(a.online))) as f (f.id)}
+              {@const followers = data.frames.filter((x) => x.sync_from === f.id)}
+              {@const effView = f.current?.view && (f.current.view === 'gallery' || f.current.view === 'shadowbox' || f.current.view === 'journal' || f.current.view === 'species') ? f.current.view : f.default_view}
+              {@const cardSrc = `/${effView}?frame=${encodeURIComponent(f.id)}&preview=1${f.current?.bird ? `&bird=${encodeURIComponent(f.current.bird)}` : ''}`}
+              {@const isOnline = Boolean(f.online || f.id === data.frame_id)}
+              <div class="fleet-card">
+                <button type="button" class="fleet-card-top" aria-label={`Configure ${f.name}`} onclick={() => selectFrame(f.id)}>
+                  <div class="fleet-mini-bezel">
+                    <div class="fleet-mini-stage">
+                      <iframe
+                        use:fitMiniIframe
+                        title={`Preview of ${f.name}`}
+                        src={cardSrc}
+                        class="fleet-mini-iframe"
+                        tabindex="-1"
+                        loading="lazy"
+                      ></iframe>
+                    </div>
+                  </div>
+                </button>
+                <div class="fleet-card-body">
+                  <div class="fleet-title-row">
+                    <span class="fleet-name-wrap">
+                      <span class="dot-sm" class:on={isOnline}></span>
+                      <strong>{f.name}</strong>
+                    </span>
+                    <span class="fleet-badges">
+                      <span class="fms-badge" class:kiosk={f.native_app}>{frameKindLabel(f)}</span>
+                      {#if f.id === data.frame_id}
+                        <span class="this-tag">this</span>
+                      {/if}
+                    </span>
+                  </div>
+                  <div class="fleet-card-meta">
+                    {#if f.current}
+                      <span class="st-sub">Now: <strong>{frameNowLabel(f)}</strong></span>
+                    {:else}
+                      <span class="st-sub">{frameSummary(f)}</span>
+                    {/if}
+                    {#if f.sync_from}
+                      <span class="sync-pill">Linked to {data.frames.find((x) => x.id === f.sync_from)?.name ?? f.sync_from}</span>
+                    {:else if followers.length > 0}
+                      <span class="sync-pill">Mirrored by {followers.map((x) => x.name).join(', ')}</span>
+                    {/if}
+                  </div>
+                  <div class="fleet-card-actions">
+                    <div class="ctrl-group">
+                      <button class="action-btn sm-btn" onclick={() => sendCardCmd(f.id, f.name, 'wake')}>Wake</button>
+                      <button class="action-btn sm-btn" onclick={() => sendCardCmd(f.id, f.name, 'night')}>Night</button>
+                      <button class="action-btn sm-btn" onclick={() => cloneFrame(f)}>Clone</button>
+                    </div>
+                    <button class="action-btn primary sm-btn" onclick={() => selectFrame(f.id)}>Configure →</button>
+                  </div>
+                </div>
+              </div>
+            {/each}
+          </div>
+        </div>
+      {:else}
+        <!-- Frame Detail Page (/yard/frames/<id>) + Sticky Live Preview -->
+        {@const linkedSource = editingFrame.sync_from ? data.frames.find((x) => x.id === editingFrame.sync_from) : null}
+        {@const linkedFollowers = data.frames.filter((x) => x.sync_from === editingFrame.id)}
+        <div class="frames-layout">
+          <div class="frames-main">
+            <div class="card">
+              <div class="detail-top-bar">
+                <button type="button" class="action-btn sm-btn" onclick={backToFleet}>← All Frames</button>
+                <div class="detail-ident">
+                  <span class="dot-sm" class:on={editingFrame.online}></span>
+                  <strong>{editingFrame.name}</strong>
+                  <span class="fms-badge" class:kiosk={editingFrame.native_app}>{frameKindLabel(editingFrame)}</span>
+                </div>
+                <div class="ctrl-group">
+                  <button class="action-btn sm-btn" onclick={() => remoteCmd('wake')}>Wake</button>
+                  <button class="action-btn sm-btn" onclick={() => remoteCmd('night')}>Night</button>
+                  <button class="action-btn sm-btn" onclick={() => remoteCmd('reload')}>Reload</button>
+                  <button
+                    class="action-btn sm-btn"
+                    class:primary={detailDrawer === 'rename'}
+                    onclick={() => (detailDrawer = detailDrawer === 'rename' ? '' : 'rename')}
+                  >
+                    Rename
+                  </button>
+                  <button
+                    class="action-btn sm-btn"
+                    class:primary={detailDrawer === 'pair'}
+                    onclick={() => {
+                      detailDrawer = detailDrawer === 'pair' ? '' : 'pair';
+                      qrOpen = detailDrawer === 'pair';
+                    }}
+                  >
+                    Pair / QR
+                  </button>
+                  <button class="action-btn sm-btn" onclick={() => cloneFrame(editingFrame)}>Clone</button>
+                </div>
+              </div>
+
+              {#if cmdError || cmdNote}
+                <div class="status-msg" class:err={Boolean(cmdError)} style="margin-top:10px">{cmdError || cmdNote}</div>
+              {/if}
+
+              {#if detailDrawer === 'rename'}
+                <div class="url-strip" style="margin-top:12px">
+                  <span class="url-lbl">Name:</span>
+                  <input
+                    class="url-input"
+                    type="text"
+                    bind:value={renameInput}
+                    aria-label="Frame display name"
+                    onkeydown={(e) => e.key === 'Enter' && saveFrameName()}
+                  />
+                  <button
+                    class="action-btn copy-btn primary"
+                    disabled={!renameInput.trim() || renameInput.trim() === editingFrame.name}
+                    onclick={saveFrameName}
+                  >
+                    {renameSaved ? 'Saved ✓' : 'Save'}
+                  </button>
+                </div>
+              {/if}
+
+              {#if detailDrawer === 'pair'}
+                <div class="url-strip" style="margin-top:12px">
+                  <span class="url-lbl">Pair:</span>
+                  <input
+                    bind:this={urlInputEl}
+                    class="url-input"
+                    type="text"
+                    readonly
+                    value={shareUrl(editingFrame.id)}
+                    aria-label="Frame URL"
+                    onclick={(e) => (e.currentTarget as HTMLInputElement).select()}
+                  />
+                  <button class="action-btn copy-btn primary" onclick={copyShareUrl}>
+                    {copiedUrl ? 'Copied ✓' : 'Copy'}
+                  </button>
+                </div>
+                <div class="qr-pair top-qr">
+                  {#if qrDataUrl}
+                    <img class="qr-img" src={qrDataUrl} alt={`QR code for ${editingFrame.name}`} />
+                  {/if}
+                  <div class="qr-meta">
+                    <div class="st-title">Scan to open {editingFrame.name}</div>
+                    <div class="st-sub">Point a tablet or phone camera at this code to pair it instantly.</div>
+                  </div>
+                </div>
+              {/if}
+
+              <div class="sync-row">
+                <div>
+                  <div class="st-title">Shared Settings</div>
+                  <div class="st-sub">
+                    {#if linkedSource}
+                      Mirroring <strong>{linkedSource.name}</strong> — any appearance, view, or artwork change there updates this frame live.
+                    {:else if linkedFollowers.length > 0}
+                      Changes here automatically sync to <strong>{linkedFollowers.map((x) => x.name).join(', ')}</strong>.
+                    {:else}
+                      Link this frame to another frame so you only configure settings once.
+                    {/if}
+                  </div>
+                </div>
+                <div class="ctrl-group">
+                  {#if linkedSource}
+                    <button class="action-btn primary sm-btn" onclick={() => selectFrame(linkedSource.id)}>
+                      Edit {linkedSource.name} →
+                    </button>
+                    <button class="action-btn sm-btn" onclick={() => linkFrameTo('')}>
+                      Unlink &amp; Customize
+                    </button>
+                  {:else}
+                    <select
+                      class="hour-sel"
+                      aria-label="Link settings to another frame"
+                      value={editingFrame.sync_from ?? ''}
+                      onchange={(e) => linkFrameTo((e.currentTarget as HTMLSelectElement).value)}
+                    >
+                      <option value="">Independent settings</option>
+                      {#each data.frames.filter((x) => x.id !== editingFrame.id && !x.sync_from) as src (src.id)}
+                        <option value={src.id}>Follow {src.name}</option>
+                      {/each}
+                    </select>
+                  {/if}
+                </div>
+              </div>
+            </div>
+
+    {#if !linkedSource}
     <div class="card">
       <div class="panel-hdr">
         <h2>Appearance</h2>
@@ -867,16 +1440,86 @@
       </div>
 
       <div class="settings">
-        <div class="setting-row">
-          <div>
-            <div class="st-title">Default View</div>
-            <div class="st-sub">What this frame opens to</div>
+        <div class="setting-row col-row">
+          <div class="row-top">
+            <div>
+              <div class="st-title">Display Views</div>
+              <div class="st-sub">
+                {#if vMode === 'single'}
+                  Stays on one view until you tap the dock
+                {:else if vMode === 'random'}
+                  Picks a random enabled view every {editingFrame.view_cycle_min || 3}m when idle · snaps back on live birds
+                {:else}
+                  Cycles enabled views every {editingFrame.view_cycle_min || 3}m when idle · snaps back on live birds
+                {/if}
+              </div>
+            </div>
+            <div class="ctrl-group">
+              <div class="seg">
+                <button class:active={vMode === 'single'} onclick={() => setViewMode('single')}>Single</button>
+                <button class:active={vMode === 'cycle'} onclick={() => setViewMode('cycle')}>Auto-Cycle</button>
+                <button class:active={vMode === 'random'} onclick={() => setViewMode('random')}>Random</button>
+              </div>
+              {#if vMode !== 'single'}
+                <select
+                  class="hour-sel"
+                  aria-label="View cycle interval"
+                  value={editingFrame.view_cycle_min || 3}
+                  onchange={(e) => patchFrame({ view_cycle_min: Number((e.currentTarget as HTMLSelectElement).value) })}
+                >
+                  {#each VIEW_CYCLE_MINS as m}
+                    <option value={m}>Every {m}m</option>
+                  {/each}
+                </select>
+              {/if}
+            </div>
           </div>
-          <div class="seg">
-            <button class:active={editingFrame.default_view === 'gallery'} onclick={() => patchFrame({ default_view: 'gallery' })}>Gallery</button>
-            <button class:active={editingFrame.default_view === 'shadowbox'} onclick={() => patchFrame({ default_view: 'shadowbox' })}>Shadowbox</button>
-            <button class:active={editingFrame.default_view === 'journal'} onclick={() => patchFrame({ default_view: 'journal' })}>Journal</button>
-            <button class:active={editingFrame.default_view === 'species'} onclick={() => patchFrame({ default_view: 'species' })}>Species</button>
+
+          <div class="view-panel">
+            <div class="view-chips">
+              {#if vMode === 'single'}
+                {#each DISPLAY_VIEWS as dv}
+                  <button
+                    type="button"
+                    class="prop-chip"
+                    class:active={editingFrame.default_view === dv.id}
+                    aria-pressed={editingFrame.default_view === dv.id}
+                    onclick={() => {
+                      previewView = dv.id;
+                      void patchFrame({ default_view: dv.id });
+                    }}
+                  >
+                    {editingFrame.default_view === dv.id ? '● ' : ''}{dv.label}
+                  </button>
+                {/each}
+              {:else}
+                {#each DISPLAY_VIEWS as dv}
+                  {@const on = cViews.includes(dv.id)}
+                  <button
+                    type="button"
+                    class="prop-chip"
+                    class:active={on}
+                    aria-pressed={on}
+                    disabled={on && cViews.length <= 1}
+                    onclick={() => toggleCycleView(dv.id)}
+                  >
+                    {on ? '✓ ' : ''}{dv.label}
+                  </button>
+                {/each}
+              {/if}
+            </div>
+
+            {#if galleryUsed}
+              <div class="art-sub-opts">
+                <span class="sub-opt-lbl">Gallery Layout:</span>
+                <div class="seg seg-sm">
+                  <button class:active={(editingFrame.gallery_layout ?? 'centered') === 'centered'} onclick={() => { previewView = 'gallery'; void patchFrame({ gallery_layout: 'centered' }); }}>Centered</button>
+                  <button class:active={editingFrame.gallery_layout === 'field_guide'} onclick={() => { previewView = 'gallery'; void patchFrame({ gallery_layout: 'field_guide' }); }}>Field Guide</button>
+                  <button class:active={editingFrame.gallery_layout === 'yard_stats'} onclick={() => { previewView = 'gallery'; void patchFrame({ gallery_layout: 'yard_stats' }); }}>Yard Stats</button>
+                  <button class:active={editingFrame.gallery_layout === 'random'} onclick={() => { previewView = 'gallery'; void patchFrame({ gallery_layout: 'random' }); }}>Random</button>
+                </div>
+              </div>
+            {/if}
           </div>
         </div>
 
@@ -909,7 +1552,9 @@
             <div>
               <div class="st-title">Bird Artwork</div>
               <div class="st-sub">
-                {#if editingFrame.media_mode === 'rotate'}
+                {#if editingFrame.inherit_artwork}
+                  Following Yard Library ({globalEnabledPacks.map((s) => SHORT_STYLE_LABELS[s]).join(', ')} · {data.settings.default_media_mode === 'random' ? 'Random' : data.settings.default_media_mode === 'rotate' ? `Every ${data.settings.default_media_rotate_hours || 4}h` : 'Ordered'})
+                {:else if editingFrame.media_mode === 'rotate'}
                   {@const actStyle = editingFrame.active_media_style ?? (editingFrame.id === data.frame_id ? data.active_media_style : undefined)}
                   {@const rotMin = editingFrame.media_rotate_in_min ?? (editingFrame.id === data.frame_id ? data.media_rotate_in_min : undefined)}
                   {#if actStyle}
@@ -917,55 +1562,90 @@
                   {:else}
                     Rotates enabled packs every {editingFrame.media_rotate_hours || 4}h · drag to set fallback order
                   {/if}
+                {:else if editingFrame.media_mode === 'random'}
+                  Picks a random enabled pack on every bird switch · drag to set fallback order
                 {:else}
                   Drag to set your preferred style — missing birds fall back to the next one
                 {/if}
               </div>
             </div>
             <div class="ctrl-group">
+              <div class="seg seg-sm">
+                <button class:active={Boolean(editingFrame.inherit_artwork)} onclick={() => patchFrame({ inherit_artwork: true })}>Follow Yard</button>
+                <button class:active={!editingFrame.inherit_artwork} onclick={() => patchFrame({ inherit_artwork: false })}>Custom</button>
+              </div>
+              {#if editingFrame.inherit_artwork}
+                <button type="button" class="action-btn sm-btn" onclick={() => setTab('integrations')}>
+                  Edit Yard Defaults →
+                </button>
+              {/if}
+              <button
+                type="button"
+                class="action-btn"
+                disabled={cacheBusy}
+                title="Clear cached bird art and pull the latest upstream releases"
+                onclick={handleRefreshArtCache}
+              >
+                {cacheBusy ? 'Refreshing...' : cacheDone ? 'Refreshed ✓' : 'Refresh Art'}
+              </button>
+            </div>
+          </div>
+
+          <div class="art-body-wrap" class:inherited={isInheritedArt} aria-disabled={isInheritedArt}>
+            <div class="ctrl-group" style="margin-top:8px">
               <div class="seg">
-                <button class:active={editingFrame.media_mode !== 'rotate'} onclick={() => patchFrame({ media_mode: 'priority' })}>Ordered</button>
+                <button disabled={isInheritedArt} class:active={dispArtMode !== 'rotate' && dispArtMode !== 'random'} onclick={() => patchFrame({ media_mode: 'priority' })}>Ordered</button>
                 <button
-                  class:active={editingFrame.media_mode === 'rotate'}
+                  disabled={isInheritedArt}
+                  class:active={dispArtMode === 'rotate'}
                   onclick={() => patchFrame({ media_mode: 'rotate', media_rotate_hours: editingFrame.media_rotate_hours || 4 })}
                 >
                   Auto-Rotate
                 </button>
+                <button
+                  disabled={isInheritedArt}
+                  class:active={dispArtMode === 'random'}
+                  onclick={() => patchFrame({ media_mode: 'random' })}
+                >
+                  Random
+                </button>
               </div>
-              {#if editingFrame.media_mode === 'rotate'}
+              {#if dispArtMode === 'rotate'}
                 <select
                   class="hour-sel"
                   aria-label="Theme rotation interval"
-                  value={editingFrame.media_rotate_hours || 4}
+                  disabled={isInheritedArt}
+                  value={dispRotateHrs}
                   onchange={(e) => patchFrame({ media_rotate_hours: Number((e.currentTarget as HTMLSelectElement).value) })}
                 >
                   {#each ROTATE_HOURS as hr}
                     <option value={hr}>Every {hr}h</option>
                   {/each}
                 </select>
-                <button
-                  class="action-btn"
-                  onclick={() => patchFrame({ media_rotate_offset: (editingFrame.media_rotate_offset ?? 0) + 1 })}
-                >
-                  Shuffle
-                </button>
+                {#if !isInheritedArt}
+                  <button
+                    class="action-btn"
+                    onclick={() => patchFrame({ media_rotate_offset: (editingFrame.media_rotate_offset ?? 0) + 1 })}
+                  >
+                    Shuffle
+                  </button>
+                {/if}
               {/if}
             </div>
-          </div>
 
-          <div class="art-stack" role="list" aria-label="Bird artwork sources">
-            {#each allOrderedStyles(editingFrame) as st (st)}
-              {@const enabled = isStyleEnabled(editingFrame, st)}
-              {@const enabledList = currentPriority(editingFrame)}
+            <div class="art-stack" role="list" aria-label="Bird artwork sources">
+              {#each dispArtOrder as st (st)}
+              {@const enabledList = isInheritedArt ? globalEnabledPacks : currentPriority(editingFrame)}
+              {@const enabled = enabledList.includes(st)}
               {@const enabledIdx = enabledList.indexOf(st)}
-              {@const isRotate = editingFrame.media_mode === 'rotate'}
+              {@const isRotate = dispArtMode === 'rotate'}
               {@const actStyle = editingFrame.active_media_style ?? (editingFrame.id === data.frame_id ? data.active_media_style : undefined)}
               {@const isActiveNow = isRotate && actStyle === st}
-              {@const canDrag = enabled}
+              {@const canDrag = enabled && !isInheritedArt}
               <div
                 class="art-row"
                 class:off={!enabled}
-                class:is-primary={(!isRotate && enabledIdx === 0) || isActiveNow}
+                class:is-primary={(!isRotate && dispArtMode !== 'random' && enabledIdx === 0) || isActiveNow}
                 class:dragging={dragIdx === enabledIdx && canDrag}
                 class:drag-over={dragOverIdx === enabledIdx && dragIdx !== enabledIdx && canDrag}
                 role="listitem"
@@ -1002,10 +1682,22 @@
                     {#if canDrag}
                       <span class="prio-grip" aria-hidden="true">⋮⋮</span>
                     {/if}
+                    <div class="art-thumb" class:paper={st === 'classic' || st === 'illustrated'} class:cover={st === 'photo'}>
+                      <img src={packThumbUrl(st)} alt={STYLE_LABELS[st]} loading="lazy" />
+                    </div>
                     <div class="art-text">
                       <div class="art-title-line">
                         <span class="art-name">{STYLE_LABELS[st]}</span>
-                        {#if !isRotate && enabled}
+                        <a
+                          class="art-about"
+                          href={PACK_ABOUT[st].url}
+                          target="_blank"
+                          rel="noreferrer"
+                          onclick={(e) => e.stopPropagation()}
+                        >
+                          {PACK_ABOUT[st].label}
+                        </a>
+                        {#if !isRotate && dispArtMode !== 'random' && enabled}
                           <span class="art-badge" class:primary={enabledIdx === 0}>
                             {enabledIdx === 0 ? 'Primary' : `Fallback ${enabledIdx}`}
                           </span>
@@ -1013,7 +1705,7 @@
                           <span class="art-badge primary">Active Now</span>
                         {/if}
                       </div>
-                      <div class="art-desc">{STYLE_DESCS[st]}</div>
+                      <div class="art-desc">{STYLE_DESCS[st]} · <span class="pack-hint">{PACK_HINT[st]}</span></div>
                     </div>
                   </div>
 
@@ -1053,6 +1745,26 @@
                   </div>
                 </div>
 
+                {#if enabled}
+                  <div class="art-sub-opts">
+                    <span class="sub-opt-lbl">Show in:</span>
+                    {#each DISPLAY_VIEWS as dv (dv.id)}
+                      {@const vPacks = viewMatrixPacks(dv.id)}
+                      {@const checked = vPacks.includes(st)}
+                      <button
+                        type="button"
+                        class="prop-chip"
+                        class:active={checked}
+                        aria-pressed={checked}
+                        disabled={checked && vPacks.length <= 1}
+                        onclick={() => toggleViewPack(dv.id, st)}
+                      >
+                        {checked ? '✓ ' : ''}{dv.label}
+                      </button>
+                    {/each}
+                  </div>
+                {/if}
+
                 {#if st === 'paperbirb' && enabled}
                   <div class="art-sub-opts">
                     <span class="sub-opt-lbl">Props:</span>
@@ -1078,6 +1790,7 @@
                 {/if}
               </div>
             {/each}
+          </div>
           </div>
         </div>
       </div>
@@ -1249,6 +1962,7 @@
         </div>
       </div>
     </div>
+    {/if}
 
     <div class="card">
       <button
@@ -1304,6 +2018,163 @@
         </div>
       {/if}
     </div>
+        </div>
+
+        <aside class="preview-col" aria-label="Live Frame Preview">
+          <div class="card preview-card">
+            <div class="panel-hdr">
+              <h2>Live Preview</h2>
+              <div class="preview-hdr-right">
+                <span class="preview-name">{editingFrame.name}</span>
+                <a class="action-btn preview-open" href={shareUrl(editingFrame.id)} target="_blank" rel="noreferrer">Open ↗</a>
+              </div>
+            </div>
+
+            <div class="preview-tabs">
+              {#each DISPLAY_VIEWS as dv}
+                <button
+                  type="button"
+                  class="preview-tab"
+                  class:active={previewView === dv.id}
+                  onclick={() => {
+                    followLivePreview = false;
+                    previewView = dv.id;
+                  }}
+                >
+                  {dv.label}
+                </button>
+              {/each}
+            </div>
+
+            <div class="preview-bezel">
+              <div class="preview-stage" bind:clientWidth={previewStageW}>
+                <iframe
+                  bind:this={previewIframeEl}
+                  title={`Live preview of ${editingFrame.name}`}
+                  src={previewUrl}
+                  class="preview-iframe"
+                  style:transform={`scale(${Math.max(0.15, previewStageW / 1280)})`}
+                  onload={() => {
+                    const cur = editingFrame.current;
+                    const v = followLivePreview && cur && (cur.view === 'gallery' || cur.view === 'shadowbox' || cur.view === 'journal' || cur.view === 'species')
+                      ? cur.view
+                      : previewView;
+                    postPreview({ type: 'perchframe_preview_view', view: v, bird: followLivePreview ? cur?.bird : undefined });
+                    postPreview({ type: 'perchframe_preview_update', frame: $state.snapshot(editingFrame) });
+                  }}
+                ></iframe>
+              </div>
+            </div>
+
+            <div class="preview-foot">
+              {#if editingFrame.current}
+                <span>On {editingFrame.name} now: <strong>{frameNowLabel(editingFrame)}</strong></span>
+                {#if !followLivePreview}
+                  <button
+                    type="button"
+                    class="link-btn"
+                    style="margin-left:8px"
+                    onclick={() => {
+                      followLivePreview = true;
+                      const cur = editingFrame.current;
+                      if (cur && (cur.view === 'gallery' || cur.view === 'shadowbox' || cur.view === 'journal' || cur.view === 'species')) {
+                        previewView = cur.view;
+                        postPreview({ type: 'perchframe_preview_view', view: cur.view, bird: cur.bird });
+                      }
+                    }}
+                  >
+                    Sync to live
+                  </button>
+                {/if}
+              {:else}
+                Updates live as you change settings · 1280×800 frame view
+              {/if}
+            </div>
+          </div>
+        </aside>
+      </div>
+      {/if}
+    {:else if activeTab === 'badges'}
+      <div class="single-col">
+        <div class="card">
+          <div class="panel-hdr">
+            <h2>Backyard Achievements</h2>
+            <div class="ctrl-group">
+              <div class="seg seg-sm">
+                <button class:active={badgeFilter === 'all'} onclick={() => (badgeFilter = 'all')}>All ({badges.length})</button>
+                <button class:active={badgeFilter === 'unlocked'} onclick={() => (badgeFilter = 'unlocked')}>Unlocked ({unlockedCount})</button>
+                <button class:active={badgeFilter === 'almost'} onclick={() => (badgeFilter = 'almost')}>Almost There</button>
+              </div>
+            </div>
+          </div>
+          <div class="badge-summary-bar">
+            <div class="badge-prog-track">
+              <div
+                class="badge-prog-fill"
+                style:width={`${badges.length ? Math.round((unlockedCount / badges.length) * 100) : 0}%`}
+              ></div>
+            </div>
+          </div>
+          <div class="badges-grid">
+            {#each filteredBadges as b (b.id)}
+              <div class={`badge-card tier-${b.tier}`} class:unlocked={b.unlocked}>
+                <div class={`badge-patch tier-${b.tier}`} class:unlocked={b.unlocked} aria-hidden="true">
+                  <svg viewBox="0 0 64 64" width="54" height="54">
+                    <polygon
+                      points="32,3 57,17 57,47 32,61 7,47 7,17"
+                      class="patch-bg"
+                    />
+                    <polygon
+                      points="32,8 52,19.5 52,44.5 32,56 12,44.5 12,19.5"
+                      class="patch-stitch"
+                    />
+                    <g transform="translate(20 20)" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      {#if b.icon === 'feather'}
+                        <path d="M20.24 12.24a6 6 0 0 0-8.49-8.49L5 10.5V19h8.5z" />
+                        <line x1="16" y1="8" x2="2" y2="22" />
+                      {:else if b.icon === 'tree'}
+                        <path d="M12 3L5 12h4l-3 6h12l-3-6h4z" />
+                        <line x1="12" y1="18" x2="12" y2="22" />
+                      {:else if b.icon === 'sun'}
+                        <circle cx="12" cy="12" r="4" />
+                        <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2" />
+                      {:else if b.icon === 'owl'}
+                        <path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z" />
+                      {:else if b.icon === 'mic'}
+                        <rect x="9" y="2" width="6" height="11" rx="3" />
+                        <path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8" />
+                      {:else if b.icon === 'wave'}
+                        <path d="M2 12h3l2-6 4 12 3-9 2 3h6" />
+                      {:else if b.icon === 'trophy'}
+                        <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6M18 9h1.5a2.5 2.5 0 0 0 0-5H18M4 22h16M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22M18 2H6v7a6 6 0 0 0 12 0V2Z" />
+                      {:else}
+                        <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+                      {/if}
+                    </g>
+                  </svg>
+                </div>
+                <div class="badge-body">
+                  <div class="badge-top">
+                    <span class="badge-title">{b.title}</span>
+                    <span class={`badge-tier tier-${b.tier}`}>{b.unlocked ? 'Unlocked' : b.tier}</span>
+                  </div>
+                  <div class="badge-desc">{b.description}</div>
+                  {#if b.unlocked}
+                    <div class="badge-meta">
+                      {#if b.detail}<span>{b.detail}</span>{/if}
+                      {#if b.unlocked_at}<span>· {b.unlocked_at}</span>{/if}
+                    </div>
+                  {:else}
+                    <div class="badge-mini-bar">
+                      <div class="badge-mini-fill" style:width={`${b.progress}%`}></div>
+                    </div>
+                    <div class="badge-meta">{b.detail || `${b.progress}%`}</div>
+                  {/if}
+                </div>
+              </div>
+            {/each}
+          </div>
+        </div>
       </div>
     {:else}
       <div class="single-col">
@@ -1332,6 +2203,208 @@
                 <span class="st-sub">{activeStreamCount}/{data.streams.length} live</span>
               </div>
             {/if}
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="panel-hdr">
+            <h2>Yard Art Library (Global)</h2>
+            <div class="ctrl-group">
+              <button
+                type="button"
+                class="action-btn"
+                disabled={Boolean(precacheStatus?.running)}
+                title="Pre-download all enabled art packs for every species on your yard life list for offline use"
+                onclick={handlePrecacheYardArt}
+              >
+                {#if precacheStatus?.running}
+                  Caching {precacheStatus.done}/{precacheStatus.total}…
+                {:else if precacheStatus?.finished_at}
+                  Cached {precacheStatus.cached}/{precacheStatus.total} ✓
+                {:else}
+                  Pre-cache Yard Birds
+                {/if}
+              </button>
+              <button
+                type="button"
+                class="action-btn"
+                disabled={cacheBusy || Boolean(precacheStatus?.running)}
+                onclick={handleRefreshArtCache}
+              >
+                {cacheBusy ? 'Refreshing...' : cacheDone ? 'Refreshed ✓' : 'Refresh Art Cache'}
+              </button>
+            </div>
+          </div>
+          <div class="settings">
+            <div class="setting-row col-row">
+              <div class="row-top">
+                <div>
+                  <div class="st-title">Enabled Artwork Packs</div>
+                  <div class="st-sub">Artwork is fetched on demand as birds visit your yard and cached locally on disk. Use <strong>Pre-cache Yard Birds</strong> to download enabled packs ahead of time for offline use.</div>
+                </div>
+                <div class="seg seg-sm">
+                  <button
+                    class:active={(data.settings.default_media_mode ?? 'priority') === 'priority'}
+                    disabled={globalArtBusy}
+                    onclick={() => updateGlobalArtwork({ default_media_mode: 'priority' })}
+                  >
+                    Ordered
+                  </button>
+                  <button
+                    class:active={data.settings.default_media_mode === 'rotate'}
+                    disabled={globalArtBusy}
+                    onclick={() => updateGlobalArtwork({ default_media_mode: 'rotate' })}
+                  >
+                    Auto-Rotate
+                  </button>
+                  <button
+                    class:active={data.settings.default_media_mode === 'random'}
+                    disabled={globalArtBusy}
+                    onclick={() => updateGlobalArtwork({ default_media_mode: 'random' })}
+                  >
+                    Random
+                  </button>
+                </div>
+              </div>
+              <div class="art-stack" style="margin-top:12px">
+                {#each globalOrderedPacks as st (st)}
+                  {@const enabledIdx = globalEnabledPacks.indexOf(st)}
+                  {@const on = enabledIdx >= 0}
+                  <div class="art-row" class:disabled={!on}>
+                    <div class="art-main">
+                      <div class="art-left">
+                        <div class="art-thumb" class:paper={st === 'classic' || st === 'illustrated'} class:cover={st === 'photo'}>
+                          <img src={packThumbUrl(st)} alt={STYLE_LABELS[st]} loading="lazy" />
+                        </div>
+                        <div class="art-text">
+                          <div class="art-title-line">
+                            <span class="art-name">{STYLE_LABELS[st]}</span>
+                            <a
+                              class="art-about"
+                              href={PACK_ABOUT[st].url}
+                              target="_blank"
+                              rel="noreferrer"
+                              onclick={(e) => e.stopPropagation()}
+                            >
+                              {PACK_ABOUT[st].label}
+                            </a>
+                            {#if (data.settings.default_media_mode ?? 'priority') === 'priority' && on}
+                              <span class="art-badge" class:primary={enabledIdx === 0}>
+                                {enabledIdx === 0 ? 'Primary' : `Fallback ${enabledIdx}`}
+                              </span>
+                            {/if}
+                          </div>
+                          <div class="art-desc">{STYLE_DESCS[st]}</div>
+                        </div>
+                      </div>
+
+                      <div class="art-right">
+                        {#if on && globalEnabledPacks.length > 1}
+                          <button
+                            type="button"
+                            class="prio-mv"
+                            disabled={globalArtBusy || enabledIdx === 0}
+                            aria-label={`Move ${STYLE_LABELS[st]} up`}
+                            onclick={() => moveGlobalPack(enabledIdx, -1)}
+                          >
+                            ▲
+                          </button>
+                          <button
+                            type="button"
+                            class="prio-mv"
+                            disabled={globalArtBusy || enabledIdx === globalEnabledPacks.length - 1}
+                            aria-label={`Move ${STYLE_LABELS[st]} down`}
+                            onclick={() => moveGlobalPack(enabledIdx, 1)}
+                          >
+                            ▼
+                          </button>
+                        {/if}
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={on}
+                          aria-label={`${on ? 'Disable' : 'Enable'} ${STYLE_LABELS[st]}`}
+                          class="switch"
+                          class:on
+                          disabled={globalArtBusy || (on && globalEnabledPacks.length <= 1)}
+                          onclick={() => toggleGlobalPack(st)}
+                        >
+                          <span class="switch-knob"></span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                {/each}
+              </div>
+            </div>
+
+            <div class="setting-row col-row">
+              <div>
+                <div class="st-title">Custom Art Packs ({data.custom_packs?.length ?? 0})</div>
+                <div class="st-sub">
+                  Drop local bird art folders into <code>&lt;DATA_DIR&gt;/packs/&lt;pack-id&gt;/pack.json</code> (SVG, WebP, PNG, or JPEG).
+                </div>
+              </div>
+              {#if data.custom_packs && data.custom_packs.length > 0}
+                <div class="custom-pack-list">
+                  {#each data.custom_packs as cp (cp.id)}
+                    <div class="custom-pack-item">
+                      <div class="cp-head">
+                        <strong>{cp.name}</strong>
+                        <span class="cp-meta">{cp.species_count} species{cp.license ? ` · ${cp.license}` : ''}{cp.author ? ` · ${cp.author}` : ''}</span>
+                        {#if cp.url}
+                          <a class="pack-about" href={cp.url} target="_blank" rel="noopener noreferrer">About ↗</a>
+                        {/if}
+                      </div>
+                      {#if cp.description}
+                        <div class="st-sub">{cp.description}</div>
+                      {/if}
+                    </div>
+                  {/each}
+                </div>
+              {/if}
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="panel-hdr">
+            <h2>Ignored Species ({data.settings.ignored_species?.length ?? 0})</h2>
+            <span>False-positive filter</span>
+          </div>
+          <div class="settings">
+            <div class="setting-row col-row">
+              <div class="st-sub">
+                Species hidden from a bird's detail card are filtered out of Gallery, Shadowbox, Journal, Species, Badges, and live alerts. Click any chip below to restore it.
+              </div>
+              {#if data.settings.ignored_species && data.settings.ignored_species.length > 0}
+                <div class="view-chips" style="margin-top:8px">
+                  {#each data.settings.ignored_species as name (name)}
+                    <button
+                      type="button"
+                      class="prop-chip ignored-chip"
+                      title="Restore {name}"
+                      onclick={async () => {
+                        cmdError = '';
+                        try {
+                          const next = (data.settings.ignored_species ?? []).filter((n) => n !== name);
+                          await saveSettings({ ...data.settings, ignored_species: next });
+                          onReload();
+                        } catch (e) {
+                          cmdError = e instanceof Error ? e.message : 'Failed to restore species';
+                        }
+                      }}
+                    >
+                      <img class="ignored-thumb" src={speciesThumbUrl(name)} alt="" loading="lazy" />
+                      <span>{name}</span>
+                      <span class="ignored-x">✕</span>
+                    </button>
+                  {/each}
+                </div>
+              {:else}
+                <div class="st-sub" style="margin-top:6px; opacity:0.75">No species ignored yet. Open any bird card and click <strong>Hide Species</strong> to filter false detections.</div>
+              {/if}
+            </div>
           </div>
         </div>
 
@@ -1792,9 +2865,10 @@
 
   .num {
     font-family: var(--serif);
-    font-size: 30px;
+    font-size: clamp(20px, 2.1vw, 28px);
     font-weight: 700;
-    line-height: 1;
+    line-height: 1.05;
+    white-space: nowrap;
     color: var(--accent);
   }
 
@@ -2364,5 +3438,797 @@
     background: #dc2626;
     border-color: #dc2626;
     color: #fff;
+  }
+
+  .view-panel {
+    width: 100%;
+    margin-top: 8px;
+    padding: 12px 14px;
+    border-radius: 14px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .view-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .seg.seg-sm button {
+    padding: 5px 11px;
+    font-size: 12px;
+    min-height: 30px;
+  }
+
+  .frames-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 400px);
+    gap: 18px;
+    align-items: start;
+    max-width: 100%;
+  }
+
+  .frames-main {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    min-width: 0;
+  }
+
+  .preview-col {
+    position: sticky;
+    top: 18px;
+    min-width: 0;
+  }
+
+  .preview-card {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .preview-hdr-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .preview-name {
+    font-size: 12px;
+    color: var(--muted);
+    font-weight: 600;
+  }
+
+  .preview-open {
+    padding: 4px 10px;
+    font-size: 11.5px;
+    min-height: 28px;
+    text-decoration: none;
+  }
+
+  .preview-tabs {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+  }
+
+  .preview-tab {
+    padding: 6px 8px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .preview-tab.active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #09170e;
+  }
+
+  .preview-bezel {
+    padding: 8px;
+    border-radius: 16px;
+    background: #101312;
+    border: 2px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 14px 32px rgba(0, 0, 0, 0.45);
+  }
+
+  .preview-stage {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 10;
+    border-radius: 10px;
+    overflow: hidden;
+    background: #080a0b;
+  }
+
+  .preview-iframe {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 1280px;
+    height: 800px;
+    border: 0;
+    transform-origin: top left;
+  }
+
+  .preview-foot {
+    font-size: 11.5px;
+    color: var(--muted);
+    text-align: center;
+  }
+
+  @media (max-width: 1180px) {
+    .frames-layout {
+      grid-template-columns: 1fr;
+    }
+
+    .preview-col {
+      position: static;
+      order: -1;
+    }
+  }
+
+  .badge-summary-bar {
+    margin: 4px 0 16px;
+  }
+
+  .badge-prog-track {
+    height: 8px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+
+  .badge-prog-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, var(--accent), #f5c451);
+    transition: width 0.35s ease;
+  }
+
+  .badges-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  @media (max-width: 960px) {
+    .badges-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-width: 600px) {
+    .badges-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  .badge-card {
+    display: flex;
+    gap: 12px;
+    padding: 14px;
+    border-radius: 16px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    opacity: 0.72;
+    transition: opacity 0.2s ease, border-color 0.2s ease;
+  }
+
+  .badge-card.unlocked {
+    opacity: 1;
+    border-color: rgba(88, 214, 141, 0.45);
+    background: linear-gradient(155deg, rgba(88, 214, 141, 0.09), var(--surface-2));
+  }
+
+  .badge-card.unlocked.tier-gold {
+    border-color: rgba(245, 196, 81, 0.55);
+    background: linear-gradient(155deg, rgba(245, 196, 81, 0.12), var(--surface-2));
+  }
+
+  .badge-emblem {
+    width: 44px;
+    height: 44px;
+    border-radius: 13px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--muted);
+  }
+
+  .badge-card.unlocked .badge-emblem {
+    color: var(--accent);
+    border-color: rgba(88, 214, 141, 0.4);
+  }
+
+  .badge-card.unlocked.tier-gold .badge-emblem {
+    color: #f5c451;
+    border-color: rgba(245, 196, 81, 0.5);
+  }
+
+  .badge-body {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .badge-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .badge-title {
+    font-family: var(--serif);
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--text);
+  }
+
+  .badge-tier {
+    font-size: 10px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--muted);
+    flex-shrink: 0;
+  }
+
+  .badge-card.unlocked .badge-tier {
+    background: rgba(88, 214, 141, 0.18);
+    color: var(--accent);
+  }
+
+  .badge-card.unlocked.tier-gold .badge-tier {
+    background: rgba(245, 196, 81, 0.22);
+    color: #f5c451;
+  }
+
+  .badge-desc {
+    font-size: 12px;
+    color: var(--muted);
+    line-height: 1.35;
+  }
+
+  .badge-meta {
+    margin-top: 2px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text);
+    opacity: 0.85;
+  }
+
+  .badge-mini-bar {
+    height: 4px;
+    margin-top: 4px;
+    border-radius: 999px;
+    background: var(--surface);
+    overflow: hidden;
+  }
+
+  .badge-mini-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--accent);
+  }
+
+  .view-matrix-wrap {
+    width: 100%;
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+  }
+
+  .matrix-toggle {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 2px;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  .matrix-toggle:hover {
+    color: var(--text);
+  }
+
+  .matrix-box {
+    margin-top: 8px;
+    padding: 12px;
+    border-radius: 14px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+
+  .matrix-table {
+    display: grid;
+    grid-template-columns: 88px repeat(auto-fit, minmax(56px, 1fr)) 86px;
+    gap: 6px;
+    align-items: center;
+  }
+
+  .mx-hdr {
+    font-size: 10.5px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+    text-align: center;
+  }
+
+  .mx-hdr.mx-view {
+    text-align: left;
+  }
+
+  .mx-row-lbl {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--text);
+  }
+
+  .mx-cell {
+    height: 32px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: transparent;
+    font-size: 13px;
+    font-weight: 800;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .mx-cell.on {
+    background: rgba(88, 214, 141, 0.18);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  .mx-cell:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+
+  .mx-mode {
+    height: 32px;
+    padding: 0 6px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font-size: 11.5px;
+    font-weight: 600;
+  }
+
+  .matrix-foot {
+    margin-top: 8px;
+    text-align: right;
+  }
+
+  .fleet-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .fleet-hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+
+  .fleet-hdr h2 {
+    margin: 0;
+    font-family: var(--serif);
+    font-size: 24px;
+  }
+
+  .fleet-hdr p {
+    margin: 4px 0 0;
+    font-size: 13px;
+    color: var(--muted);
+  }
+
+  .fleet-add-card {
+    padding: 14px 16px;
+  }
+
+  .fleet-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: 16px;
+  }
+
+  .fleet-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    transition: border-color 0.15s ease, transform 0.15s ease;
+  }
+
+  .fleet-card:hover {
+    border-color: rgba(88, 214, 141, 0.55);
+    transform: translateY(-2px);
+  }
+
+  .fleet-card-top {
+    border: none;
+    background: transparent;
+    padding: 12px 12px 0;
+    cursor: pointer;
+    text-align: left;
+    width: 100%;
+  }
+
+  .fleet-mini-bezel {
+    padding: 6px;
+    border-radius: 14px;
+    background: #0d100f;
+    border: 2px solid rgba(255, 255, 255, 0.1);
+  }
+
+  .fleet-mini-stage {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 10;
+    border-radius: 9px;
+    overflow: hidden;
+    background: #080a0b;
+    container-type: inline-size;
+  }
+
+  .fleet-mini-iframe {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 1280px;
+    height: 800px;
+    border: 0;
+    transform-origin: top left;
+    pointer-events: none;
+  }
+
+  .fms-overlay {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    right: 8px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    pointer-events: none;
+  }
+
+  .fms-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: rgba(10, 14, 15, 0.72);
+    color: #f3f1ec;
+    backdrop-filter: blur(8px);
+  }
+
+  .fleet-title-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-family: var(--serif);
+    font-size: 20px;
+    color: var(--text);
+  }
+
+  .fleet-name-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .fleet-badges {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .art-thumb {
+    width: 48px;
+    height: 48px;
+    border-radius: 11px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    overflow: hidden;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .art-thumb.paper {
+    background: #f4eee1;
+  }
+
+  .art-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    padding: 3px;
+    box-sizing: border-box;
+  }
+
+  .art-thumb.cover img {
+    object-fit: cover;
+    padding: 0;
+  }
+
+  .pack-hint {
+    color: var(--accent);
+    opacity: 0.85;
+  }
+
+  .art-about {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted);
+    text-decoration: none;
+    padding: 1px 6px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+  }
+
+  .art-about:hover {
+    color: var(--text);
+    border-color: var(--accent);
+  }
+
+  .art-body-wrap {
+    width: 100%;
+  }
+
+  .art-body-wrap.inherited {
+    opacity: 0.56;
+    filter: saturate(0.65);
+    pointer-events: none;
+  }
+
+  .art-body-wrap.inherited .art-about {
+    pointer-events: auto;
+  }
+
+  .badge-patch {
+    flex-shrink: 0;
+    width: 54px;
+    height: 54px;
+    color: var(--muted);
+    filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.25));
+  }
+
+  .badge-patch .patch-bg {
+    fill: var(--surface);
+    stroke: var(--border);
+    stroke-width: 2;
+  }
+
+  .badge-patch .patch-stitch {
+    fill: none;
+    stroke: rgba(255, 255, 255, 0.14);
+    stroke-width: 1.3;
+    stroke-dasharray: 3 3;
+  }
+
+  .badge-patch.unlocked.tier-bronze {
+    color: #f4b183;
+  }
+  .badge-patch.unlocked.tier-bronze .patch-bg {
+    fill: #2a1d16;
+    stroke: #cd7f32;
+  }
+  .badge-patch.unlocked.tier-bronze .patch-stitch {
+    stroke: rgba(244, 177, 131, 0.55);
+  }
+
+  .badge-patch.unlocked.tier-silver {
+    color: #9ae6b4;
+  }
+  .badge-patch.unlocked.tier-silver .patch-bg {
+    fill: #152820;
+    stroke: #58d68d;
+  }
+  .badge-patch.unlocked.tier-silver .patch-stitch {
+    stroke: rgba(88, 214, 141, 0.6);
+  }
+
+  .badge-patch.unlocked.tier-gold {
+    color: #fde68a;
+  }
+  .badge-patch.unlocked.tier-gold .patch-bg {
+    fill: #2d230d;
+    stroke: #f5c451;
+  }
+  .badge-patch.unlocked.tier-gold .patch-stitch {
+    stroke: rgba(245, 196, 81, 0.72);
+  }
+
+  .fms-badge {
+    font-size: 10px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(128, 128, 128, 0.22);
+  }
+
+  .fms-badge.kiosk {
+    background: rgba(88, 214, 141, 0.2);
+    color: #58d68d;
+  }
+
+  .fleet-mini-screen.paper .fms-badge.kiosk {
+    background: rgba(29, 122, 71, 0.16);
+    color: #1d7a47;
+  }
+
+  .fms-name {
+    font-family: var(--serif);
+    font-size: 22px;
+    font-weight: 700;
+    line-height: 1.1;
+  }
+
+  .fms-sub {
+    font-size: 11.5px;
+    opacity: 0.78;
+  }
+
+  .fleet-card-body {
+    padding: 12px 14px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .fleet-card-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 22px;
+  }
+
+  .sync-pill {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: rgba(88, 214, 141, 0.15);
+    color: var(--accent);
+    border: 1px solid rgba(88, 214, 141, 0.35);
+  }
+
+  .fleet-card-actions {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+  }
+
+  .sm-btn {
+    padding: 5px 10px;
+    font-size: 12px;
+    min-height: 30px;
+  }
+
+  .detail-top-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .detail-ident {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 15px;
+  }
+
+  .sync-row {
+    margin-top: 14px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .custom-pack-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 10px;
+  }
+
+  .custom-pack-item {
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+  }
+
+  .cp-head {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 13px;
+  }
+
+  .cp-meta {
+    color: var(--text-muted);
+    font-size: 12px;
+  }
+
+  .ignored-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 10px 4px 4px;
+  }
+
+  .ignored-thumb {
+    width: 26px;
+    height: 26px;
+    border-radius: 999px;
+    object-fit: cover;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+
+  .ignored-x {
+    opacity: 0.65;
+    font-size: 11px;
   }
 </style>

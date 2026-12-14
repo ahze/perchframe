@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"sort"
 	"strings"
 
 	"github.com/ahze/perchframe/internal/birdnet"
@@ -11,24 +12,44 @@ import (
 
 // UISettings are user-facing frame preferences persisted in data/settings.json.
 type UISettings struct {
-	SetupCompleted  bool        `json:"setup_completed"`
-	Title           string      `json:"title,omitempty"`
-	BirdNETURL      string      `json:"birdnet_url,omitempty"`
-	Go2RTCURL       string      `json:"go2rtc_url,omitempty"`
-	WallPanelURL    string      `json:"wallpanel_url,omitempty"`
-	Theme           string      `json:"theme"`                // "dark" | "paper"
-	MediaStyle      media.Style `json:"media_style"`          // "photo" | "illustrated" | "paperbirb"
-	RotateSec       int         `json:"rotate_sec"`           // Gallery slide interval in seconds
-	NightMode       string      `json:"night_mode,omitempty"` // "sun" | "custom" | "off"
-	NightStart      int         `json:"night_start"`          // 0-23 local hour (default 21)
-	NightEnd        int         `json:"night_end"`            // 0-23 local hour (default 6)
-	Chime           bool        `json:"chime"`                // Subtle audio chime on live arrival
-	FrigateURL      string      `json:"frigate_url,omitempty"`
-	FrigateCameras  string      `json:"frigate_cameras,omitempty"`
-	IngestToken     string      `json:"ingest_token,omitempty"`
-	AlertWebhookURL string      `json:"alert_webhook_url,omitempty"`
-	AlertOnLifeBird bool        `json:"alert_on_life_bird"`
-	AlertOnRare     bool        `json:"alert_on_rare"`
+	SetupCompleted          bool          `json:"setup_completed"`
+	Title                   string        `json:"title,omitempty"`
+	BirdNETURL              string        `json:"birdnet_url,omitempty"`
+	Go2RTCURL               string        `json:"go2rtc_url,omitempty"`
+	WallPanelURL            string        `json:"wallpanel_url,omitempty"`
+	Theme                   string        `json:"theme"`                        // "dark" | "paper"
+	MediaStyle              media.Style   `json:"media_style"`                  // "photo" | "illustrated" | "paperbirb" | "classic"
+	EnabledMedia            []media.Style `json:"enabled_media,omitempty"`      // global art library order & enabled packs
+	DefaultMediaMode        string        `json:"default_media_mode,omitempty"` // "priority" | "rotate" | "random"
+	DefaultMediaRotateHours int           `json:"default_media_rotate_hours,omitempty"`
+	RotateSec               int           `json:"rotate_sec"`           // Gallery slide interval in seconds
+	NightMode               string        `json:"night_mode,omitempty"` // "sun" | "custom" | "off"
+	NightStart              int           `json:"night_start"`          // 0-23 local hour (default 21)
+	NightEnd                int           `json:"night_end"`            // 0-23 local hour (default 6)
+	Chime                   bool          `json:"chime"`                // Subtle audio chime on live arrival
+	FrigateURL              string        `json:"frigate_url,omitempty"`
+	FrigateCameras          string        `json:"frigate_cameras,omitempty"`
+	IngestToken             string        `json:"ingest_token,omitempty"`
+	AlertWebhookURL         string        `json:"alert_webhook_url,omitempty"`
+	AlertOnLifeBird         bool          `json:"alert_on_life_bird"`
+	AlertOnRare             bool          `json:"alert_on_rare"`
+	IgnoredSpecies          []string      `json:"ignored_species,omitempty"`
+}
+
+func isIgnoredSpecies(ignored []string, commonName string) bool {
+	if len(ignored) == 0 {
+		return false
+	}
+	target := strings.ToLower(strings.TrimSpace(commonName))
+	if target == "" {
+		return false
+	}
+	for _, name := range ignored {
+		if strings.ToLower(strings.TrimSpace(name)) == target {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) applyConnectionSettings() {
@@ -48,6 +69,19 @@ func (s *Server) normalizeSettings() {
 		s.settings.Theme = "dark"
 	}
 	s.settings.MediaStyle = media.NormalizeStyle(s.settings.MediaStyle)
+	if len(s.settings.EnabledMedia) == 0 {
+		s.settings.EnabledMedia = []media.Style{media.StylePaperBIRB, media.StyleClassic, media.StyleIllustrated, media.StylePhoto}
+	} else {
+		s.settings.EnabledMedia = media.NormalizeOrder(s.settings.EnabledMedia, s.settings.MediaStyle)
+	}
+	switch s.settings.DefaultMediaMode {
+	case "priority", "rotate", "random":
+	default:
+		s.settings.DefaultMediaMode = "priority"
+	}
+	if s.settings.DefaultMediaRotateHours < 1 || s.settings.DefaultMediaRotateHours > 24 {
+		s.settings.DefaultMediaRotateHours = 4
+	}
 	if s.settings.RotateSec < 8 || s.settings.RotateSec > 120 {
 		s.settings.RotateSec = 20
 	}
@@ -65,6 +99,25 @@ func (s *Server) normalizeSettings() {
 	}
 	if s.settings.NightEnd < 0 || s.settings.NightEnd > 23 {
 		s.settings.NightEnd = 6
+	}
+	if len(s.settings.IgnoredSpecies) > 0 {
+		seen := make(map[string]bool, len(s.settings.IgnoredSpecies))
+		clean := make([]string, 0, len(s.settings.IgnoredSpecies))
+		for _, raw := range s.settings.IgnoredSpecies {
+			name := strings.TrimSpace(raw)
+			if name == "" {
+				continue
+			}
+			low := strings.ToLower(name)
+			if !seen[low] {
+				seen[low] = true
+				clean = append(clean, name)
+			}
+		}
+		sort.Slice(clean, func(i, j int) bool {
+			return strings.ToLower(clean[i]) < strings.ToLower(clean[j])
+		})
+		s.settings.IgnoredSpecies = clean
 	}
 }
 
@@ -97,7 +150,15 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
+	wasSetupCompleted := s.settings.SetupCompleted
 	urlChanged := strings.TrimRight(strings.TrimSpace(next.BirdNETURL), "/") != s.settings.BirdNETURL
+	// Never clobber secrets if a client posts back a redacted placeholder.
+	if next.AlertWebhookURL == "configured" {
+		next.AlertWebhookURL = s.settings.AlertWebhookURL
+	}
+	if next.IngestToken == "configured" {
+		next.IngestToken = s.settings.IngestToken
+	}
 	s.settings = next
 	s.normalizeSettings()
 	s.applyConnectionSettings()
@@ -110,7 +171,10 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	// Keep default frame synced when server settings are saved via SetupWizard
 	def := s.frames["default"]
 	def.Theme = saved.Theme
-	if def.MediaStyle != saved.MediaStyle {
+	if def.InheritArtwork {
+		def.MediaStyle = saved.MediaStyle
+		def.MediaPriority = append([]media.Style(nil), saved.EnabledMedia...)
+	} else if !wasSetupCompleted && def.MediaStyle != saved.MediaStyle {
 		def.MediaStyle = saved.MediaStyle
 		def.MediaPriority = nil
 	}
@@ -123,6 +187,10 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	s.frames["default"] = normalizeFrame(def)
 	s.saveFrameFile(s.frames["default"])
 	delete(s.lastNightMode, "default")
+	var effFrames []FrameProfile
+	for _, fp := range s.frames {
+		effFrames = append(effFrames, s.resolveEffectiveFrameLocked(fp))
+	}
 	var saveErr error
 	if raw, err := json.MarshalIndent(saved, "", "  "); err == nil {
 		saveErr = atomicWriteFile(s.settingsPath, raw)
@@ -134,6 +202,8 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.broadcast("settings", saved)
-	s.broadcastTo("default", "frame_updated", s.getFrame("default"))
+	for _, eff := range effFrames {
+		s.broadcastTo(eff.ID, "frame_updated", eff)
+	}
 	writeJSON(w, http.StatusOK, saved)
 }
