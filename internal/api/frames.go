@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ahze/perchframe/internal/media"
+	"github.com/ahze/perchframe/internal/render"
 	"github.com/ahze/perchframe/internal/wallpanel"
 )
 
@@ -44,6 +45,7 @@ type FrameProfile struct {
 	GalleryLayout     string                 `json:"gallery_layout,omitempty"`   // "centered" | "field_guide" | "yard_stats" | "random"
 	AutoCycleViews    bool                   `json:"auto_cycle_views,omitempty"` // legacy alias for view_mode=cycle
 	Theme             string                 `json:"theme"`                      // "dark" | "paper"
+	CustomOverrides   bool                   `json:"custom_overrides,omitempty"` // when true, display overrides Yard defaults (Theme, Artwork, View)
 	InheritArtwork    bool                   `json:"inherit_artwork,omitempty"`  // when true, inherits Yard global art library & mode
 	MediaStyle        media.Style            `json:"media_style"`                // "photo" | "illustrated" | "paperbirb" | "classic"
 	MediaMode         string                 `json:"media_mode"`                 // "priority" | "rotate" | "random"
@@ -67,6 +69,12 @@ type FrameProfile struct {
 	TVMat             bool                   `json:"tv_mat"`
 	UIScale           int                    `json:"ui_scale,omitempty"` // 85 | 100 | 115 | 130
 	WallPanelURL      string                 `json:"wallpanel_url,omitempty"`
+	DeviceType        string                 `json:"device_type,omitempty"` // "" ("interactive") | "eink"
+	EInkWidth         int                    `json:"eink_width,omitempty"`
+	EInkHeight        int                    `json:"eink_height,omitempty"`
+	EInkDither        string                 `json:"eink_dither,omitempty"` // "" | "1bit" | "7color"
+	EInkFormat        string                 `json:"eink_format,omitempty"` // "" ("png") | "bmp"
+	LastPollAt        string                 `json:"last_poll_at,omitempty"`
 	Online            bool                   `json:"online,omitempty"`
 	NativeApp         bool                   `json:"native_app,omitempty"`
 	ActiveMediaStyle  media.Style            `json:"active_media_style,omitempty"`
@@ -268,6 +276,30 @@ func normalizeFrame(f FrameProfile) FrameProfile {
 		f.UIScale = 100
 	}
 	f.WallPanelURL = strings.TrimRight(strings.TrimSpace(f.WallPanelURL), "/")
+	if strings.EqualFold(strings.TrimSpace(f.DeviceType), "eink") {
+		f.DeviceType = "eink"
+		if f.EInkWidth < 200 || f.EInkWidth > 1600 {
+			f.EInkWidth = 800
+		}
+		if f.EInkHeight < 200 || f.EInkHeight > 1600 {
+			f.EInkHeight = 480
+		}
+		f.EInkDither = render.NormalizeDither(f.EInkDither)
+		if strings.EqualFold(strings.TrimSpace(f.EInkFormat), "bmp") {
+			f.EInkFormat = "bmp"
+		} else {
+			f.EInkFormat = "png"
+		}
+		f.Chime = false
+		no := false
+		f.HasAudio = &no
+	} else {
+		f.DeviceType = ""
+		f.EInkWidth = 0
+		f.EInkHeight = 0
+		f.EInkDither = ""
+		f.EInkFormat = ""
+	}
 	return f
 }
 
@@ -321,15 +353,23 @@ func (s *Server) listFramesLocked() []FrameProfile {
 	for _, fp := range s.frames {
 		fp.Online = onlineSet[fp.ID]
 		fp.NativeApp = nativeSet[fp.ID]
+		if fp.DeviceType == "eink" {
+			if t, ok := s.einkLastPoll[fp.ID]; ok && !t.IsZero() {
+				fp.LastPollAt = t.UTC().Format(time.RFC3339)
+				if time.Since(t) < 65*time.Minute {
+					fp.Online = true
+				}
+			}
+		}
 		if nowState, ok := s.frameNow[fp.ID]; ok && fp.Online {
 			copyNow := nowState
 			fp.Current = &copyNow
 		}
 		eff := s.resolveEffectiveFrameLocked(fp)
 		_, activeStyle, rotMin := effectiveMediaOrder(eff, now)
-		fp.ActiveMediaStyle = activeStyle
-		fp.MediaRotateInMin = rotMin
-		out = append(out, fp)
+		eff.ActiveMediaStyle = activeStyle
+		eff.MediaRotateInMin = rotMin
+		out = append(out, eff)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].ID == "default" {
@@ -368,6 +408,12 @@ func (s *Server) resolveEffectiveFrameLocked(f FrameProfile) FrameProfile {
 			eff.HideDock = f.HideDock
 			eff.LockFrame = f.LockFrame
 			eff.Chime = f.Chime
+			eff.DeviceType = f.DeviceType
+			eff.EInkWidth = f.EInkWidth
+			eff.EInkHeight = f.EInkHeight
+			eff.EInkDither = f.EInkDither
+			eff.EInkFormat = f.EInkFormat
+			eff.LastPollAt = f.LastPollAt
 		}
 	}
 
@@ -421,6 +467,22 @@ func (s *Server) getFrame(id string) FrameProfile {
 	fp = s.resolveEffectiveFrameLocked(fp)
 	s.mu.RUnlock()
 	return fp
+}
+
+func (s *Server) recordEInkPoll(frameID, birdName, style string) {
+	id := sanitizeFrameID(frameID)
+	s.mu.Lock()
+	if fp, ok := s.frames[id]; ok && fp.DeviceType == "eink" {
+		now := time.Now()
+		s.einkLastPoll[id] = now
+		s.frameNow[id] = FrameNow{
+			View:      "eink",
+			Bird:      strings.TrimSpace(birdName),
+			Style:     strings.TrimSpace(style),
+			UpdatedAt: now.UTC().Format(time.RFC3339),
+		}
+	}
+	s.mu.Unlock()
 }
 
 // ensureNativeFrame auto-registers an unknown PerchFrame Kiosk device the first time it connects.
@@ -513,6 +575,9 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	_, _ = w.Write([]byte(": connected\n\n"))
+	if !isPreview && s.uiVersion != "" {
+		_, _ = fmt.Fprintf(w, "event: version\ndata: {\"ui\":%q}\n\n", s.uiVersion)
+	}
 	flusher.Flush()
 
 	keepalive := time.NewTicker(25 * time.Second)

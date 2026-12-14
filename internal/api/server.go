@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io/fs"
 	"log"
@@ -36,6 +38,7 @@ type Server struct {
 	notifier     *notify.Dispatcher
 	auth         *auth.Manager
 	uiFS         fs.FS
+	uiVersion    string
 	settingsPath string
 	framesDir    string
 
@@ -43,6 +46,7 @@ type Server struct {
 	settings      UISettings
 	frames        map[string]FrameProfile
 	frameNow      map[string]FrameNow
+	einkLastPoll  map[string]time.Time
 	location      birdnet.Location
 	lifeListCount map[string]int // lower common_name -> all-time count
 	lifeListReady bool
@@ -58,6 +62,13 @@ type Server struct {
 
 // NewServer creates a PerchFrame HTTP API + UI server.
 func NewServer(cfg config.Config, bn *birdnet.Client, ms *media.Store, wc *weather.Client, wp *wallpanel.Client, uiFS fs.FS) *Server {
+	uiVer := "dev"
+	if uiFS != nil {
+		if raw, err := fs.ReadFile(uiFS, "index.html"); err == nil && len(raw) > 0 {
+			sum := sha256.Sum256(raw)
+			uiVer = hex.EncodeToString(sum[:4])
+		}
+	}
 	s := &Server{
 		cfg:           cfg,
 		birdnet:       bn,
@@ -69,10 +80,12 @@ func NewServer(cfg config.Config, bn *birdnet.Client, ms *media.Store, wc *weath
 		notifier:      notify.NewDispatcher(),
 		auth:          auth.NewManager(cfg.DataDir, cfg.EditPIN),
 		uiFS:          uiFS,
+		uiVersion:     uiVer,
 		settingsPath:  filepath.Join(cfg.DataDir, "settings.json"),
 		framesDir:     filepath.Join(cfg.DataDir, "frames"),
 		frames:        make(map[string]FrameProfile),
 		frameNow:      make(map[string]FrameNow),
+		einkLastPoll:  make(map[string]time.Time),
 		lifeListCount: make(map[string]int),
 		lastNightMode: make(map[string]bool),
 		clients:       make(map[*sseClient]struct{}),
@@ -324,6 +337,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/classic/perch/", s.handleClassicPerch)
 	mux.HandleFunc("/api/export/ebird.csv", s.handleExportEBird)
 	mux.HandleFunc("/api/render.png", s.handleRenderPNG)
+	mux.HandleFunc("/api/render.bmp", s.handleRenderPNG)
+	mux.HandleFunc("/api/setup", s.handleTRMNLSetup)
+	mux.HandleFunc("/api/display", s.handleTRMNLDisplay)
 	mux.HandleFunc("/api/summary", s.handleSummary)
 	mux.HandleFunc("/api/ingest", s.handleIngest)
 	mux.HandleFunc("/api/ingest/snapshot/", s.handleIngestSnapshot)

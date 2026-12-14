@@ -17,7 +17,7 @@
     unlockAdmin,
     type PrecacheStatus
   } from '../lib/api';
-  import type { DisplayView, FrameProfile, MediaStyle, StateResponse, ThemeMode, ViewMode } from '../lib/types';
+  import type { DisplayView, EInkDither, EInkFormat, FrameProfile, MediaStyle, StateResponse, ThemeMode, ViewMode } from '../lib/types';
 
   const DISPLAY_VIEWS: Array<{ id: DisplayView; label: string }> = [
     { id: 'gallery', label: 'Gallery' },
@@ -26,6 +26,23 @@
     { id: 'species', label: 'Species' }
   ];
   const VIEW_CYCLE_MINS = [2, 3, 5, 10, 15, 30];
+
+  const EINK_PRESETS: Array<{
+    id: string;
+    label: string;
+    width: number;
+    height: number;
+    dither: EInkDither;
+    format: EInkFormat;
+    theme: ThemeMode;
+  }> = [
+    { id: 'trmnl', label: 'TRMNL 7.5" (800×480 · 1-bit PNG)', width: 800, height: 480, dither: '1bit', format: 'png', theme: 'paper' },
+    { id: 'inky73s6', label: 'Inky 7.3" Spectra 6 (800×480 · Full Color PNG)', width: 800, height: 480, dither: '', format: 'png', theme: 'paper' },
+    { id: 'inky133s6', label: 'Inky 13.3" Spectra 6 (1600×1200 · Full Color PNG)', width: 1600, height: 1200, dither: '', format: 'png', theme: 'paper' },
+    { id: 'inky73', label: 'Inky 7.3" Legacy 7-Color (800×480 · Dithered)', width: 800, height: 480, dither: '7color', format: 'png', theme: 'paper' },
+    { id: 'esp32', label: 'ESP32 / Waveshare (800×480 · 1-bit BMP)', width: 800, height: 480, dither: '1bit', format: 'bmp', theme: 'paper' },
+    { id: 'kindle', label: 'Kindle / Portrait (800×1066 · 1-bit PNG)', width: 800, height: 1066, dither: '1bit', format: 'png', theme: 'paper' }
+  ];
 
   type YardTab = 'overview' | 'frames' | 'badges' | 'integrations';
 
@@ -56,6 +73,10 @@
   let selectedFrameId = $state('');
   let detailFrameId = $state('');
   let detailDrawer = $state<'' | 'rename' | 'pair'>('');
+  let einkSetupTab = $state<'trmnl' | 'pi' | 'esphome'>('trmnl');
+  let einkHardwareOpen = $state(false);
+  let selectedEInkPreset = $state('trmnl');
+  let newFrameKind = $state<'push' | 'pull'>('push');
   let newFrameSyncFrom = $state('');
 
   $effect(() => {
@@ -97,6 +118,7 @@
   function frameNowLabel(f: FrameProfile): string {
     const c = f.current;
     if (!c) return '';
+    if (f.device_type === 'eink') return c.bird ? `Last pull · ${c.bird}` : 'Checked in';
     if (c.night) return 'Sleeping · Night Clock';
     const vw = c.view ? c.view.charAt(0).toUpperCase() + c.view.slice(1) : 'Gallery';
     if (c.view === 'gallery' && c.bird) return `${vw} · ${c.bird}`;
@@ -133,12 +155,19 @@
   });
 
   function frameKindLabel(f: FrameProfile): string {
+    if (f.device_type === 'eink') return 'E-Ink';
     if (f.native_app) return 'Android Kiosk';
     if (f.id === 'default') return 'Default Fallback';
-    return 'Web Display';
+    return 'Live Display';
   }
 
   function frameSummary(f: FrameProfile): string {
+    if (f.device_type === 'eink') {
+      const dims = `${f.eink_width || 800}×${f.eink_height || 480}`;
+      const d = f.eink_dither === '1bit' ? '1-bit B&W' : f.eink_dither === '7color' ? '7-color' : 'Full color';
+      const fmt = (f.eink_format || 'png').toUpperCase();
+      return `${dims} · ${d} · ${fmt}`;
+    }
     const src = f.sync_from ? data.frames.find((x) => x.id === f.sync_from) : null;
     if (src) return `Synced with ${src.name}`;
     const th = f.theme === 'paper' ? 'Paper' : 'Dark';
@@ -273,7 +302,7 @@
   };
 
   function packThumbUrl(st: MediaStyle): string {
-    const sample = data.species[0];
+    const sample = data.species.find((s) => !s.is_critter);
     const name = sample?.common_name || 'Northern Cardinal';
     const sci = sample?.scientific_name || 'Cardinalis cardinalis';
     const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'northern-cardinal';
@@ -664,7 +693,33 @@
     return `${m}m`;
   }
 
+  function einkPullUrl(f: FrameProfile): string {
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    const ext = f.eink_format === 'bmp' ? 'bmp' : 'png';
+    return `${origin}/api/render.${ext}?frame=${encodeURIComponent(f.id)}`;
+  }
+
+  function einkPreviewUrl(f: FrameProfile): string {
+    const style = f.active_media_style || f.media_style || 'paperbirb';
+    const packs = (f.media_priority ?? []).join(',');
+    const q = new URLSearchParams({
+      frame: f.id,
+      preview: '1',
+      w: String(f.eink_width || 800),
+      h: String(f.eink_height || 480),
+      theme: f.theme || 'paper',
+      dither: f.eink_dither || 'none',
+      format: 'png',
+      style,
+      packs,
+      critters: f.critter_mode || 'badge'
+    });
+    return `/api/render.png?${q.toString()}`;
+  }
+
   function shareUrl(id: string): string {
+    const fp = data.frames.find((x) => x.id === id) ?? (editingFrame.id === id ? editingFrame : null);
+    if (fp?.device_type === 'eink') return einkPullUrl(fp);
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
     return id === 'default' ? origin : `${origin}/?frame=${encodeURIComponent(id)}`;
   }
@@ -830,23 +885,43 @@
     const name = newFrameName.trim();
     if (!name) return;
     cmdError = '';
+    const isPull = newFrameKind === 'pull';
     try {
-      const created = await saveFrame(
-        {
-          ...data.frame,
-          id: name,
-          name,
-          sync_from: newFrameSyncFrom || '',
-          wallpanel_url: ''
-        },
-        true
-      );
+      const payload: FrameProfile = isPull
+        ? {
+            ...data.frame,
+            id: name,
+            name,
+            sync_from: '',
+            wallpanel_url: '',
+            device_type: 'eink',
+            eink_width: 800,
+            eink_height: 480,
+            eink_dither: '1bit',
+            eink_format: 'png',
+            theme: 'paper',
+            media_style: 'paperbirb',
+            media_priority: ['paperbirb', 'illustrated', 'photo'],
+            inherit_artwork: true,
+            has_audio: false,
+            chime: false
+          }
+        : {
+            ...data.frame,
+            id: name,
+            name,
+            sync_from: newFrameSyncFrom || '',
+            wallpanel_url: '',
+            device_type: ''
+          };
+      const created = await saveFrame(payload, true);
       newFrameName = '';
       newFrameSyncFrom = '';
+      newFrameKind = 'push';
       addingFrame = false;
       selectFrame(created.id);
       detailDrawer = 'pair';
-      qrOpen = true;
+      qrOpen = !isPull;
       onReload();
     } catch (e) {
       cmdError = e instanceof Error ? e.message : 'Failed to create frame';
@@ -1223,19 +1298,69 @@
 
           {#if addingFrame}
             <div class="card fleet-add-card">
+              <div class="push-pull-grid">
+                <button
+                  type="button"
+                  class="pp-card"
+                  class:active={newFrameKind === 'push'}
+                  onclick={() => (newFrameKind = 'push')}
+                >
+                  <svg class="pp-preview" viewBox="0 0 92 60" aria-hidden="true">
+                    <rect x="2" y="2" width="88" height="56" rx="8" fill="#0d1412" stroke="#2c3a35" stroke-width="2" />
+                    <rect x="6" y="6" width="80" height="48" rx="4" fill="#13221d" />
+                    <circle cx="13" cy="12" r="2.2" fill="#4ade80" />
+                    <rect x="18" y="10.5" width="22" height="3" rx="1.5" fill="#2d473e" />
+                    <circle cx="46" cy="28" r="10" fill="#e03c31" />
+                    <polygon points="36,27 31,29 36,31" fill="#f29e0b" />
+                    <circle cx="42" cy="26" r="1.4" fill="#111" />
+                    <rect x="26" y="45" width="40" height="5" rx="2.5" fill="#1e2d28" stroke="#364a43" stroke-width="0.8" />
+                    <rect x="29" y="46.5" width="9" height="2" rx="1" fill="#4ade80" />
+                    <rect x="41" y="46.5" width="9" height="2" rx="1" fill="#6b8078" />
+                    <rect x="53" y="46.5" width="9" height="2" rx="1" fill="#6b8078" />
+                  </svg>
+                  <div class="pp-copy">
+                    <div class="pp-title">Live Display</div>
+                    <div class="pp-desc">Always-on screen that updates in real time as birds arrive (Android Kiosk, tablet, TV, or browser).</div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  class="pp-card"
+                  class:active={newFrameKind === 'pull'}
+                  onclick={() => (newFrameKind = 'pull')}
+                >
+                  <svg class="pp-preview" viewBox="0 0 92 60" aria-hidden="true">
+                    <rect x="2" y="2" width="88" height="56" rx="6" fill="#242422" stroke="#474742" stroke-width="2" />
+                    <rect x="6" y="6" width="80" height="48" rx="2" fill="#f4efe6" />
+                    <rect x="9" y="9" width="74" height="42" fill="none" stroke="#b4aa98" stroke-width="1" />
+                    <line x1="9" y1="42" x2="83" y2="42" stroke="#b4aa98" stroke-width="1" />
+                    <circle cx="46" cy="25" r="9.5" fill="#22201e" />
+                    <polygon points="36.5,24 32,26 36.5,28" fill="#524d46" />
+                    <circle cx="42.5" cy="23.5" r="1.3" fill="#f4efe6" />
+                    <rect x="13" y="45" width="32" height="2.8" rx="1" fill="#22201e" />
+                    <rect x="63" y="45.5" width="16" height="2" rx="1" fill="#8b8375" />
+                  </svg>
+                  <div class="pp-copy">
+                    <div class="pp-title">E-Ink &amp; Snapshot</div>
+                    <div class="pp-desc">Low-power display that wakes up periodically to fetch a static bird image (TRMNL, Inky, ESP32, Kindle).</div>
+                  </div>
+                </button>
+              </div>
               <div class="add-row">
                 <input
                   type="text"
                   bind:value={newFrameName}
-                  placeholder="e.g. Laura's Frame or Kitchen Counter"
+                  placeholder={newFrameKind === 'pull' ? 'e.g. Desk TRMNL or Hallway Inky' : "e.g. Kitchen Frame or Living Room TV"}
                   onkeydown={(e) => e.key === 'Enter' && createNewFrame()}
                 />
-                <select class="hour-sel" aria-label="Link settings to existing frame" bind:value={newFrameSyncFrom}>
-                  <option value="">Independent settings</option>
-                  {#each data.frames.filter((x) => !x.sync_from) as src (src.id)}
-                    <option value={src.id}>Link to {src.name}</option>
-                  {/each}
-                </select>
+                {#if newFrameKind === 'push'}
+                  <select class="hour-sel" aria-label="Link settings to existing frame" bind:value={newFrameSyncFrom}>
+                    <option value="">Independent settings</option>
+                    {#each data.frames.filter((x) => !x.sync_from && x.device_type !== 'eink') as src (src.id)}
+                      <option value={src.id}>Link to {src.name}</option>
+                    {/each}
+                  </select>
+                {/if}
                 <button class="action-btn primary" onclick={createNewFrame}>Create</button>
               </div>
             </div>
@@ -1255,14 +1380,23 @@
                 <button type="button" class="fleet-card-top" aria-label={`Configure ${f.name}`} onclick={() => selectFrame(f.id)}>
                   <div class="fleet-mini-bezel">
                     <div class="fleet-mini-stage">
-                      <iframe
-                        use:fitMiniIframe
-                        title={`Preview of ${f.name}`}
-                        src={cardSrc}
-                        class="fleet-mini-iframe"
-                        tabindex="-1"
-                        loading="lazy"
-                      ></iframe>
+                      {#if f.device_type === 'eink'}
+                        <img
+                          class="fleet-eink-img"
+                          src={einkPreviewUrl(f)}
+                          alt={`E-Ink preview of ${f.name}`}
+                          loading="lazy"
+                        />
+                      {:else}
+                        <iframe
+                          use:fitMiniIframe
+                          title={`Preview of ${f.name}`}
+                          src={cardSrc}
+                          class="fleet-mini-iframe"
+                          tabindex="-1"
+                          loading="lazy"
+                        ></iframe>
+                      {/if}
                     </div>
                   </div>
                 </button>
@@ -1273,7 +1407,7 @@
                       <strong>{f.name}</strong>
                     </span>
                     <span class="fleet-badges">
-                      <span class="fms-badge" class:kiosk={f.native_app}>{frameKindLabel(f)}</span>
+                      <span class="fms-badge" class:kiosk={f.native_app} class:eink={f.device_type === 'eink'}>{frameKindLabel(f)}</span>
                       {#if f.id === data.frame_id}
                         <span class="this-tag">this</span>
                       {/if}
@@ -1316,12 +1450,14 @@
                 <div class="detail-ident">
                   <span class="dot-sm" class:on={editingFrame.online}></span>
                   <strong>{editingFrame.name}</strong>
-                  <span class="fms-badge" class:kiosk={editingFrame.native_app}>{frameKindLabel(editingFrame)}</span>
+                  <span class="fms-badge" class:kiosk={editingFrame.native_app} class:eink={editingFrame.device_type === 'eink'}>{frameKindLabel(editingFrame)}</span>
                 </div>
                 <div class="ctrl-group">
-                  <button class="action-btn sm-btn" onclick={() => remoteCmd('wake')}>Wake</button>
-                  <button class="action-btn sm-btn" onclick={() => remoteCmd('night')}>Night</button>
-                  <button class="action-btn sm-btn" onclick={() => remoteCmd('reload')}>Reload</button>
+                  {#if editingFrame.device_type !== 'eink'}
+                    <button class="action-btn sm-btn" onclick={() => remoteCmd('wake')}>Wake</button>
+                    <button class="action-btn sm-btn" onclick={() => remoteCmd('night')}>Night</button>
+                    <button class="action-btn sm-btn" onclick={() => remoteCmd('reload')}>Reload</button>
+                  {/if}
                   <button
                     class="action-btn sm-btn"
                     class:primary={detailDrawer === 'rename'}
@@ -1334,10 +1470,10 @@
                     class:primary={detailDrawer === 'pair'}
                     onclick={() => {
                       detailDrawer = detailDrawer === 'pair' ? '' : 'pair';
-                      qrOpen = detailDrawer === 'pair';
+                      qrOpen = detailDrawer === 'pair' && editingFrame.device_type !== 'eink';
                     }}
                   >
-                    Pair / QR
+                    {editingFrame.device_type === 'eink' ? 'Pull URL' : 'Pair / QR'}
                   </button>
                   <button class="action-btn sm-btn" onclick={() => cloneFrame(editingFrame)}>Clone</button>
                 </div>
@@ -1369,7 +1505,7 @@
 
               {#if detailDrawer === 'pair'}
                 <div class="url-strip" style="margin-top:12px">
-                  <span class="url-lbl">Pair:</span>
+                  <span class="url-lbl">{editingFrame.device_type === 'eink' ? 'Pull URL:' : 'Pair:'}</span>
                   <input
                     bind:this={urlInputEl}
                     class="url-input"
@@ -1383,17 +1519,42 @@
                     {copiedUrl ? 'Copied ✓' : 'Copy'}
                   </button>
                 </div>
-                <div class="qr-pair top-qr">
-                  {#if qrDataUrl}
-                    <img class="qr-img" src={qrDataUrl} alt={`QR code for ${editingFrame.name}`} />
-                  {/if}
-                  <div class="qr-meta">
-                    <div class="st-title">Scan to open {editingFrame.name}</div>
-                    <div class="st-sub">Point a tablet or phone camera at this code to pair it instantly.</div>
+                {#if editingFrame.device_type === 'eink'}
+                  <div class="eink-guide">
+                    <div class="seg" style="margin-bottom:8px">
+                      <button type="button" class:active={einkSetupTab === 'trmnl'} onclick={() => (einkSetupTab = 'trmnl')}>TRMNL BYOS</button>
+                      <button type="button" class:active={einkSetupTab === 'pi'} onclick={() => (einkSetupTab = 'pi')}>Raspberry Pi / Inky</button>
+                      <button type="button" class:active={einkSetupTab === 'esphome'} onclick={() => (einkSetupTab = 'esphome')}>ESPHome</button>
+                    </div>
+                    {#if einkSetupTab === 'trmnl'}
+                      <p class="st-sub" style="margin:0">
+                        In TRMNL Wi-Fi setup → <strong>Advanced → Custom Server URI</strong>, enter <code>{originUrl}</code> (no trailing slash). Your TRMNL auto-registers via <code>/api/setup</code> and polls <code>/api/display</code>.
+                      </p>
+                    {:else if einkSetupTab === 'pi'}
+                      <pre class="eink-code"><code>curl -fsSL --etag-compare /tmp/pf.etag --etag-save /tmp/pf.etag \
+  "{shareUrl(editingFrame.id)}" -o /tmp/perchframe.png</code></pre>
+                    {:else}
+                      <pre class="eink-code"><code>online_image:
+  - url: "{shareUrl(editingFrame.id)}"
+    id: perchframe_img
+    type: {editingFrame.eink_dither === '1bit' ? 'BINARY' : 'RGB24'}
+    update_interval: 15min</code></pre>
+                    {/if}
                   </div>
-                </div>
+                {:else}
+                  <div class="qr-pair top-qr">
+                    {#if qrDataUrl}
+                      <img class="qr-img" src={qrDataUrl} alt={`QR code for ${editingFrame.name}`} />
+                    {/if}
+                    <div class="qr-meta">
+                      <div class="st-title">Scan to open {editingFrame.name}</div>
+                      <div class="st-sub">Point a tablet or phone camera at this code to pair it instantly.</div>
+                    </div>
+                  </div>
+                {/if}
               {/if}
 
+              {#if editingFrame.device_type !== 'eink'}
               <div class="sync-row">
                 <div>
                   <div class="st-title">Shared Settings</div>
@@ -1430,7 +1591,90 @@
                   {/if}
                 </div>
               </div>
+              {/if}
             </div>
+
+    {#if editingFrame.device_type === 'eink'}
+    <div class="card">
+      <button
+        type="button"
+        class="adv-toggle"
+        aria-expanded={einkHardwareOpen}
+        onclick={() => (einkHardwareOpen = !einkHardwareOpen)}
+      >
+        <span>E-Ink Hardware · {frameSummary(editingFrame)}</span>
+        <span>{einkHardwareOpen ? '▾' : 'Change ▸'}</span>
+      </button>
+
+      {#if einkHardwareOpen}
+      <div class="settings" style="margin-top:12px">
+        <div class="setting-row">
+          <div>
+            <div class="st-title">Hardware Preset</div>
+            <div class="st-sub">Pick a panel and click Apply to load recommended settings</div>
+          </div>
+          <div class="ctrl-group">
+            <select class="hour-sel" aria-label="E-Ink hardware preset" bind:value={selectedEInkPreset}>
+              {#each EINK_PRESETS as p}
+                <option value={p.id}>{p.label}</option>
+              {/each}
+            </select>
+            <button
+              type="button"
+              class="action-btn primary sm-btn"
+              onclick={() => {
+                const p = EINK_PRESETS.find((x) => x.id === selectedEInkPreset);
+                if (p) {
+                  patchFrame({
+                    eink_width: p.width,
+                    eink_height: p.height,
+                    eink_dither: p.dither,
+                    eink_format: p.format,
+                    theme: p.theme
+                  });
+                }
+              }}
+            >
+              Apply
+            </button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="st-title">Resolution (px)</div>
+            <div class="st-sub">Match your panel's native pixel dimensions (200–1600)</div>
+          </div>
+          <div class="ctrl-group">
+            <input type="number" class="hour-sel" style="width:86px" min="200" max="1600" aria-label="E-Ink width" value={editingFrame.eink_width || 800} onchange={(e) => patchFrame({ eink_width: Math.max(200, Math.min(1600, Number((e.currentTarget as HTMLInputElement).value) || 800)) })} />
+            <span class="st-sub">×</span>
+            <input type="number" class="hour-sel" style="width:86px" min="200" max="1600" aria-label="E-Ink height" value={editingFrame.eink_height || 480} onchange={(e) => patchFrame({ eink_height: Math.max(200, Math.min(1600, Number((e.currentTarget as HTMLInputElement).value) || 480)) })} />
+          </div>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="st-title">Color &amp; Dithering</div>
+            <div class="st-sub">Use Full Color for Pimoroni Spectra 6 Python driver, or 1-bit / 7-Color for raw panels</div>
+          </div>
+          <div class="seg">
+            <button type="button" class:active={editingFrame.eink_dither === '1bit'} onclick={() => patchFrame({ eink_dither: '1bit' })}>1-bit B&amp;W</button>
+            <button type="button" class:active={editingFrame.eink_dither === '7color'} onclick={() => patchFrame({ eink_dither: '7color' })}>7-Color</button>
+            <button type="button" class:active={!editingFrame.eink_dither} onclick={() => patchFrame({ eink_dither: '' })}>Full Color</button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="st-title">Image Format</div>
+            <div class="st-sub">PNG for TRMNL / Inky / Pi; uncompressed BMP for lightweight ESP32 firmware</div>
+          </div>
+          <div class="seg">
+            <button type="button" class:active={(editingFrame.eink_format || 'png') === 'png'} onclick={() => patchFrame({ eink_format: 'png' })}>PNG</button>
+            <button type="button" class:active={editingFrame.eink_format === 'bmp'} onclick={() => patchFrame({ eink_format: 'bmp' })}>BMP</button>
+          </div>
+        </div>
+      </div>
+      {/if}
+    </div>
+    {/if}
 
     {#if !linkedSource}
     <div class="card">
@@ -1440,6 +1684,7 @@
       </div>
 
       <div class="settings">
+        {#if editingFrame.device_type !== 'eink'}
         <div class="setting-row col-row">
           <div class="row-top">
             <div>
@@ -1522,6 +1767,7 @@
             {/if}
           </div>
         </div>
+        {/if}
 
         <div class="setting-row">
           <div>
@@ -1534,6 +1780,7 @@
           </div>
         </div>
 
+        {#if editingFrame.device_type !== 'eink'}
         <div class="setting-row">
           <div>
             <div class="st-title">UI Scale</div>
@@ -1546,6 +1793,7 @@
             <button class:active={(editingFrame.ui_scale ?? 100) === 130} onclick={() => patchFrame({ ui_scale: 130 })}>130%</button>
           </div>
         </div>
+        {/if}
 
         <div class="setting-row col-row">
           <div class="row-top">
@@ -1798,11 +2046,12 @@
 
     <div class="card">
       <div class="panel-hdr">
-        <h2>Kiosk, Audio &amp; Critters</h2>
+        <h2>{editingFrame.device_type === 'eink' ? 'Critters' : 'Kiosk, Audio & Critters'}</h2>
         <span>{editingFrame.name}</span>
       </div>
 
       <div class="settings">
+        {#if editingFrame.device_type !== 'eink'}
         <div class="setting-row">
           <div>
             <div class="st-title">Speaker / Audio</div>
@@ -1813,6 +2062,7 @@
             <button class:active={editingFrame.has_audio === false} onclick={() => patchFrame({ has_audio: false, chime: false })}>No Audio</button>
           </div>
         </div>
+        {/if}
 
         <div class="setting-row">
           <div>
@@ -1826,6 +2076,7 @@
           </div>
         </div>
 
+        {#if editingFrame.device_type !== 'eink'}
         <div class="setting-row">
           <div>
             <div class="st-title">{editingFrame.has_audio !== false ? 'Slide Rotate & Chime' : 'Slide Rotate'}</div>
@@ -1960,10 +2211,12 @@
             <button class:active={Boolean(editingFrame.tv_mat)} onclick={() => patchFrame({ tv_mat: true })}>Framed Mat</button>
           </div>
         </div>
+        {/if}
       </div>
     </div>
     {/if}
 
+    {#if editingFrame.device_type !== 'eink' || editingFrame.id !== 'default'}
     <div class="card">
       <button
         type="button"
@@ -1971,12 +2224,19 @@
         aria-expanded={advancedOpen}
         onclick={() => (advancedOpen = !advancedOpen)}
       >
-        <span>Advanced · Android Backlight Dimming{editingFrame.id !== 'default' ? ', Delete' : ''}</span>
+        <span>
+          {#if editingFrame.device_type === 'eink'}
+            Advanced · Delete Frame
+          {:else}
+            Advanced · Android Backlight Dimming{editingFrame.id !== 'default' ? ', Delete' : ''}
+          {/if}
+        </span>
         <span>{advancedOpen ? '▾' : '▸'}</span>
       </button>
 
       {#if advancedOpen}
         <div class="settings">
+          {#if editingFrame.device_type !== 'eink'}
           <div class="setting-row col-row">
             <div>
               <div class="st-title">Auto-Dim Android Screen (WallPanel / Fully Kiosk)</div>
@@ -1999,6 +2259,7 @@
               </button>
             </div>
           </div>
+          {/if}
 
           {#if editingFrame.id !== 'default'}
             <div class="danger-zone">
@@ -2018,6 +2279,7 @@
         </div>
       {/if}
     </div>
+    {/if}
         </div>
 
         <aside class="preview-col" aria-label="Live Frame Preview">
@@ -2030,6 +2292,25 @@
               </div>
             </div>
 
+            {#if editingFrame.device_type === 'eink'}
+              <div class="preview-bezel eink-bezel">
+                <img
+                  class="preview-eink-img"
+                  src={einkPreviewUrl(editingFrame)}
+                  alt={`E-Ink snapshot preview for ${editingFrame.name}`}
+                />
+              </div>
+              <div class="preview-foot">
+                <span>
+                  {frameSummary(editingFrame)}
+                  {#if editingFrame.last_poll_at}
+                    · Last polled {new Date(editingFrame.last_poll_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+                  {:else}
+                    · Waiting for first device pull
+                  {/if}
+                </span>
+              </div>
+            {:else}
             <div class="preview-tabs">
               {#each DISPLAY_VIEWS as dv}
                 <button
@@ -2090,6 +2371,7 @@
                 Updates live as you change settings · 1280×800 frame view
               {/if}
             </div>
+            {/if}
           </div>
         </aside>
       </div>
@@ -4230,5 +4512,160 @@
   .ignored-x {
     opacity: 0.65;
     font-size: 11px;
+  }
+
+  .push-pull-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+
+  .pp-card {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    text-align: left;
+    padding: 12px 14px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+    cursor: pointer;
+    font-family: inherit;
+    transition: border-color 0.15s, background 0.15s;
+  }
+
+  .pp-preview {
+    width: 88px;
+    height: 58px;
+    flex-shrink: 0;
+    display: block;
+  }
+
+  .pp-copy {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .pp-card:hover {
+    border-color: var(--accent);
+  }
+
+  .pp-card.active {
+    border-color: var(--accent);
+    background: rgba(74, 222, 128, 0.1);
+  }
+
+  .pp-title {
+    font-size: 14px;
+    font-weight: 700;
+  }
+
+  .pp-desc {
+    margin-top: 3px;
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--muted);
+  }
+
+  @media (max-width: 640px) {
+    .push-pull-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  .eink-presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .preset-pill {
+    padding: 5px 11px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: inherit;
+  }
+
+  .preset-pill.active {
+    background: var(--accent);
+    color: var(--accent-ink);
+    border-color: transparent;
+  }
+
+  .fleet-eink-img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: block;
+    background: #eae5dc;
+  }
+
+  .eink-bezel {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #141716;
+  }
+
+  .preview-eink-img {
+    width: 100%;
+    max-height: 360px;
+    object-fit: contain;
+    display: block;
+    border-radius: 6px;
+  }
+
+  .fms-badge.eink {
+    background: rgba(244, 239, 230, 0.14);
+    color: #f4efe6;
+    border-color: rgba(244, 239, 230, 0.35);
+  }
+
+  .preview-card {
+    overflow: hidden;
+  }
+
+  .preview-card .panel-hdr {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .preview-hdr-right {
+    min-width: 0;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .preview-name {
+    max-width: 140px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .eink-guide {
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+
+  .eink-code {
+    margin: 0;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.35);
+    font-size: 11px;
+    line-height: 1.45;
+    overflow-x: auto;
+    color: var(--text);
   }
 </style>

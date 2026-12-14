@@ -22,11 +22,15 @@ type UISettings struct {
 	EnabledMedia            []media.Style `json:"enabled_media,omitempty"`      // global art library order & enabled packs
 	DefaultMediaMode        string        `json:"default_media_mode,omitempty"` // "priority" | "rotate" | "random"
 	DefaultMediaRotateHours int           `json:"default_media_rotate_hours,omitempty"`
-	RotateSec               int           `json:"rotate_sec"`           // Gallery slide interval in seconds
-	NightMode               string        `json:"night_mode,omitempty"` // "sun" | "custom" | "off"
-	NightStart              int           `json:"night_start"`          // 0-23 local hour (default 21)
-	NightEnd                int           `json:"night_end"`            // 0-23 local hour (default 6)
-	Chime                   bool          `json:"chime"`                // Subtle audio chime on live arrival
+	PropsMode               string        `json:"props_mode,omitempty"`     // "off" | "natural" | "fun"
+	GalleryLayout           string        `json:"gallery_layout,omitempty"` // "centered" | "field_guide" | "yard_stats" | "random"
+	ViewMode                string        `json:"view_mode,omitempty"`      // "single" | "cycle" | "random"
+	RotateSec               int           `json:"rotate_sec"`               // Gallery slide interval in seconds
+	NightMode               string        `json:"night_mode,omitempty"`     // "sun" | "custom" | "off"
+	NightStart              int           `json:"night_start"`              // 0-23 local hour (default 21)
+	NightEnd                int           `json:"night_end"`                // 0-23 local hour (default 6)
+	CritterMode             string        `json:"critter_mode,omitempty"`   // "hide" | "badge" | "show"
+	Chime                   bool          `json:"chime"`                    // Subtle audio chime on live arrival
 	FrigateURL              string        `json:"frigate_url,omitempty"`
 	FrigateCameras          string        `json:"frigate_cameras,omitempty"`
 	IngestToken             string        `json:"ingest_token,omitempty"`
@@ -99,6 +103,26 @@ func (s *Server) normalizeSettings() {
 	}
 	if s.settings.NightEnd < 0 || s.settings.NightEnd > 23 {
 		s.settings.NightEnd = 6
+	}
+	switch s.settings.CritterMode {
+	case "hide", "badge", "show":
+	default:
+		s.settings.CritterMode = "badge"
+	}
+	switch s.settings.PropsMode {
+	case "off", "natural", "fun_only", "fun":
+	default:
+		s.settings.PropsMode = "fun"
+	}
+	switch s.settings.GalleryLayout {
+	case "centered", "field_guide", "yard_stats", "random":
+	default:
+		s.settings.GalleryLayout = "centered"
+	}
+	switch s.settings.ViewMode {
+	case "single", "cycle", "random":
+	default:
+		s.settings.ViewMode = "single"
 	}
 	if len(s.settings.IgnoredSpecies) > 0 {
 		seen := make(map[string]bool, len(s.settings.IgnoredSpecies))
@@ -182,6 +206,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	def.NightMode = saved.NightMode
 	def.NightStart = saved.NightStart
 	def.NightEnd = saved.NightEnd
+	def.CritterMode = saved.CritterMode
 	def.Chime = saved.Chime
 	def.WallPanelURL = strings.TrimRight(strings.TrimSpace(saved.WallPanelURL), "/")
 	s.frames["default"] = normalizeFrame(def)

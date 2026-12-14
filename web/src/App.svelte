@@ -358,6 +358,29 @@
     }
   }
 
+  let knownUIVersion = '';
+  let reloadPending = false;
+
+  async function safeReload() {
+    if (reloadPending || isPreview) return;
+    reloadPending = true;
+    const nb = nativeBridge();
+    for (let attempt = 0; attempt < 15; attempt++) {
+      try {
+        const res = await fetch('/healthz', { cache: 'no-store' });
+        if (res.ok) {
+          if (nb?.reload) nb.reload();
+          else window.location.reload();
+          return;
+        }
+      } catch {
+        // Server still restarting; wait and retry
+      }
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+    reloadPending = false;
+  }
+
   function connectSSE() {
     if (sse) sse.close();
     const nb = nativeBridge();
@@ -438,6 +461,20 @@
         // Ignore
       }
     });
+    sse.addEventListener('version', (ev) => {
+      try {
+        const info: { ui?: string } = JSON.parse((ev as MessageEvent).data);
+        if (!info.ui || isPreview) return;
+        if (!knownUIVersion) {
+          knownUIVersion = info.ui;
+        } else if (info.ui !== knownUIVersion && view !== 'yard') {
+          knownUIVersion = info.ui;
+          void safeReload();
+        }
+      } catch {
+        // Ignore
+      }
+    });
     sse.addEventListener('frame_command', (ev) => {
       try {
         const nb = nativeBridge();
@@ -457,8 +494,7 @@
         // Keep the Yard control panel open when driving another display of the same frame profile
         if (view === 'yard') return;
         if (cmd.action === 'reload') {
-          if (nb?.reload) nb.reload();
-          else window.location.reload();
+          void safeReload();
         } else if (cmd.action === 'night') {
           manualNight = true;
           nb?.setBrightness?.(1);
@@ -858,6 +894,20 @@
       {#if !activeFrame?.lock_frame || (data?.has_pin && data?.admin_unlocked)}
         <button class:active={view === 'yard'} aria-current={view === 'yard' ? 'page' : undefined} onclick={() => switchView('yard')}>Yard</button>
       {/if}
+      {#if !isPreview}
+        <span class="dock-sep" aria-hidden="true"></span>
+        <button
+          type="button"
+          class="dock-night"
+          aria-label="Enter Night Mode"
+          title="Night Mode (tap screen to wake)"
+          onclick={() => (manualNight = true)}
+        >
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+          </svg>
+        </button>
+      {/if}
     </nav>
   {:else}
     <button
@@ -1008,6 +1058,29 @@
     white-space: nowrap;
   }
 
+  .dock-sep {
+    width: 1px;
+    height: 20px;
+    align-self: center;
+    flex-shrink: 0;
+    background: var(--glass-border);
+    margin: 0 2px;
+  }
+
+  .dock button.dock-night {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 10px 13px;
+    color: var(--muted);
+    transition: color 0.15s, background 0.15s;
+  }
+
+  .dock button.dock-night:hover {
+    color: var(--text);
+    background: rgba(255, 255, 255, 0.08);
+  }
+
   .dock button.active {
     background: var(--accent);
     color: var(--accent-ink);
@@ -1039,6 +1112,10 @@
     .dock button {
       font-size: 12px;
       padding: 9px 10px;
+    }
+
+    .dock button.dock-night {
+      padding: 9px 9px;
     }
 
     .arrival {

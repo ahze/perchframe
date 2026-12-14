@@ -3,7 +3,7 @@
   import { fade } from 'svelte/transition';
   import type { SpeciesSummary, StateResponse } from '../lib/types';
   import { photoUrlForStyle, resolveViewArtwork, skyPhase, thumbUrl } from '../lib/sky';
-  import { loadPaperCatalog, speciesScale, type PaperCatalog } from '../lib/paperbirb';
+  import { loadPaperCatalog, speciesScale, type PaperCatalog, type PaperPropDef } from '../lib/paperbirb';
   import PaperBird from '../lib/components/PaperBird.svelte';
 
   interface Props {
@@ -61,6 +61,30 @@
     isPaperTree ? data.species : data.species.slice(safePage * pageSize, (safePage + 1) * pageSize)
   );
   let sky = $derived(skyPhase(data.local_hour, data.weather));
+
+  let shadowboxScenery = $derived.by(() => {
+    const props = (catalog?.props ?? []).filter(
+      (p) => p.category === 'scenery' && (!p.contexts || p.contexts.includes('shadowbox'))
+    );
+    if (props.length === 0) return { skyProp: null as PaperPropDef | null, groundProps: [] as PaperPropDef[] };
+
+    const month = new Date().getMonth();
+    const season =
+      month === 11 || month <= 1 ? 'winter' : month <= 4 ? 'spring' : month <= 7 ? 'summer' : 'autumn';
+    const isNight = sky === 'twilight';
+
+    const skyPool = props.filter((p) => p.triggers.includes('sky'));
+    const skyProp =
+      skyPool.find((p) => p.triggers.includes(isNight ? 'night' : 'day')) ?? skyPool[0] ?? null;
+
+    const groundPool = props.filter((p) => p.triggers.includes('ground'));
+    const seasonal = groundPool.filter((p) => p.triggers.includes(season));
+    const evergreen = groundPool.filter((p) => !p.triggers.includes(season));
+    const ordered = [...seasonal, ...evergreen];
+    const dayOffset = new Date().getDate() % Math.max(1, ordered.length);
+    const rotated = [...ordered.slice(dayOffset), ...ordered.slice(0, dayOffset)];
+    return { skyProp, groundProps: rotated.slice(0, 4) };
+  });
 
   let treeScrollEl = $state<HTMLDivElement | null>(null);
   let lastTreeTouch = 0;
@@ -320,6 +344,27 @@
           </g>
         </svg>
 
+        {#if shadowboxScenery.skyProp || shadowboxScenery.groundProps.length > 0}
+          <div class="sb-scenery" aria-hidden="true">
+            {#if shadowboxScenery.skyProp}
+              <img
+                class="sb-scene-sky"
+                src={`/api/paperbirb/prop/${encodeURIComponent(shadowboxScenery.skyProp.slug)}.svg`}
+                alt=""
+                loading="lazy"
+              />
+            {/if}
+            {#each shadowboxScenery.groundProps as gp, gi (gp.slug)}
+              <img
+                class={`sb-scene-ground sb-ground-${gi}`}
+                src={`/api/paperbirb/prop/${encodeURIComponent(gp.slug)}.svg`}
+                alt=""
+                loading="lazy"
+              />
+            {/each}
+          </div>
+        {/if}
+
         <div class="perches">
           {#each birds as sp, i (sp.common_name)}
             {@const slot = treeSlots[i]}
@@ -458,6 +503,47 @@
     inset: 0;
     width: 100%;
     height: 100%;
+  }
+
+  .sb-scenery {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 1;
+  }
+
+  .sb-scene-sky {
+    position: absolute;
+    top: 2%;
+    right: 4%;
+    width: 13%;
+    opacity: 0.85;
+  }
+
+  .sb-scene-ground {
+    position: absolute;
+    bottom: 0;
+    opacity: 0.92;
+  }
+
+  .sb-ground-0 {
+    left: 2%;
+    width: 17%;
+  }
+
+  .sb-ground-1 {
+    left: 19%;
+    width: 12%;
+  }
+
+  .sb-ground-2 {
+    right: 19%;
+    width: 12%;
+  }
+
+  .sb-ground-3 {
+    right: 2%;
+    width: 17%;
   }
 
   .sb-bg {

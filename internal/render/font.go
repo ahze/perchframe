@@ -101,3 +101,49 @@ func drawText(img *image.RGBA, x, y int, s string, scale int, c color.RGBA, maxX
 		cx += 6 * scale
 	}
 }
+
+// drawWrappedText draws word-wrapped lines up to maxLines within [x, maxX], returning the Y below the last line.
+func drawWrappedText(img *image.RGBA, x, y int, s string, scale int, c color.RGBA, maxX, maxLines, lineGap int) int {
+	if scale < 1 {
+		scale = 1
+	}
+	maxW := maxX - x
+	if maxW <= 0 || maxLines <= 0 {
+		return y
+	}
+	words := strings.Fields(strings.TrimSpace(s))
+	if len(words) == 0 {
+		return y
+	}
+	var lines []string
+	cur := ""
+	for _, w := range words {
+		cand := w
+		if cur != "" {
+			cand = cur + " " + w
+		}
+		if measureText(cand, scale) <= maxW || cur == "" {
+			cur = cand
+		} else {
+			lines = append(lines, cur)
+			cur = w
+			if len(lines) >= maxLines {
+				break
+			}
+		}
+	}
+	if cur != "" && len(lines) < maxLines {
+		lines = append(lines, cur)
+	}
+	lineH := 7*scale + lineGap
+	for i, line := range lines {
+		if i == maxLines-1 && measureText(line, scale) > maxW {
+			for len(line) > 3 && measureText(line+"...", scale) > maxW {
+				line = line[:len(line)-1]
+			}
+			line += "..."
+		}
+		drawText(img, x, y+i*lineH, line, scale, c, maxX)
+	}
+	return y + len(lines)*lineH
+}
