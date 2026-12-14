@@ -6,4 +6,6 @@ web/dist/*
 !web/dist/.keep
 android/build/
 android/.keystore/
+_site/
+.cache/
 .DS_Store

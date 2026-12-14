@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <filter id="drop-pileated-woodpecker" x="-15%" y="-15%" width="135%" height="135%">
+      <feDropShadow dx="4" dy="6" stdDeviation="5" flood-color="#000000" flood-opacity="0.34"/>
+    </filter>
+    <filter id="lift-pileated-woodpecker" x="-15%" y="-15%" width="135%" height="135%">
+      <feDropShadow dx="2" dy="3" stdDeviation="3" flood-color="#000000" flood-opacity="0.26"/>
+    </filter>
+    <clipPath id="bodyclip-pileated-woodpecker">
+      <path d="M 244 148 C 284 148, 312 178, 324 224 C 344 268, 352 320, 336 358 C 318 392, 272 396, 238 380 C 204 364, 196 322, 200 270 C 202 222, 210 148, 244 148 Z"/>
+    </clipPath>
+  </defs>
+  <g stroke="#24201E" stroke-width="10" stroke-linecap="round"><line x1="258" y1="364" x2="246" y2="416"/><line x1="292" y1="362" x2="284" y2="416"/></g>
+  <path d="M 326 336 L 386 438 L 352 444 L 302 356 Z" fill="#191C20" filter="url(#drop-pileated-woodpecker)"/>
+  <path d="M 214 176 C 234 128, 282 110, 326 122 C 306 154, 294 180, 276 202 Z" fill="#D9382E" filter="url(#drop-pileated-woodpecker)"/>
+  <path d="M 244 148 C 284 148, 312 178, 324 224 C 344 268, 352 320, 336 358 C 318 392, 272 396, 238 380 C 204 364, 196 322, 200 270 C 202 222, 210 148, 244 148 Z" fill="#343942" filter="url(#drop-pileated-woodpecker)"/>
+  <g clip-path="url(#bodyclip-pileated-woodpecker)"><path d="M 176 116 L 330 116 L 320 226 C 280 242, 224 240, 176 226 Z" fill="#D9382E" filter="url(#lift-pileated-woodpecker)"/></g>
+  <g clip-path="url(#bodyclip-pileated-woodpecker)"><path d="M 198 226 Q 246 232 292 276 L 280 296 Q 238 256 194 252 Z" fill="#F4EFE6" filter="url(#lift-pileated-woodpecker)"/><path d="M 200 242 Q 234 248 256 266" stroke="#D9382E" stroke-width="8" stroke-linecap="round" fill="none"/></g>
+  <path d="M 268 228 C 310 226, 344 268, 348 332 C 350 354, 336 364, 314 362 C 276 358, 250 326, 248 280 C 246 250, 252 228, 268 228 Z" fill="#171A1E" filter="url(#lift-pileated-woodpecker)"/>
+  <path d="M 274 268 L 328 274 M 272 296 L 332 302 M 278 324 L 326 328" stroke="#F4EFE6" stroke-width="8" stroke-linecap="round" opacity="0.92"/>
+  <g filter="url(#lift-pileated-woodpecker)"><polygon points="204,202 146,214 204,224" fill="#3B4046"/><polygon points="204,202 146,214 204,213" fill="#94A3B8" opacity="0.55"/></g>
+  <circle cx="232" cy="208" r="11" fill="#EAB308"/>
+  <circle cx="232" cy="208" r="7.5" fill="#141414"/><circle cx="229.5" cy="205.5" r="2.6" fill="#FAF7F0"/>
+</svg>
