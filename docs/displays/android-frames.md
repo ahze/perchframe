@@ -1,51 +1,57 @@
 # Android Photo Frames & Tablets
 
-Repurposed Android photo frames (such as the **Onn 10.1" Frameo** frame) and inexpensive Android tablets (Amazon Fire, Lenovo Tab, Samsung Galaxy Tab) make ideal countertop PerchFrame displays.
+Repurposed Android photo frames (such as the **$30 Walmart Onn 10.1" Frameo** frame) and inexpensive Android tablets (Amazon Fire, Lenovo Tab, Samsung Galaxy Tab) make ideal countertop PerchFrame displays.
 
-## Choosing a Kiosk Browser
+## Tested & Compatible Hardware
 
-PerchFrame natively supports remote backlight dimming, wake, screen-off, volume, and reload for both major Android kiosk apps:
+| Device | Status | Notes |
+| :--- | :--- | :--- |
+| **Walmart Onn 10.1" Frameo** (`1280×800`) | ✅ Tested | Allwinner A133, USB-C ADB, built-in speaker, works out of the box with PerchFrame Kiosk APK |
+| **Other Android 9+ Photo Frames** (Frameo OEMs, Uhale, Aluratek, Aeezo, Dragon Touch) | 🟡 Compatible | Requires USB ADB (or APK sideload) and Android 9+ WebView (older Android 8.1 frames may need a newer System WebView APK) |
+| **Android Tablets** (Fire, Lenovo, Galaxy Tab) | ✅ Compatible | Works with PerchFrame Kiosk APK or any browser |
+| **Aura / Nixplay / Skylight** | ❌ Not supported | Locked cloud-only firmware with no ADB or sideloading |
 
-| App | Cost | Default REST Port | Auto-Detected URL Format |
-| :--- | :--- | :---: | :--- |
-| **WallPanel** (`xyz.wallpanel.app`) | Free & open-source | `2971` | `http://<frame-ip>:2971` |
-| **Fully Kiosk Browser** | Free (PLUS for REST API) | `2323` | `http://<frame-ip>:2323/?password=<pw>` |
+## Recommended: PerchFrame Kiosk APK (`21 KB`, MIT)
 
-## Setup with WallPanel
+PerchFrame ships with its own tiny, MIT-licensed Android Kiosk app (`org.perchframe.kiosk`) built specifically for $30 photo frames:
 
-1. Install **WallPanel** (`xyz.wallpanel.app`) via Play Store, F-Droid, or `adb install`.
-2. Open WallPanel **Settings**:
-   - **Dashboard URL:** `http://<perchframe-host>:8082/?frame=<frame-id>`
-   - **HTTP Server:** Enable (port `2971`)
-   - **Display → Keep Screen On:** Enable
-   - **Display → Use Screen Brightness:** Enable (required for remote dimming)
-3. In PerchFrame, open **Yard → Frames → select your frame → Advanced**, paste `http://<frame-ip>:2971` into **Auto-Dim Android Screen**, and click **Save**.
+- **Zero-touch Wi-Fi discovery:** Finds PerchFrame automatically via mDNS (`_perchframe._tcp.`).
+- **Real hardware controls:** Native Screen Brightness, Speaker Volume, Screen Off/On, and Sunset–Sunrise dimming directly over PerchFrame's existing connection (no third-party REST server needed).
+- **Buttonless-frame safe:** Shows a floating **← Back to PerchFrame** return pill whenever you open Android Settings or Wi-Fi Settings.
+- **Wi-Fi OTA updates:** After the first USB install, future APK updates can be installed over Wi-Fi right from Frame Settings (**Check for App Update**).
 
-## Setup with Fully Kiosk Browser
+### One-Command USB Setup
 
-1. Install **Fully Kiosk Browser** and set **Start URL** to `http://<perchframe-host>:8082/?frame=<frame-id>`.
-2. Enable **Remote Administration** (port `2323`) and set a **Remote Admin Password**.
-3. In PerchFrame, paste `http://<frame-ip>:2323/?password=<your-password>` into **Yard → Frames → Advanced → Auto-Dim Android Screen**.
-
-## Repurposed Onn 10.1" / Frameo Hardware Tips
-
-Many budget Frameo-based Android frames ship with stripped-down Android builds that lack a normal Settings app or lock the timezone to `America/Los_Angeles`. Connect the frame over USB to a computer with `adb` and run:
+Connect your frame to a computer with `adb` (`android-tools`) using a data-capable USB cable and run:
 
 ```sh
-# 1. Grant WallPanel permission to dim the physical backlight
-adb shell appops set xyz.wallpanel.app WRITE_SETTINGS allow
-
-# 2. Prevent the frame from sleeping on AC power
-adb shell settings put global stay_on_while_plugged_in 7
-adb shell settings put system screen_off_timeout 2147483647
-adb shell settings put system screen_brightness_mode 0
-
-# 3. Set your local timezone (replace with your IANA timezone)
-adb shell service call alarm 3 s16 America/New_York
+cd perchframe/android
+./setup-frame.sh
 ```
 
-> **Important for Onn / Frameo frames:** Avoid connecting to Wi-Fi ADB (`:5555`) from a second computer whose `~/.android/adbkey` has not been authorized on the frame. Some Frameo firmware builds reboot in a loop when an unauthorized ADB host repeatedly prompts for trust. If you need ADB from a server, copy `~/.android/adbkey` and `~/.android/adbkey.pub` from the machine that was authorized over USB.
+`setup-frame.sh` automatically:
+1. Installs `perchframe-kiosk.apk` (`adb install -r`).
+2. Grants `WRITE_SETTINGS` (backlight), `SYSTEM_ALERT_WINDOW` (return pill), and `REQUEST_INSTALL_PACKAGES` (Wi-Fi updates).
+3. Prevents sleep on AC power, sets your local timezone, disables stock `net.frameo.frame` and Doze, and sets PerchFrame as the default Home launcher.
+4. Launches PerchFrame and discovers your server over Wi-Fi.
+
+Tap the **top-left corner gear icon** (or tap the top-left corner **5 times** if you hid the gear) anytime to open **Frame Settings**.
+
+## Onn 10.1" / Frameo Hardware Tips
+
+- **Rear Ambient Light (Power Button):** On Onn 10.1" Ambient Light frames, short-pressing the physical power button on the back cycles the rear ambient LED strip (**up / down / off**). Turn it off there if you see glow behind the frame at night!
+- **Use the 5V/2A Wall Adapter:** A 10.1" backlight + Wi-Fi draws ~1.2–1.6A. Desktop PC USB ports (500–900 mA) can cause brownout reboots during testing — switch back to the included 5V/2A wall adapter for daily use.
+- **Wi-Fi ADB Trust Key:** Avoid connecting to Wi-Fi ADB (`:5555`) from a second computer whose `~/.android/adbkey` has not been authorized on the frame. Some Frameo firmware builds reboot in a loop when an unauthorized host repeatedly prompts for trust. Copy `~/.android/adbkey*` from the machine that was authorized over USB.
 
 ## Lock the Frame for Guests
 
 Once your frame is paired and running smoothly, turn on **Display Lock (Guest Safe)** under **Yard → Frames**. That hides the **Yard** tab on the physical screen while keeping Gallery, Shadowbox, Journal, Species, and audio playback fully interactive.
+
+## Alternative Kiosk Browsers (Fully Kiosk / WallPanel)
+
+If you already run **Fully Kiosk Browser** or **WallPanel** on a tablet, PerchFrame also supports their REST APIs:
+
+| App | Default REST Port | URL Format in Yard → Frames |
+| :--- | :---: | :--- |
+| **Fully Kiosk Browser** | `2323` | `http://<frame-ip>:2323/?password=<pw>` |
+| **WallPanel** (`xyz.wallpanel.app`, archived) | `2971` | `http://<frame-ip>:2971` |
