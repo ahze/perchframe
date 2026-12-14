@@ -15,12 +15,19 @@ mkdir -p "${OUT_DIR}/classes" "${OUT_DIR}/dex"
 echo "Using platform: ${PLATFORM_JAR}"
 echo "Using build-tools: ${BUILD_TOOLS}"
 
-# 1. Link resources + manifest into base APK
+# 1. Compile & link resources + manifest into base APK
+RES_ARGS=()
+if [ -d res ]; then
+  "${BUILD_TOOLS}/aapt2" compile --dir res -o "${OUT_DIR}/res.zip"
+  RES_ARGS=("${OUT_DIR}/res.zip")
+fi
+
 "${BUILD_TOOLS}/aapt2" link \
   -o "${OUT_DIR}/unaligned.apk" \
   -I "${PLATFORM_JAR}" \
   --manifest AndroidManifest.xml \
-  --java "${OUT_DIR}/gen"
+  --java "${OUT_DIR}/gen" \
+  "${RES_ARGS[@]}"
 
 # 2. Compile Java sources
 javac -source 11 -target 11 -cp "${PLATFORM_JAR}" -d "${OUT_DIR}/classes" \

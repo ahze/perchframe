@@ -3,9 +3,14 @@ package org.perchframe.kiosk;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInstaller;
+import android.graphics.Color;
+import android.graphics.PixelFormat;
+import android.graphics.drawable.GradientDrawable;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.net.nsd.NsdManager;
@@ -31,10 +36,19 @@ import android.webkit.WebViewClient;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.TextView;
+import android.widget.Toast;
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
+import java.net.URL;
 import java.util.Enumeration;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 public class MainActivity extends Activity {
     private static final String PREFS = "perchframe_kiosk";
@@ -44,6 +58,7 @@ public class MainActivity extends Activity {
 
     private WebView webView;
     private TextView gearBtn;
+    private View returnOverlay;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private int cornerTaps = 0;
     private long lastCornerTapMs = 0;
@@ -108,7 +123,15 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        hideReturnOverlay();
+        applyImmersiveMode();
+    }
+
+    @Override
     protected void onDestroy() {
+        hideReturnOverlay();
         stopMdnsDiscovery();
         super.onDestroy();
     }
@@ -117,6 +140,23 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        if (intent != null && intent.hasExtra(PackageInstaller.EXTRA_STATUS)) {
+            int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+            if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
+                if (confirm != null) {
+                    startActivity(confirm);
+                }
+                return;
+            } else if (status == PackageInstaller.STATUS_SUCCESS) {
+                Toast.makeText(this, "PerchFrame updated", Toast.LENGTH_SHORT).show();
+                return;
+            } else if (status != PackageInstaller.STATUS_FAILURE_ABORTED) {
+                String msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+                Toast.makeText(this, "Update failed" + (msg != null ? ": " + msg : ""), Toast.LENGTH_LONG).show();
+                return;
+            }
+        }
         if (handleIntentUrl(intent)) {
             String url = getSavedUrl();
             if (url != null && !url.isEmpty()) {
@@ -287,6 +327,7 @@ public class MainActivity extends Activity {
                     "Change Server URL",
                     "Reload Page",
                     gearLabel,
+                    "Check for App Update",
                     "Wi-Fi Settings",
                     "Android System Settings"
                 }
@@ -295,13 +336,14 @@ public class MainActivity extends Activity {
                     "Change Server URL",
                     "Reload Page",
                     gearLabel,
+                    "Check for App Update",
                     "Grant Backlight Permission",
                     "Wi-Fi Settings",
                     "Android System Settings"
                 };
 
             new AlertDialog.Builder(this)
-                .setTitle("PerchFrame · " + getDeviceIP())
+                .setTitle("PerchFrame \u00b7 " + getDeviceIP())
                 .setItems(items, (d, which) -> {
                     String choice = items[which];
                     if (choice.startsWith("Find PerchFrame")) {
@@ -314,8 +356,11 @@ public class MainActivity extends Activity {
                     } else if (choice.startsWith("Hide Corner") || choice.startsWith("Show Corner")) {
                         setGearHidden(!gearHidden);
                         applyImmersiveMode();
+                    } else if (choice.startsWith("Check for App")) {
+                        checkForAppUpdate();
                     } else if (choice.startsWith("Grant Backlight")) {
                         try {
+                            showReturnOverlay();
                             Intent i = new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS);
                             i.setData(Uri.parse("package:" + getPackageName()));
                             startActivity(i);
@@ -323,11 +368,13 @@ public class MainActivity extends Activity {
                         }
                     } else if (choice.startsWith("Wi-Fi")) {
                         try {
+                            showReturnOverlay();
                             startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS));
                         } catch (Exception ignored) {
                         }
                     } else if (choice.startsWith("Android System")) {
                         try {
+                            showReturnOverlay();
                             startActivity(new Intent(Settings.ACTION_SETTINGS));
                         } catch (Exception ignored) {
                         }
@@ -641,6 +688,201 @@ public class MainActivity extends Activity {
                     act.webView.reload();
                 }
             });
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void showReturnOverlay() {
+        runOnUiThread(() -> {
+            if (returnOverlay != null) return;
+            if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(this)) {
+                return;
+            }
+            try {
+                WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+                if (wm == null) return;
+                TextView pill = new TextView(this);
+                pill.setText("\u2190 Back to PerchFrame");
+                pill.setTextColor(Color.parseColor("#09130d"));
+                pill.setTextSize(15f);
+                pill.setPadding(30, 18, 30, 18);
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(Color.parseColor("#58d68d"));
+                bg.setCornerRadius(40f);
+                pill.setBackground(bg);
+                pill.setOnClickListener(v -> {
+                    hideReturnOverlay();
+                    Intent back = new Intent(this, MainActivity.class);
+                    back.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                    startActivity(back);
+                });
+                int type = Build.VERSION.SDK_INT >= 26
+                    ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                    : WindowManager.LayoutParams.TYPE_PHONE;
+                WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    type,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT
+                );
+                lp.gravity = Gravity.BOTTOM | Gravity.END;
+                lp.x = 24;
+                lp.y = 24;
+                wm.addView(pill, lp);
+                returnOverlay = pill;
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    private void hideReturnOverlay() {
+        runOnUiThread(() -> {
+            if (returnOverlay == null) return;
+            try {
+                WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+                if (wm != null) {
+                    wm.removeView(returnOverlay);
+                }
+            } catch (Exception ignored) {
+            }
+            returnOverlay = null;
+        });
+    }
+
+    private void checkForAppUpdate() {
+        Toast.makeText(this, "Checking GitHub for PerchFrame updates...", Toast.LENGTH_SHORT).show();
+        new UpdateCheckThread(this).start();
+    }
+
+    private void onUpdateCheckResult(final String tag, final String apkUrl, final String err) {
+        runOnUiThread(() -> {
+            if (err != null) {
+                new AlertDialog.Builder(this)
+                    .setTitle("App Update")
+                    .setMessage(err)
+                    .setPositiveButton("OK", (d, w) -> applyImmersiveMode())
+                    .show();
+                return;
+            }
+            new AlertDialog.Builder(this)
+                .setTitle("PerchFrame " + tag + " Available")
+                .setMessage("Download and install the latest PerchFrame Kiosk APK over Wi-Fi?")
+                .setPositiveButton("Install Update", (d, w) -> {
+                    showReturnOverlay();
+                    Toast.makeText(this, "Downloading " + tag + "...", Toast.LENGTH_SHORT).show();
+                    new ApkInstallThread(this, apkUrl).start();
+                })
+                .setNegativeButton("Later", (d, w) -> applyImmersiveMode())
+                .show();
+        });
+    }
+
+    private static class UpdateCheckThread extends Thread {
+        private final MainActivity act;
+        UpdateCheckThread(MainActivity act) { this.act = act; }
+
+        @Override
+        public void run() {
+            HttpURLConnection conn = null;
+            try {
+                URL u = new URL("https://api.github.com/repos/ahze/perchframe/releases/latest");
+                conn = (HttpURLConnection) u.openConnection();
+                conn.setConnectTimeout(6000);
+                conn.setReadTimeout(6000);
+                conn.setRequestProperty("Accept", "application/vnd.github+json");
+                conn.setRequestProperty("User-Agent", "PerchFrame-Kiosk");
+                int code = conn.getResponseCode();
+                if (code == 404) {
+                    act.onUpdateCheckResult(null, null, "No tagged release published on GitHub yet.");
+                    return;
+                }
+                if (code != 200) {
+                    act.onUpdateCheckResult(null, null, "GitHub returned HTTP " + code);
+                    return;
+                }
+                BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), "UTF-8"));
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line);
+                br.close();
+                JSONObject rel = new JSONObject(sb.toString());
+                String tag = rel.optString("tag_name", "latest");
+                JSONArray assets = rel.optJSONArray("assets");
+                String apkUrl = "";
+                if (assets != null) {
+                    for (int i = 0; i < assets.length(); i++) {
+                        JSONObject a = assets.optJSONObject(i);
+                        if (a != null && "perchframe-kiosk.apk".equals(a.optString("name"))) {
+                            apkUrl = a.optString("browser_download_url", "");
+                            break;
+                        }
+                    }
+                }
+                if (apkUrl.isEmpty()) {
+                    act.onUpdateCheckResult(null, null, "Release " + tag + " does not contain perchframe-kiosk.apk.");
+                    return;
+                }
+                act.onUpdateCheckResult(tag, apkUrl, null);
+            } catch (Exception e) {
+                act.onUpdateCheckResult(null, null, "Update check failed: " + e.getMessage());
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }
+    }
+
+    private static class ApkInstallThread extends Thread {
+        private final MainActivity act;
+        private final String apkUrl;
+        ApkInstallThread(MainActivity act, String apkUrl) { this.act = act; this.apkUrl = apkUrl; }
+
+        @Override
+        public void run() {
+            HttpURLConnection conn = null;
+            PackageInstaller.Session session = null;
+            try {
+                URL u = new URL(apkUrl);
+                conn = (HttpURLConnection) u.openConnection();
+                conn.setInstanceFollowRedirects(true);
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(20000);
+                if (conn.getResponseCode() != 200) {
+                    act.onUpdateCheckResult(null, null, "APK download failed (HTTP " + conn.getResponseCode() + ")");
+                    return;
+                }
+                PackageInstaller pi = act.getPackageManager().getPackageInstaller();
+                PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
+                    PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                int sessionId = pi.createSession(params);
+                session = pi.openSession(sessionId);
+                OutputStream out = session.openWrite("perchframe-kiosk.apk", 0, -1);
+                InputStream in = conn.getInputStream();
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                }
+                session.fsync(out);
+                out.close();
+                in.close();
+
+                Intent callback = new Intent(act, MainActivity.class);
+                int flags = Build.VERSION.SDK_INT >= 31
+                    ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE
+                    : PendingIntent.FLAG_UPDATE_CURRENT;
+                PendingIntent piIntent = PendingIntent.getActivity(act, sessionId, callback, flags);
+                session.commit(piIntent.getIntentSender());
+                session.close();
+                session = null;
+            } catch (Exception e) {
+                if (session != null) {
+                    try { session.abandon(); } catch (Exception ignored) {}
+                }
+                act.onUpdateCheckResult(null, null, "Install failed: " + e.getMessage());
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
         }
     }
 }

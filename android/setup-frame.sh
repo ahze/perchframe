@@ -35,10 +35,15 @@ echo "Granting backlight control & configuring kiosk display settings..."
 adb shell "
 appops set org.perchframe.kiosk WRITE_SETTINGS allow
 appops set --uid org.perchframe.kiosk WRITE_SETTINGS allow
+appops set org.perchframe.kiosk SYSTEM_ALERT_WINDOW allow
+appops set org.perchframe.kiosk REQUEST_INSTALL_PACKAGES allow
 settings put global stay_on_while_plugged_in 7
 settings put system screen_off_timeout 2147483647
 settings put system screen_brightness_mode 0
 service call alarm 3 s16 ${TZ_NAME}
+cmd package set-home-activity org.perchframe.kiosk/.MainActivity 2>/dev/null || true
+pm disable-user --user 0 net.frameo.frame 2>/dev/null || true
+dumpsys deviceidle disable 2>/dev/null || true
 am force-stop xyz.wallpanel.app 2>/dev/null || true
 "
 
