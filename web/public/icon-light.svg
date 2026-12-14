@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <filter id="pb-icon-light-drop" x="-15%" y="-15%" width="135%" height="135%">
+      <feDropShadow dx="4" dy="8" stdDeviation="7" flood-color="#1E1812" flood-opacity="0.30"/>
+    </filter>
+    <filter id="pb-icon-light-lift" x="-15%" y="-15%" width="135%" height="135%">
+      <feDropShadow dx="2" dy="4" stdDeviation="3.5" flood-color="#1E1812" flood-opacity="0.22"/>
+    </filter>
+    <clipPath id="pb-icon-light-body">
+      <path d="M 252 96 C 268 132, 280 156, 288 186 C 338 214, 370 266, 366 324 C 362 378, 310 406, 252 402 C 194 398, 170 352, 172 294 C 174 248, 184 210, 196 178 C 210 142, 230 118, 252 96 Z"/>
+    </clipPath>
+  </defs>
+  <rect width="512" height="512" fill="#F2EAE0"/>
+  <path d="M 54 416 Q 256 384 458 412 L 454 440 Q 256 412 50 442 Z" fill="#6D503B" filter="url(#pb-icon-light-drop)"/>
+  <path d="M 392 398 Q 434 360 454 380 Q 430 410 396 408 Z" fill="#3D724D" filter="url(#pb-icon-light-lift)"/>
+  <path d="M 96 410 Q 64 378 88 360 Q 118 378 108 408 Z" fill="#2E5B3C" filter="url(#pb-icon-light-lift)"/>
+  <g stroke="#221D1A" stroke-width="11" stroke-linecap="round">
+    <line x1="240" y1="366" x2="228" y2="410"/>
+    <line x1="276" y1="364" x2="268" y2="410"/>
+  </g>
+  <path d="M 320 326 L 428 400 L 400 428 L 296 356 Z" fill="#B5271E" filter="url(#pb-icon-light-drop)"/>
+  <path d="M 252 96 C 268 132, 280 156, 288 186 C 338 214, 370 266, 366 324 C 362 378, 310 406, 252 402 C 194 398, 170 352, 172 294 C 174 248, 184 210, 196 178 C 210 142, 230 118, 252 96 Z" fill="#E03C31" filter="url(#pb-icon-light-drop)"/>
+  <g clip-path="url(#pb-icon-light-body)">
+    <ellipse cx="192" cy="236" rx="40" ry="40" fill="#1C1917" filter="url(#pb-icon-light-lift)"/>
+  </g>
+  <path d="M 262 234 C 314 228, 370 268, 384 332 C 390 356, 378 372, 354 374 C 300 378, 248 348, 236 302 C 228 270, 236 238, 262 234 Z" fill="#B5271E" filter="url(#pb-icon-light-lift)"/>
+  <g filter="url(#pb-icon-light-lift)">
+    <polygon points="182,204 126,226 182,248" fill="#F29E0B"/>
+    <polygon points="182,204 126,226 182,226" fill="#FDE047" opacity="0.62"/>
+  </g>
+  <circle cx="210" cy="218" r="9.5" fill="#141414"/>
+  <circle cx="207" cy="215" r="3.3" fill="#FAF7F0"/>
+</svg>

@@ -5,6 +5,7 @@ export interface PaperPropDef {
   category: string;
   anchor: string;
   triggers: string[];
+  compatible_archetypes?: string[];
   file: string;
 }
 
@@ -12,6 +13,7 @@ export interface PaperCatalog {
   canonical_anchors: Record<string, [number, number]>;
   species_anchors: Record<string, Record<string, [number, number]>>;
   species_scales?: Record<string, number>;
+  species_archetypes?: Record<string, string>;
   props: PaperPropDef[];
 }
 

@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <filter id="pb-icon-transparent-drop" x="-15%" y="-15%" width="135%" height="135%">
+      <feDropShadow dx="4" dy="8" stdDeviation="7" flood-color="#000000" flood-opacity="0.34"/>
+    </filter>
+    <filter id="pb-icon-transparent-lift" x="-15%" y="-15%" width="135%" height="135%">
+      <feDropShadow dx="2" dy="4" stdDeviation="3.5" flood-color="#000000" flood-opacity="0.26"/>
+    </filter>
+    <clipPath id="pb-icon-transparent-body">
+      <path d="M 252 96 C 268 132, 280 156, 288 186 C 338 214, 370 266, 366 324 C 362 378, 310 406, 252 402 C 194 398, 170 352, 172 294 C 174 248, 184 210, 196 178 C 210 142, 230 118, 252 96 Z"/>
+    </clipPath>
+  </defs>
+  <path d="M 76 416 Q 256 386 436 412 L 432 436 Q 256 410 72 438 Z" fill="#6D503B" filter="url(#pb-icon-transparent-drop)"/>
+  <path d="M 384 398 Q 424 362 444 382 Q 420 410 388 408 Z" fill="#4B835B" filter="url(#pb-icon-transparent-lift)"/>
+  <path d="M 106 410 Q 76 380 98 362 Q 126 380 116 408 Z" fill="#3B6D4A" filter="url(#pb-icon-transparent-lift)"/>
+  <g stroke="#221D1A" stroke-width="11" stroke-linecap="round">
+    <line x1="240" y1="366" x2="228" y2="410"/>
+    <line x1="276" y1="364" x2="268" y2="410"/>
+  </g>
+  <path d="M 320 326 L 428 400 L 400 428 L 296 356 Z" fill="#B5271E" filter="url(#pb-icon-transparent-drop)"/>
+  <path d="M 252 96 C 268 132, 280 156, 288 186 C 338 214, 370 266, 366 324 C 362 378, 310 406, 252 402 C 194 398, 170 352, 172 294 C 174 248, 184 210, 196 178 C 210 142, 230 118, 252 96 Z" fill="#E03C31" filter="url(#pb-icon-transparent-drop)"/>
+  <g clip-path="url(#pb-icon-transparent-body)">
+    <ellipse cx="192" cy="236" rx="40" ry="40" fill="#1C1917" filter="url(#pb-icon-transparent-lift)"/>
+  </g>
+  <path d="M 262 234 C 314 228, 370 268, 384 332 C 390 356, 378 372, 354 374 C 300 378, 248 348, 236 302 C 228 270, 236 238, 262 234 Z" fill="#B5271E" filter="url(#pb-icon-transparent-lift)"/>
+  <g filter="url(#pb-icon-transparent-lift)">
+    <polygon points="182,204 126,226 182,248" fill="#F29E0B"/>
+    <polygon points="182,204 126,226 182,226" fill="#FDE047" opacity="0.62"/>
+  </g>
+  <circle cx="210" cy="218" r="9.5" fill="#141414"/>
+  <circle cx="207" cy="215" r="3.3" fill="#FAF7F0"/>
+</svg>
