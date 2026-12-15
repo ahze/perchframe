@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -20,42 +21,45 @@ import (
 	"github.com/ahze/perchframe/internal/media"
 	"github.com/ahze/perchframe/internal/render"
 	"github.com/ahze/perchframe/internal/weather"
+	"github.com/ahze/perchframe/internal/widgets"
 )
 
 // StateResponse is the full payload consumed by the PerchFrame Svelte UI.
 type StateResponse struct {
-	Title               string                   `json:"title"`
-	UpdatedAt           string                   `json:"updated_at"`
-	DateLabel           string                   `json:"date_label"`
-	LocalHour           int                      `json:"local_hour"`
-	Timezone            string                   `json:"timezone"`
-	TZOffsetMin         int                      `json:"tz_offset_min"`
-	Range               string                   `json:"range"`
-	IsYesterdayFallback bool                     `json:"is_yesterday_fallback,omitempty"`
-	EnvManagedBirdNET   bool                     `json:"env_managed_birdnet,omitempty"`
-	EnvManagedGo2RTC    bool                     `json:"env_managed_go2rtc,omitempty"`
-	FrameID             string                   `json:"frame_id"`
-	Frame               FrameProfile             `json:"frame"`
-	Frames              []FrameProfile           `json:"frames"`
-	ActiveMediaStyle    media.Style              `json:"active_media_style"`
-	MediaRotateInMin    int                      `json:"media_rotate_in_min,omitempty"`
-	BirdNETURL          string                   `json:"birdnet_url"`
-	BirdNETOnline       bool                     `json:"birdnet_online"`
-	HasPIN              bool                     `json:"has_pin"`
-	AdminUnlocked       bool                     `json:"admin_unlocked"`
-	EnvManagedPIN       bool                     `json:"env_managed_pin,omitempty"`
-	WallPanelEnabled    bool                     `json:"wallpanel_enabled"`
-	Settings            UISettings               `json:"settings"`
-	Weather             weather.Info             `json:"weather"`
-	Streams             []birdnet.StreamStatus   `json:"streams"`
-	Hourly              []int                    `json:"hourly"`
-	DetectionsToday     int                      `json:"detections_today"`
-	SpeciesToday        int                      `json:"species_today"`
-	LifeListCount       int                      `json:"life_list_count"`
-	Detections          []birdnet.Detection      `json:"detections"`
-	Species             []birdnet.SpeciesSummary `json:"species"`
-	Achievements        []Achievement            `json:"achievements,omitempty"`
-	CustomPacks         []media.CustomPackInfo   `json:"custom_packs,omitempty"`
+	Title               string                            `json:"title"`
+	UpdatedAt           string                            `json:"updated_at"`
+	DateLabel           string                            `json:"date_label"`
+	LocalHour           int                               `json:"local_hour"`
+	Timezone            string                            `json:"timezone"`
+	TZOffsetMin         int                               `json:"tz_offset_min"`
+	Range               string                            `json:"range"`
+	IsYesterdayFallback bool                              `json:"is_yesterday_fallback,omitempty"`
+	EnvManagedBirdNET   bool                              `json:"env_managed_birdnet,omitempty"`
+	EnvManagedGo2RTC    bool                              `json:"env_managed_go2rtc,omitempty"`
+	FrameID             string                            `json:"frame_id"`
+	Frame               FrameProfile                      `json:"frame"`
+	Frames              []FrameProfile                    `json:"frames"`
+	ActiveMediaStyle    media.Style                       `json:"active_media_style"`
+	MediaRotateInMin    int                               `json:"media_rotate_in_min,omitempty"`
+	BirdNETURL          string                            `json:"birdnet_url"`
+	BirdNETOnline       bool                              `json:"birdnet_online"`
+	HasPIN              bool                              `json:"has_pin"`
+	AdminUnlocked       bool                              `json:"admin_unlocked"`
+	EnvManagedPIN       bool                              `json:"env_managed_pin,omitempty"`
+	WallPanelEnabled    bool                              `json:"wallpanel_enabled"`
+	Settings            UISettings                        `json:"settings"`
+	Weather             weather.Info                      `json:"weather"`
+	Streams             []birdnet.StreamStatus            `json:"streams"`
+	Hourly              []int                             `json:"hourly"`
+	DetectionsToday     int                               `json:"detections_today"`
+	SpeciesToday        int                               `json:"species_today"`
+	LifeListCount       int                               `json:"life_list_count"`
+	Detections          []birdnet.Detection               `json:"detections"`
+	Species             []birdnet.SpeciesSummary          `json:"species"`
+	Achievements        []Achievement                     `json:"achievements,omitempty"`
+	CustomPacks         []media.CustomPackInfo            `json:"custom_packs,omitempty"`
+	Widgets             []widgets.Manifest                `json:"widgets,omitempty"`
+	CustomWidgets       map[string]widgets.RenderedCustom `json:"custom_widgets,omitempty"`
 }
 
 func (s *Server) handleProbe(w http.ResponseWriter, r *http.Request) {
@@ -403,10 +407,17 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	}
 	_, tzOffSec := now.Zone()
 	adminUnlocked := s.auth.IsAdminRequest(r)
+	rawFrame := frame
 	if !adminUnlocked {
+		secretKeys := s.widgets.SecretConfigKeys()
 		settings = redactSettingsForPublic(settings)
-		frames = redactFramesForPublic(frames)
-		frame.WallPanelURL = redactKioskURL(frame.WallPanelURL)
+		frames = redactFramesForPublic(frames, secretKeys)
+		frame = redactFrameForPublic(frame, secretKeys)
+	}
+	wxInfo := s.weather.Get(ctx, loc.Latitude, loc.Longitude)
+	var latestDet *birdnet.Detection
+	if len(dets) > 0 {
+		latestDet = &dets[0]
 	}
 	resp := StateResponse{
 		Title:               settings.Title,
@@ -431,7 +442,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		EnvManagedPIN:       s.auth.EnvManaged(),
 		WallPanelEnabled:    frame.WallPanelURL != "",
 		Settings:            settings,
-		Weather:             s.weather.Get(ctx, loc.Latitude, loc.Longitude),
+		Weather:             wxInfo,
 		Streams:             streams,
 		Hourly:              hourly,
 		DetectionsToday:     todayCount,
@@ -441,6 +452,8 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		Species:             species,
 		Achievements:        s.evaluateAchievements(now, lifeList, species, dets, hourly, todayCount, len(todaySpeciesSet)),
 		CustomPacks:         s.media.ListCustomPacks(),
+		Widgets:             s.widgets.PublicList(),
+		CustomWidgets:       s.evalFrameCustomWidgets(ctx, rawFrame, settings.Title, loc, latestDet, wxInfo, len(todaySpeciesSet), todayCount),
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -745,13 +758,15 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var matched *birdnet.Detection
+	var uniqueDets []birdnet.Detection
+	seenSpecies := make(map[string]int) // lower common -> index in uniqueDets
+	speciesTodayCount := make(map[string]int)
 	todaySpecies := make(map[string]struct{})
 	todayCalls := 0
-	renderLimit := 250
-	if len(ignored) > 0 || critterMode == "hide" {
-		renderLimit = 1000
-	}
-	if dets, err := s.birdnet.FetchDetections(ctx, renderLimit, ""); err == nil {
+	hourly := make([]int, 24)
+	sourceOnline := false
+	if dets, err := s.birdnet.FetchDetections(ctx, 1000, ""); err == nil {
+		sourceOnline = true
 		normalizeDetectionsTZ(dets, now.Location())
 		for i := range dets {
 			d := dets[i]
@@ -764,9 +779,20 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 			if matched == nil {
 				matched = &dets[i]
 			}
+			low := strings.ToLower(strings.TrimSpace(d.CommonName))
+			if _, ok := seenSpecies[low]; !ok && len(uniqueDets) < 10 {
+				seenSpecies[low] = len(uniqueDets)
+				uniqueDets = append(uniqueDets, d)
+			}
 			if d.Date == todayStr {
 				todayCalls++
-				todaySpecies[strings.ToLower(strings.TrimSpace(d.CommonName))] = struct{}{}
+				speciesTodayCount[low]++
+				todaySpecies[low] = struct{}{}
+				if len(d.Time) >= 2 {
+					if h, herr := strconv.Atoi(d.Time[:2]); herr == nil && h >= 0 && h < 24 {
+						hourly[h]++
+					}
+				}
 			}
 		}
 	}
@@ -781,15 +807,23 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 				if critterMode == "hide" && isCritterSpecies(d.CommonName, d.ScientificName) {
 					continue
 				}
-				matched = &dets[i]
-				break
+				if matched == nil {
+					matched = &dets[i]
+				}
+				low := strings.ToLower(strings.TrimSpace(d.CommonName))
+				if _, ok := seenSpecies[low]; !ok && len(uniqueDets) < 10 {
+					seenSpecies[low] = len(uniqueDets)
+					uniqueDets = append(uniqueDets, d)
+				}
 			}
 		}
 	}
 
+	wxInfo := weather.Info{}
 	headerRight := now.Format("Mon Jan 2")
 	if loc.Latitude != 0 || loc.Longitude != 0 {
 		if wx := s.weather.Get(ctx, loc.Latitude, loc.Longitude); wx.Available {
+			wxInfo = wx
 			headerRight = fmt.Sprintf("%s - %dF %s", now.Format("Mon Jan 2"), wx.TempF, wx.Condition)
 		}
 	}
@@ -836,6 +870,36 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 		etagKey = fmt.Sprintf("%d|%s|%s|%dx%d|%v|%s|%s|%s|%s|%s|%s", matched.ID, matched.CommonName, matched.Timestamp, width, height, paperTheme, dither, format, activeStyleKey, statsLine, headerRight, cacheRev)
 	}
 
+	var activeGridLayout *widgets.FrameLayout
+	layoutSig := ""
+	var customOutputs map[string]widgets.RenderedCustom
+	if frame.Layout != nil {
+		slides := frame.Layout.EffectiveGridSlides()
+		if len(slides) > 0 {
+			slideIdx := 0
+			if qs := strings.TrimSpace(r.URL.Query().Get("slide")); qs != "" {
+				if n, err := strconv.Atoi(qs); err == nil && n >= 0 {
+					slideIdx = n % len(slides)
+				}
+			} else if len(slides) > 1 {
+				slideIdx = s.nextEInkSlide(rawFrameID, len(slides), r.URL.Query().Get("preview") != "1")
+			}
+			activeGridLayout = frame.Layout.GridSlideLayout(slideIdx)
+			layoutSig = fmt.Sprintf("s%d-%s", slideIdx, activeGridLayout.LayoutSig())
+			if activeGridLayout.HasClockTile() {
+				layoutSig += "-" + now.Format("15:04")
+			}
+			customOutputs = s.evalLayoutCustomWidgets(ctx, activeGridLayout, yardTitle, loc, matched, wxInfo, len(todaySpecies), todayCalls)
+			if len(customOutputs) > 0 {
+				if rawC, cerr := json.Marshal(customOutputs); cerr == nil {
+					csum := sha256.Sum256(rawC)
+					layoutSig += "-" + hex.EncodeToString(csum[:4])
+				}
+			}
+		}
+	}
+	etagKey += "|" + layoutSig
+
 	if rawFrameID != "" && r.URL.Query().Get("preview") != "1" {
 		s.recordEInkPoll(rawFrameID, captionTitle, string(frame.MediaStyle))
 	}
@@ -847,6 +911,102 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("ETag", etag)
 		w.Header().Set("Cache-Control", "public, max-age=60")
 		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+
+	order := []media.Style{}
+	if qs := strings.TrimSpace(r.URL.Query().Get("style")); qs != "" {
+		st := media.NormalizeStyle(media.Style(qs))
+		if st != media.StyleClassic {
+			order = append(order, st)
+		}
+	}
+	if frame.ActiveMediaStyle != "" && frame.ActiveMediaStyle != media.StyleClassic {
+		order = append(order, frame.ActiveMediaStyle)
+	}
+	for _, st := range frame.MediaPriority {
+		if st == media.StylePaperBIRB || st == media.StyleIllustrated || st == media.StylePhoto || media.IsCustomPackStyle(st) {
+			order = append(order, st)
+		}
+	}
+	if len(order) == 0 {
+		order = []media.Style{media.StylePaperBIRB, media.StyleIllustrated, media.StylePhoto}
+	}
+
+	if activeGridLayout != nil && len(activeGridLayout.Tiles) > 0 {
+		gridBirds := make([]render.GridBird, 0, len(uniqueDets))
+		for i, d := range uniqueDets {
+			low := strings.ToLower(strings.TrimSpace(d.CommonName))
+			gb := render.GridBird{
+				CommonName:     d.CommonName,
+				ScientificName: d.ScientificName,
+				Confidence:     d.Confidence,
+				Time:           d.Time,
+				Source:         d.Source,
+				Count:          speciesTodayCount[low],
+			}
+			if i < 10 {
+				slug := media.Slug(d.CommonName)
+				if raw, _, _, ierr := s.media.GetImageByOrderSized(ctx, slug, d.CommonName, d.ScientificName, order, 1024); ierr == nil {
+					gb.ImageBytes = raw
+				}
+			}
+			if i == 0 {
+				facts := s.media.GetSpeciesFacts(ctx, d.CommonName, d.ScientificName)
+				if facts.Habitat != "" {
+					gb.Traits = append(gb.Traits, "HABITAT: "+facts.Habitat)
+				}
+				if facts.Diet != "" {
+					gb.Traits = append(gb.Traits, "DIET: "+facts.Diet)
+				}
+				if facts.Size != "" {
+					gb.Traits = append(gb.Traits, "SIZE: "+facts.Size)
+				}
+				gb.Note = facts.Note
+			}
+			gridBirds = append(gridBirds, gb)
+		}
+		wxSun := ""
+		if wxInfo.Sunrise != "" || wxInfo.Sunset != "" {
+			wxSun = strings.TrimSpace("SUN " + wxInfo.Sunrise + " - " + wxInfo.Sunset)
+		}
+		tempC := int(math.Round(float64(wxInfo.TempF-32) * 5.0 / 9.0))
+		outBytes, contentType, err := render.ComposeGrid(render.GridData{
+			Width:         width,
+			Height:        height,
+			PaperTheme:    paperTheme,
+			Dither:        dither,
+			Format:        format,
+			Layout:        activeGridLayout,
+			YardTitle:     yardTitle,
+			SourceOnline:  sourceOnline,
+			Time12:        now.Format("3:04 PM"),
+			Time24:        now.Format("15:04"),
+			DateText:      now.Format("Mon Jan 2"),
+			WeatherTempF:  wxInfo.TempF,
+			WeatherTempC:  tempC,
+			WeatherCond:   wxInfo.Condition,
+			WeatherSun:    wxSun,
+			WeatherAvail:  wxInfo.Available,
+			TodaySpecies:  len(todaySpecies),
+			TodayCalls:    todayCalls,
+			HourlyCounts:  hourly,
+			Birds:         gridBirds,
+			CustomOutputs: customOutputs,
+		})
+		if err != nil {
+			http.Error(w, "render failed", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("ETag", etag)
+		if frame.Layout != nil && len(frame.Layout.EffectiveGridSlides()) > 1 && strings.TrimSpace(r.URL.Query().Get("slide")) == "" {
+			w.Header().Set("Cache-Control", "no-cache")
+		} else {
+			w.Header().Set("Cache-Control", "public, max-age=60")
+		}
+		w.Header().Set("Content-Type", contentType)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(outBytes)
 		return
 	}
 
@@ -865,25 +1025,6 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 		factNote = facts.Note
 
 		slug := media.Slug(matched.CommonName)
-		// Respect frame's active/preferred artwork style (PaperBIRB SVG, Inky Plates, Photos, Custom Packs).
-		order := []media.Style{}
-		if qs := strings.TrimSpace(r.URL.Query().Get("style")); qs != "" {
-			st := media.NormalizeStyle(media.Style(qs))
-			if st != media.StyleClassic {
-				order = append(order, st)
-			}
-		}
-		if frame.ActiveMediaStyle != "" && frame.ActiveMediaStyle != media.StyleClassic {
-			order = append(order, frame.ActiveMediaStyle)
-		}
-		for _, st := range frame.MediaPriority {
-			if st == media.StylePaperBIRB || st == media.StyleIllustrated || st == media.StylePhoto || media.IsCustomPackStyle(st) {
-				order = append(order, st)
-			}
-		}
-		if len(order) == 0 {
-			order = []media.Style{media.StylePaperBIRB, media.StyleIllustrated, media.StylePhoto}
-		}
 		if raw, _, _, ierr := s.media.GetImageByOrderSized(ctx, slug, matched.CommonName, matched.ScientificName, order, 1280); ierr == nil {
 			imgBytes = raw
 		}
@@ -985,4 +1126,212 @@ func (s *Server) handleDetectionAction(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// nextEInkSlide returns the active slide index for an E-Ink frame and optionally advances it
+// per device poll (with a 10s debounce so rapid retries do not skip slides).
+func (s *Server) nextEInkSlide(frameID string, numSlides int, advance bool) int {
+	if numSlides <= 1 {
+		return 0
+	}
+	if frameID == "" {
+		frameID = "default"
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	idx := s.einkSlideIdx[frameID] % numSlides
+	if advance {
+		now := time.Now()
+		if last, ok := s.einkSlideAt[frameID]; !ok || now.Sub(last) >= 3*time.Second {
+			if ok {
+				idx = (idx + 1) % numSlides
+			}
+			s.einkSlideIdx[frameID] = idx
+			s.einkSlideAt[frameID] = now
+		}
+	}
+	return idx
+}
+
+// handleRenderPreview renders a draft FrameLayout slide directly as PNG for the Frame Builder Studio.
+func (s *Server) handleRenderPreview(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !requireSameOriginWrite(w, r) || !s.requireAdmin(w, r) {
+		return
+	}
+	var req struct {
+		FrameID  string               `json:"frame_id"`
+		Width    int                  `json:"width"`
+		Height   int                  `json:"height"`
+		Theme    string               `json:"theme"`
+		Dither   string               `json:"dither"`
+		Layout   *widgets.FrameLayout `json:"layout"`
+		SlideIdx int                  `json:"slide_idx"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil || req.Layout == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "layout is required"})
+		return
+	}
+	norm := widgets.NormalizeLayout(req.Layout)
+	activeSlide := norm.SlideLayout(req.SlideIdx)
+	if activeSlide == nil || len(activeSlide.Tiles) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "slide has no tiles"})
+		return
+	}
+	width := req.Width
+	height := req.Height
+	if width < 200 || width > 2400 {
+		width = 800
+	}
+	if height < 200 || height > 2400 {
+		height = 480
+	}
+	paperTheme := strings.EqualFold(req.Theme, "paper")
+	dither := req.Dither
+	if dither == "" {
+		dither = "none"
+	}
+
+	ctx := r.Context()
+	frame := s.getFrame(req.FrameID)
+	s.mu.RLock()
+	yardTitle := s.settings.Title
+	loc := s.location
+	ignored := append([]string(nil), s.settings.IgnoredSpecies...)
+	s.mu.RUnlock()
+
+	now := s.nowInLocation(loc)
+	todayStr := now.Format("2006-01-02")
+	var matched *birdnet.Detection
+	var uniqueDets []birdnet.Detection
+	seenSpecies := make(map[string]int)
+	speciesTodayCount := make(map[string]int)
+	todaySpecies := make(map[string]struct{})
+	todayCalls := 0
+	hourly := make([]int, 24)
+	sourceOnline := false
+
+	if dets, err := s.birdnet.FetchDetections(ctx, 1000, ""); err == nil {
+		sourceOnline = true
+		normalizeDetectionsTZ(dets, now.Location())
+		for i := range dets {
+			d := dets[i]
+			if isIgnoredSpecies(ignored, d.CommonName) {
+				continue
+			}
+			if frame.CritterMode == "hide" && isCritterSpecies(d.CommonName, d.ScientificName) {
+				continue
+			}
+			if matched == nil {
+				matched = &dets[i]
+			}
+			low := strings.ToLower(strings.TrimSpace(d.CommonName))
+			if _, ok := seenSpecies[low]; !ok && len(uniqueDets) < 10 {
+				seenSpecies[low] = len(uniqueDets)
+				uniqueDets = append(uniqueDets, d)
+			}
+			if d.Date == todayStr {
+				todayCalls++
+				speciesTodayCount[low]++
+				todaySpecies[low] = struct{}{}
+				if len(d.Time) >= 2 {
+					if h, herr := strconv.Atoi(d.Time[:2]); herr == nil && h >= 0 && h < 24 {
+						hourly[h]++
+					}
+				}
+			}
+		}
+	}
+
+	order := []media.Style{}
+	if frame.ActiveMediaStyle != "" && frame.ActiveMediaStyle != media.StyleClassic {
+		order = append(order, frame.ActiveMediaStyle)
+	}
+	for _, st := range frame.MediaPriority {
+		if st == media.StylePaperBIRB || st == media.StyleIllustrated || st == media.StylePhoto || media.IsCustomPackStyle(st) {
+			order = append(order, st)
+		}
+	}
+	if len(order) == 0 {
+		order = []media.Style{media.StylePaperBIRB, media.StyleIllustrated, media.StylePhoto}
+	}
+
+	gridBirds := make([]render.GridBird, 0, len(uniqueDets))
+	for i, d := range uniqueDets {
+		low := strings.ToLower(strings.TrimSpace(d.CommonName))
+		gb := render.GridBird{
+			CommonName:     d.CommonName,
+			ScientificName: d.ScientificName,
+			Confidence:     d.Confidence,
+			Time:           d.Time,
+			Source:         d.Source,
+			Count:          speciesTodayCount[low],
+		}
+		if i < 6 {
+			slug := media.Slug(d.CommonName)
+			if raw, _, _, ierr := s.media.GetImageByOrderSized(ctx, slug, d.CommonName, d.ScientificName, order, 1024); ierr == nil {
+				gb.ImageBytes = raw
+			}
+		}
+		if i == 0 {
+			facts := s.media.GetSpeciesFacts(ctx, d.CommonName, d.ScientificName)
+			if facts.Habitat != "" {
+				gb.Traits = append(gb.Traits, "HABITAT: "+facts.Habitat)
+			}
+			if facts.Diet != "" {
+				gb.Traits = append(gb.Traits, "DIET: "+facts.Diet)
+			}
+			if facts.Size != "" {
+				gb.Traits = append(gb.Traits, "SIZE: "+facts.Size)
+			}
+			gb.Note = facts.Note
+		}
+		gridBirds = append(gridBirds, gb)
+	}
+
+	wxInfo := weather.Info{}
+	if loc.Latitude != 0 || loc.Longitude != 0 {
+		wxInfo = s.weather.Get(ctx, loc.Latitude, loc.Longitude)
+	}
+	wxSun := ""
+	if wxInfo.Sunrise != "" || wxInfo.Sunset != "" {
+		wxSun = strings.TrimSpace("SUN " + wxInfo.Sunrise + " - " + wxInfo.Sunset)
+	}
+	tempC := int(math.Round(float64(wxInfo.TempF-32) * 5.0 / 9.0))
+	customOutputs := s.evalLayoutCustomWidgets(ctx, activeSlide, yardTitle, loc, matched, wxInfo, len(todaySpecies), todayCalls)
+
+	outBytes, contentType, err := render.ComposeGrid(render.GridData{
+		Width:         width,
+		Height:        height,
+		PaperTheme:    paperTheme,
+		Dither:        dither,
+		Format:        "png",
+		Layout:        activeSlide,
+		YardTitle:     yardTitle,
+		SourceOnline:  sourceOnline,
+		Time12:        now.Format("3:04 PM"),
+		Time24:        now.Format("15:04"),
+		DateText:      now.Format("Mon Jan 2"),
+		WeatherTempF:  wxInfo.TempF,
+		WeatherTempC:  tempC,
+		WeatherCond:   wxInfo.Condition,
+		WeatherSun:    wxSun,
+		WeatherAvail:  wxInfo.Available,
+		TodaySpecies:  len(todaySpecies),
+		TodayCalls:    todayCalls,
+		HourlyCounts:  hourly,
+		Birds:         gridBirds,
+		CustomOutputs: customOutputs,
+	})
+	if err != nil {
+		http.Error(w, "render preview failed", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", contentType)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(outBytes)
 }

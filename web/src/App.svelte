@@ -18,6 +18,8 @@
   import SpeciesModal from './lib/components/SpeciesModal.svelte';
   import NightClock from './lib/components/NightClock.svelte';
   import SetupWizard from './lib/components/SetupWizard.svelte';
+  import GridFrameView from './lib/components/GridFrameView.svelte';
+  import { isFrameNightNow } from './lib/night';
 
   function slugify(name: string): string {
     return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
@@ -35,6 +37,8 @@
     let birdSlug = u.searchParams.get('bird') || '';
     let yardTab: YardTab = 'overview';
     let yardEditFrame = '';
+    let yardStudioOpen = false;
+    let yardStudioSlide = Math.max(0, Number(u.searchParams.get('slide')) || 0);
     if (segs[0] === 'gallery' || segs[0] === 'shadowbox' || segs[0] === 'journal' || segs[0] === 'species' || segs[0] === 'yard') {
       view = segs[0];
     }
@@ -47,9 +51,12 @@
       }
       if (segs[1] === 'frames' && segs[2]) {
         yardEditFrame = decodeURIComponent(segs[2]);
+        if (segs[3] === 'studio') {
+          yardStudioOpen = true;
+        }
       }
     }
-    return { frameId, view, range, birdSlug, yardTab, yardEditFrame };
+    return { frameId, view, range, birdSlug, yardTab, yardEditFrame, yardStudioOpen, yardStudioSlide };
   }
 
   const init = parseRoute();
@@ -62,6 +69,9 @@
   let pendingBirdSlug = $state(init.birdSlug);
   let yardTab = $state<YardTab>(init.yardTab);
   let yardEditFrame = $state(init.yardEditFrame);
+  let yardStudioOpen = $state(init.yardStudioOpen);
+  let yardStudioSlide = $state(init.yardStudioSlide);
+  let previewSlideIdx = $state<number | null>(null);
   let galleryBirdName = $state('');
   let dockHidden = $state(false);
   let forceShowDock = $state(false);
@@ -113,50 +123,7 @@
       : null
   );
 
-  function parseSunMinutes(label?: string): number | null {
-    if (!label) return null;
-    const m = label.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
-    if (!m) return null;
-    let hr = Number(m[1]);
-    const min = Number(m[2]);
-    const ap = (m[3] || '').toUpperCase();
-    if (ap === 'PM' && hr < 12) hr += 12;
-    if (ap === 'AM' && hr === 12) hr = 0;
-    return hr * 60 + min;
-  }
-
-  let autoNight = $derived.by(() => {
-    const f = activeFrame;
-    if (!f) return false;
-    const mode = f.night_mode ?? (f.night_start === f.night_end ? 'off' : 'custom');
-    if (mode === 'off') return false;
-    if (mode === 'sun') {
-      if (data?.weather?.available) {
-        const ssOff = f.sunset_offset_min ?? 0;
-        const srOff = f.sunrise_offset_min ?? 0;
-        if (ssOff === 0 && srOff === 0) {
-          return !data.weather.is_day;
-        }
-        const ss = parseSunMinutes(data.weather.sunset);
-        const sr = parseSunMinutes(data.weather.sunrise);
-        if (ss !== null && sr !== null) {
-          const start = (((ss + ssOff) % 1440) + 1440) % 1440;
-          const end = (((sr + srOff) % 1440) + 1440) % 1440;
-          const cur = (data.local_hour ?? new Date().getHours()) * 60 + new Date().getMinutes();
-          if (start === end) return false;
-          return start > end ? cur >= start || cur < end : cur >= start && cur < end;
-        }
-        return !data.weather.is_day;
-      }
-      const h = data?.local_hour ?? new Date().getHours();
-      return h >= 21 || h < 6;
-    }
-    const h = data?.local_hour ?? new Date().getHours();
-    const s = f.night_start;
-    const e = f.night_end;
-    if (s === e) return false;
-    return s > e ? h >= s || h < e : h >= s && h < e;
-  });
+  let autoNight = $derived(isFrameNightNow(activeFrame, data?.weather, data?.local_hour));
 
   const isPreview =
     typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('preview') === '1';
@@ -171,9 +138,14 @@
     let path = `/${view}`;
     if (view === 'yard') {
       if (yardTab === 'frames') {
-        path = yardEditFrame
-          ? `/yard/frames/${encodeURIComponent(yardEditFrame)}`
-          : '/yard/frames';
+        if (yardEditFrame && yardStudioOpen) {
+          path = `/yard/frames/${encodeURIComponent(yardEditFrame)}/studio`;
+          if (yardStudioSlide > 0) params.set('slide', String(yardStudioSlide));
+        } else {
+          path = yardEditFrame
+            ? `/yard/frames/${encodeURIComponent(yardEditFrame)}`
+            : '/yard/frames';
+        }
       } else if (yardTab === 'badges') {
         path = '/yard/badges';
       } else if (yardTab === 'integrations') {
@@ -615,6 +587,8 @@
       view = r.view ?? 'gallery';
       yardTab = r.yardTab;
       yardEditFrame = r.yardEditFrame;
+      yardStudioOpen = r.yardStudioOpen;
+      yardStudioSlide = r.yardStudioSlide;
       if (r.range !== range) {
         range = r.range;
         void load(range);
@@ -638,11 +612,12 @@
     }
     const onPreviewMsg = (ev: MessageEvent) => {
       if (!isPreview || ev.origin !== window.location.origin) return;
-      const msg = ev.data as { type?: string; frame?: FrameProfile; view?: ViewName; bird?: string; reload?: boolean } | null;
+      const msg = ev.data as { type?: string; frame?: FrameProfile; view?: ViewName; slide?: number; bird?: string; reload?: boolean } | null;
       if (!msg || typeof msg !== 'object') return;
       if (msg.type === 'perchframe_preview_view' && msg.view) {
         userPickedView = true;
         view = msg.view;
+        previewSlideIdx = typeof msg.slide === 'number' ? msg.slide : null;
         modalSpeciesName = '';
         if (msg.bird) {
           galleryBirdName = msg.bird;
@@ -666,6 +641,7 @@
     }
     viewCycleTimer = setInterval(() => {
       if (isPreview) return;
+      if (activeFrame?.layout && ((activeFrame.layout.slides?.length ?? 0) > 0 || activeFrame.layout.tiles.length > 0)) return;
       const vm = activeFrame?.view_mode ?? (activeFrame?.auto_cycle_views ? 'cycle' : 'single');
       if (vm === 'single') return;
       if (modalSpeciesName || setupOpen || nightActive) return;
@@ -740,19 +716,50 @@
   {/if}
 
   {#if arrival}
-    <button class="arrival" aria-live="polite" onclick={openArrival}>
-      <img src={arrival.photo_url} alt={arrival.common_name} />
-      <div class="arrival-text">
-        <div class="kicker">
-          {arrival.is_life_bird ? '★ NEW LIFE BIRD' : 'JUST HEARD'} · {arrival.source} · {arrival.confidence}%
+    <div class="arrival" role="status" aria-live="polite">
+      <button type="button" class="arrival-main" onclick={openArrival}>
+        <img src={arrival.photo_url} alt={arrival.common_name} />
+        <div class="arrival-text">
+          <div class="kicker">
+            {arrival.is_life_bird ? '★ NEW LIFE BIRD' : 'JUST HEARD'} · {arrival.source}
+          </div>
+          <div class="title">{arrival.common_name}</div>
         </div>
-        <div class="title">{arrival.common_name}</div>
-      </div>
-    </button>
+      </button>
+      {#if arrival.audio_url}
+        <button
+          type="button"
+          class="arrival-play"
+          aria-label={`Play ${arrival.common_name} call`}
+          onclick={(e) => {
+            e.stopPropagation();
+            if (arrival?.audio_url) handlePlay(arrival.audio_url);
+          }}
+        >
+          {playingUrl === arrival.audio_url && isPlaying ? '■' : '▶'}
+        </button>
+      {/if}
+    </div>
   {/if}
 
   {#if data}
-    {#if view === 'gallery'}
+    {#if view === 'gallery' && activeFrame?.layout && ((activeFrame.layout.slides?.length ?? 0) > 0 || activeFrame.layout.tiles.length > 0)}
+      <GridFrameView
+        state={data}
+        layout={activeFrame.layout}
+        forcedSlideIdx={isPreview ? previewSlideIdx : null}
+        {clockText}
+        clock24Text={clock24Short}
+        {dateText}
+        {playingUrl}
+        {isPlaying}
+        {audioProgress}
+        {range}
+        onRangeChange={handleRangeChange}
+        onPlay={handlePlay}
+        onOpenModal={openModal}
+      />
+    {:else if view === 'gallery'}
       <GalleryView
         state={data}
         index={galleryIdx}
@@ -805,13 +812,22 @@
         state={data}
         activeTab={yardTab}
         selectedFrameId={yardEditFrame}
+        studioOpen={yardStudioOpen}
+        studioSlideIdx={yardStudioSlide}
         onTabChange={(t) => {
           yardTab = t;
+          yardStudioOpen = false;
           syncURL(true);
         }}
         onSelectFrame={(id) => {
           yardEditFrame = id;
+          yardStudioOpen = false;
           syncURL(true);
+        }}
+        onStudioChange={(open, slideIdx, push = false) => {
+          yardStudioOpen = open;
+          yardStudioSlide = slideIdx;
+          syncURL(push);
         }}
         onUpdateFrame={handleUpdateFrame}
         onReload={() => load(range)}
@@ -999,6 +1015,34 @@
     color: #ecfdf5;
     cursor: pointer;
     text-align: left;
+  }
+
+  .arrival-main {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    padding: 0;
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .arrival-play {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    border: 0;
+    background: var(--accent);
+    color: var(--accent-ink);
+    font-size: 13px;
+    font-weight: 800;
+    cursor: pointer;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
   }
 
   .arrival img {

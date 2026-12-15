@@ -8,6 +8,7 @@ import (
 
 	"github.com/ahze/perchframe/internal/auth"
 	"github.com/ahze/perchframe/internal/wallpanel"
+	"github.com/ahze/perchframe/internal/widgets"
 )
 
 func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
@@ -193,11 +194,52 @@ func redactSettingsForPublic(st UISettings) UISettings {
 	return st
 }
 
-func redactFramesForPublic(frames []FrameProfile) []FrameProfile {
+func redactTilesForPublic(in []widgets.Tile, secretKeys map[string]map[string]bool) []widgets.Tile {
+	if len(in) == 0 {
+		return in
+	}
+	out := make([]widgets.Tile, len(in))
+	for i, t := range in {
+		if len(t.Config) > 0 {
+			secrets := secretKeys[t.Type]
+			if len(secrets) > 0 {
+				cleanCfg := make(map[string]any, len(t.Config))
+				for k, v := range t.Config {
+					if secrets[k] {
+						continue
+					}
+					cleanCfg[k] = v
+				}
+				t.Config = cleanCfg
+			}
+		}
+		out[i] = t
+	}
+	return out
+}
+
+func redactFrameForPublic(f FrameProfile, secretKeys map[string]map[string]bool) FrameProfile {
+	f.WallPanelURL = redactKioskURL(f.WallPanelURL)
+	if f.Layout != nil && len(secretKeys) > 0 {
+		lc := *f.Layout
+		lc.Tiles = redactTilesForPublic(lc.Tiles, secretKeys)
+		if len(lc.Slides) > 0 {
+			slides := make([]widgets.Slide, len(lc.Slides))
+			for i, sl := range lc.Slides {
+				sl.Tiles = redactTilesForPublic(sl.Tiles, secretKeys)
+				slides[i] = sl
+			}
+			lc.Slides = slides
+		}
+		f.Layout = &lc
+	}
+	return f
+}
+
+func redactFramesForPublic(frames []FrameProfile, secretKeys map[string]map[string]bool) []FrameProfile {
 	out := make([]FrameProfile, len(frames))
 	for i, f := range frames {
-		f.WallPanelURL = redactKioskURL(f.WallPanelURL)
-		out[i] = f
+		out[i] = redactFrameForPublic(f, secretKeys)
 	}
 	return out
 }

@@ -17,7 +17,50 @@
     unlockAdmin,
     type PrecacheStatus
   } from '../lib/api';
-  import type { DisplayView, EInkDither, EInkFormat, FrameProfile, MediaStyle, StateResponse, ThemeMode, ViewMode } from '../lib/types';
+  import type { DisplayView, EInkDither, EInkFormat, FrameLayout, FrameProfile, MediaStyle, StateResponse, ThemeMode, ViewMode } from '../lib/types';
+  import FrameBuilder from '../lib/components/FrameBuilder.svelte';
+  import {
+    effectiveDimKind,
+    effectiveNightMode,
+    effectiveWakeKind,
+    formatClockMinutes,
+    resolveNightWindow
+  } from '../lib/night';
+
+  const DIM_BOUND_OPTIONS: Array<{ value: string; label: string }> = [
+    { value: '', label: 'No limit' },
+    { value: '17:00', label: '5:00 PM' },
+    { value: '18:00', label: '6:00 PM' },
+    { value: '19:00', label: '7:00 PM' },
+    { value: '19:30', label: '7:30 PM' },
+    { value: '20:00', label: '8:00 PM' },
+    { value: '20:30', label: '8:30 PM' },
+    { value: '21:00', label: '9:00 PM' },
+    { value: '21:30', label: '9:30 PM' },
+    { value: '22:00', label: '10:00 PM' },
+    { value: '22:30', label: '10:30 PM' },
+    { value: '23:00', label: '11:00 PM' },
+    { value: '23:30', label: '11:30 PM' },
+    { value: '00:00', label: '12:00 AM' }
+  ];
+
+  const WAKE_BOUND_OPTIONS: Array<{ value: string; label: string }> = [
+    { value: '', label: 'No limit' },
+    { value: '05:00', label: '5:00 AM' },
+    { value: '05:30', label: '5:30 AM' },
+    { value: '06:00', label: '6:00 AM' },
+    { value: '06:30', label: '6:30 AM' },
+    { value: '07:00', label: '7:00 AM' },
+    { value: '07:30', label: '7:30 AM' },
+    { value: '08:00', label: '8:00 AM' },
+    { value: '08:30', label: '8:30 AM' },
+    { value: '09:00', label: '9:00 AM' },
+    { value: '09:30', label: '9:30 AM' },
+    { value: '10:00', label: '10:00 AM' },
+    { value: '10:30', label: '10:30 AM' },
+    { value: '11:00', label: '11:00 AM' },
+    { value: '12:00', label: '12:00 PM' }
+  ];
 
   const DISPLAY_VIEWS: Array<{ id: DisplayView; label: string }> = [
     { id: 'gallery', label: 'Gallery' },
@@ -50,8 +93,11 @@
     state: StateResponse;
     activeTab?: YardTab;
     selectedFrameId?: string;
+    studioOpen?: boolean;
+    studioSlideIdx?: number;
     onTabChange?: (tab: YardTab) => void;
     onSelectFrame?: (id: string) => void;
+    onStudioChange?: (open: boolean, slideIdx: number, push?: boolean) => void;
     onUpdateFrame: (fp: FrameProfile) => Promise<void>;
     onReload: () => void;
     onPreviewNight: () => void;
@@ -62,8 +108,11 @@
     state: data,
     activeTab: routeTab = 'overview',
     selectedFrameId: routeFrameId = '',
+    studioOpen: routeStudioOpen = false,
+    studioSlideIdx: routeStudioSlideIdx = 0,
     onTabChange,
     onSelectFrame,
+    onStudioChange,
     onUpdateFrame,
     onReload,
     onOpenSetup
@@ -75,19 +124,53 @@
   let detailDrawer = $state<'' | 'rename' | 'pair'>('');
   let einkSetupTab = $state<'trmnl' | 'pi' | 'esphome'>('trmnl');
   let einkHardwareOpen = $state(false);
+  let frameBuilderOpen = $state(false);
+  let frameBuilderSlideIdx = $state(0);
+  let livePreviewSlideIdx = $state(0);
+  let einkPreviewSlideIdx = $state(0);
+  let einkPreviewAuto = $state(false);
   let selectedEInkPreset = $state('trmnl');
   let newFrameKind = $state<'push' | 'pull'>('push');
-  let newFrameSyncFrom = $state('');
+  let newFrameSyncFrom = $state('default');
 
   $effect(() => {
     activeTab = routeTab;
   });
 
   $effect(() => {
+    frameBuilderOpen = routeStudioOpen;
+    frameBuilderSlideIdx = routeStudioSlideIdx;
+  });
+
+  function openStudio(idx = 0) {
+    frameBuilderSlideIdx = idx;
+    frameBuilderOpen = true;
+    onStudioChange?.(true, idx, true);
+  }
+
+  function closeStudio() {
+    frameBuilderOpen = false;
+    onStudioChange?.(false, 0, true);
+  }
+
+  $effect(() => {
     detailFrameId = routeFrameId;
     if (routeFrameId) {
       selectedFrameId = routeFrameId;
+      livePreviewSlideIdx = 0;
+      einkPreviewSlideIdx = 0;
+      einkPreviewAuto = false;
     }
+  });
+
+  $effect(() => {
+    if (!einkPreviewAuto || editingFrame.device_type !== 'eink') return;
+    const count = editingFrame.layout?.slides?.length ?? 0;
+    if (count <= 1) return;
+    const id = setInterval(() => {
+      einkPreviewSlideIdx = (einkPreviewSlideIdx + 1) % count;
+    }, 5000);
+    return () => clearInterval(id);
   });
 
   function setTab(t: YardTab) {
@@ -560,9 +643,10 @@
   let editingFrame = $derived<FrameProfile>(
     draftFrame && draftFrame.id === serverFrame.id ? draftFrame : serverFrame
   );
-  let curNightMode = $derived<'off' | 'sun' | 'custom'>(
-    editingFrame.night_mode ?? (editingFrame.night_start === editingFrame.night_end ? 'off' : 'custom')
-  );
+  let curNightMode = $derived<'off' | 'sun' | 'custom'>(effectiveNightMode(editingFrame));
+  let curDimKind = $derived<'sun' | 'fixed'>(effectiveDimKind(editingFrame));
+  let curWakeKind = $derived<'sun' | 'fixed'>(effectiveWakeKind(editingFrame));
+  let curNightWindow = $derived(resolveNightWindow(editingFrame, data.weather));
   let hasNaturalProps = $derived(editingFrame.props_mode === 'natural' || editingFrame.props_mode === 'fun');
   let hasFunProps = $derived(editingFrame.props_mode === 'fun' || editingFrame.props_mode === 'fun_only');
 
@@ -699,9 +783,19 @@
     return `${origin}/api/render.${ext}?frame=${encodeURIComponent(f.id)}`;
   }
 
-  function einkPreviewUrl(f: FrameProfile): string {
+  function einkPreviewUrl(f: FrameProfile, slideOverride?: number): string {
     const style = f.active_media_style || f.media_style || 'paperbirb';
     const packs = (f.media_priority ?? []).join(',');
+    let lsig = 'classic';
+    if (f.layout) {
+      const raw = JSON.stringify(f.layout);
+      let h = 2166136261;
+      for (let i = 0; i < raw.length; i++) {
+        h ^= raw.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      lsig = `${raw.length}-${(h >>> 0).toString(36)}`;
+    }
     const q = new URLSearchParams({
       frame: f.id,
       preview: '1',
@@ -712,8 +806,12 @@
       format: 'png',
       style,
       packs,
-      critters: f.critter_mode || 'badge'
+      critters: f.critter_mode || 'badge',
+      lsig
     });
+    if (slideOverride !== undefined) {
+      q.set('slide', String(slideOverride));
+    }
     return `/api/render.png?${q.toString()}`;
   }
 
@@ -816,16 +914,44 @@
     void patchFrame({ media_priority: list, media_style: list[0] });
   }
 
-  function setNightMode(mode: 'off' | 'sun' | 'custom') {
-    if (mode === 'off') {
-      void patchFrame({ night_mode: 'off', night_start: 0, night_end: 0 });
-    } else if (mode === 'sun') {
-      void patchFrame({ night_mode: 'sun' });
-    } else {
-      const start = editingFrame.night_start === editingFrame.night_end ? 21 : editingFrame.night_start;
-      const end = editingFrame.night_start === editingFrame.night_end ? 6 : editingFrame.night_end;
-      void patchFrame({ night_mode: 'custom', night_start: start, night_end: end });
+  function setNightEnabled(enabled: boolean) {
+    if (!enabled) {
+      void patchFrame({ night_mode: 'off' });
+      return;
     }
+    const dimK = editingFrame.night_dim_kind ?? 'sun';
+    const wakeK = editingFrame.night_wake_kind ?? 'sun';
+    const start = editingFrame.night_start === editingFrame.night_end ? 21 : editingFrame.night_start;
+    const end = editingFrame.night_start === editingFrame.night_end ? 7 : editingFrame.night_end;
+    void patchFrame({
+      night_mode: dimK === 'sun' || wakeK === 'sun' ? 'sun' : 'custom',
+      night_dim_kind: dimK,
+      night_wake_kind: wakeK,
+      night_start: start,
+      night_end: end
+    });
+  }
+
+  function setNightDimKind(kind: 'sun' | 'fixed') {
+    const wakeK = curWakeKind;
+    const start = editingFrame.night_start === editingFrame.night_end ? 21 : editingFrame.night_start;
+    void patchFrame({
+      night_mode: kind === 'sun' || wakeK === 'sun' ? 'sun' : 'custom',
+      night_dim_kind: kind,
+      night_wake_kind: wakeK,
+      night_start: start
+    });
+  }
+
+  function setNightWakeKind(kind: 'sun' | 'fixed') {
+    const dimK = curDimKind;
+    const end = editingFrame.night_start === editingFrame.night_end ? 7 : editingFrame.night_end;
+    void patchFrame({
+      night_mode: dimK === 'sun' || kind === 'sun' ? 'sun' : 'custom',
+      night_dim_kind: dimK,
+      night_wake_kind: kind,
+      night_end: end
+    });
   }
 
   async function saveFrameName() {
@@ -1027,40 +1153,18 @@
 </script>
 
 <section class="yard">
-  {#if data.has_pin && !data.admin_unlocked}
-    <div class="lock-gate">
-      <div class="card lock-card">
-        <div class="kicker">Admin Access</div>
-        <h2>Unlock {data.title}</h2>
-        <p class="st-sub">Enter your Admin passcode to manage frames, integrations, and hardware controls.</p>
-        <div class="wp-group">
-          <input
-            class="wp-input"
-            type="password"
-            placeholder="Admin passcode"
-            bind:value={unlockInput}
-            onkeydown={(e) => e.key === 'Enter' && handleUnlock()}
-          />
-          <button class="action-btn primary" disabled={unlocking || !unlockInput.trim()} onclick={handleUnlock}>
-            {unlocking ? 'Unlocking...' : 'Unlock'}
-          </button>
-        </div>
-        {#if unlockErr}<div class="cmd-err">{unlockErr}</div>{/if}
-      </div>
-    </div>
-  {:else}
   <div class="yard-shell">
     <header class="yard-hdr">
       <div class="yard-title">
         <h1>{data.title}</h1>
         <div class="yard-status">
           <span class="dot-sm" class:on={data.birdnet_online}></span>
-          <span>{data.birdnet_online ? 'Source Online' : 'Source Offline'}</span>
+          <span>{data.birdnet_online ? 'Listening to your backyard' : 'Backyard hub reconnecting'}</span>
           <span class="sep">·</span>
-          <span>{onlineFrameCount}/{data.frames.length} {data.frames.length === 1 ? 'frame' : 'frames'} live</span>
-          {#if data.has_pin}
+          <span>{onlineFrameCount}/{data.frames.length} {data.frames.length === 1 ? 'display' : 'displays'} live</span>
+          {#if data.has_pin && data.admin_unlocked}
             <span class="sep">·</span>
-            <button type="button" class="link-btn" onclick={handleLock}>Lock Admin</button>
+            <button type="button" class="link-btn" onclick={handleLock}>Lock Caretaker</button>
           {/if}
         </div>
       </div>
@@ -1072,15 +1176,7 @@
           class:active={activeTab === 'overview'}
           onclick={() => setTab('overview')}
         >
-          Overview
-        </button>
-        <button
-          role="tab"
-          aria-selected={activeTab === 'frames'}
-          class:active={activeTab === 'frames'}
-          onclick={() => setTab('frames')}
-        >
-          Frames <span class="tab-count">{data.frames.length}</span>
+          Today
         </button>
         <button
           role="tab"
@@ -1092,14 +1188,45 @@
         </button>
         <button
           role="tab"
+          aria-selected={activeTab === 'frames'}
+          class:active={activeTab === 'frames'}
+          onclick={() => setTab('frames')}
+        >
+          {#if data.has_pin && !data.admin_unlocked}🔒 {/if}Frames <span class="tab-count">{data.frames.length}</span>
+        </button>
+        <button
+          role="tab"
           aria-selected={activeTab === 'integrations'}
           class:active={activeTab === 'integrations'}
           onclick={() => setTab('integrations')}
         >
-          Integrations
+          {#if data.has_pin && !data.admin_unlocked}🔒 {/if}Settings
         </button>
       </div>
     </header>
+
+    {#if data.has_pin && !data.admin_unlocked && (activeTab === 'frames' || activeTab === 'integrations')}
+      <div class="lock-gate">
+        <div class="card lock-card">
+          <div class="kicker">Caretaker Settings</div>
+          <h2>Unlock {data.title}</h2>
+          <p class="st-sub">Keep frame layouts and backyard setup safe from accidental taps. Everyone can still enjoy Today, birds, badges, and audio without a passcode.</p>
+          <div class="wp-group">
+            <input
+              class="wp-input"
+              type="password"
+              placeholder="Caretaker passcode"
+              bind:value={unlockInput}
+              onkeydown={(e) => e.key === 'Enter' && handleUnlock()}
+            />
+            <button class="action-btn primary" disabled={unlocking || !unlockInput.trim()} onclick={handleUnlock}>
+              {unlocking ? 'Unlocking...' : 'Unlock'}
+            </button>
+          </div>
+          {#if unlockErr}<div class="cmd-err">{unlockErr}</div>{/if}
+        </div>
+      </div>
+    {:else}
 
     {#if activeTab === 'overview'}
       <div class="overview-grid">
@@ -1531,13 +1658,14 @@
                         In TRMNL Wi-Fi setup → <strong>Advanced → Custom Server URI</strong>, enter <code>{originUrl}</code> (no trailing slash). Your TRMNL auto-registers via <code>/api/setup</code> and polls <code>/api/display</code>.
                       </p>
                     {:else if einkSetupTab === 'pi'}
-                      <pre class="eink-code"><code>curl -fsSL --etag-compare /tmp/pf.etag --etag-save /tmp/pf.etag \
-  "{shareUrl(editingFrame.id)}" -o /tmp/perchframe.png</code></pre>
+                      <p class="st-sub" style="margin:0 0 6px">1-Click Raspberry Pi + Pimoroni Inky installer (ETag caching + 15m cron):</p>
+                      <pre class="eink-code"><code>curl -fsSL "{originUrl}/api/frames/{editingFrame.id}/setup.sh" | sudo bash</code></pre>
                     {:else}
                       <pre class="eink-code"><code>online_image:
   - url: "{shareUrl(editingFrame.id)}"
     id: perchframe_img
-    type: {editingFrame.eink_dither === '1bit' ? 'BINARY' : 'RGB24'}
+    format: {editingFrame.eink_format === 'bmp' ? 'BMP' : 'PNG'}
+    type: {editingFrame.eink_dither === '1bit' ? 'BINARY' : 'RGB565'}
     update_interval: 15min</code></pre>
                     {/if}
                   </div>
@@ -1554,36 +1682,52 @@
                 {/if}
               {/if}
 
-              {#if editingFrame.device_type !== 'eink'}
               <div class="sync-row">
                 <div>
-                  <div class="st-title">Shared Settings</div>
+                  <div class="st-title">Display Settings Source</div>
                   <div class="st-sub">
                     {#if linkedSource}
-                      Mirroring <strong>{linkedSource.name}</strong> — any appearance, view, or artwork change there updates this frame live.
+                      Following <strong>{linkedSource.name}</strong> — Reel &amp; Bird Artwork stay in sync while Theme, UI Scale, Critters, Night Schedule &amp; Kiosk stay independent.
                     {:else if linkedFollowers.length > 0}
-                      Changes here automatically sync to <strong>{linkedFollowers.map((x) => x.name).join(', ')}</strong>.
+                      Changes to Reel &amp; Bird Artwork here automatically sync to <strong>{linkedFollowers.map((x) => x.name).join(', ')}</strong>.
+                    {:else if editingFrame.id === 'default'}
+                      This is your Yard's Default Frame — other room displays can follow it.
                     {:else}
-                      Link this frame to another frame so you only configure settings once.
+                      Follow Default Frame so you only design your Reel once, or switch to Custom for this room.
                     {/if}
                   </div>
                 </div>
                 <div class="ctrl-group">
+                  {#if editingFrame.id !== 'default'}
+                    <div class="seg">
+                      <button
+                        type="button"
+                        class:active={Boolean(linkedSource)}
+                        onclick={() => !linkedSource && linkFrameTo('default')}
+                      >
+                        Follow Default
+                      </button>
+                      <button
+                        type="button"
+                        class:active={!linkedSource}
+                        onclick={() => linkedSource && linkFrameTo('')}
+                      >
+                        Custom
+                      </button>
+                    </div>
+                  {/if}
                   {#if linkedSource}
-                    <button class="action-btn primary sm-btn" onclick={() => selectFrame(linkedSource.id)}>
+                    <button type="button" class="action-btn primary sm-btn" onclick={() => selectFrame(linkedSource.id)}>
                       Edit {linkedSource.name} →
                     </button>
-                    <button class="action-btn sm-btn" onclick={() => linkFrameTo('')}>
-                      Unlink &amp; Customize
-                    </button>
-                  {:else}
+                  {:else if editingFrame.id !== 'default' && data.frames.filter((x) => x.id !== editingFrame.id && x.id !== 'default' && !x.sync_from).length > 0}
                     <select
                       class="hour-sel"
-                      aria-label="Link settings to another frame"
+                      aria-label="Follow another frame"
                       value={editingFrame.sync_from ?? ''}
                       onchange={(e) => linkFrameTo((e.currentTarget as HTMLSelectElement).value)}
                     >
-                      <option value="">Independent settings</option>
+                      <option value="">Custom for this room</option>
                       {#each data.frames.filter((x) => x.id !== editingFrame.id && !x.sync_from) as src (src.id)}
                         <option value={src.id}>Follow {src.name}</option>
                       {/each}
@@ -1591,7 +1735,6 @@
                   {/if}
                 </div>
               </div>
-              {/if}
             </div>
 
     {#if editingFrame.device_type === 'eink'}
@@ -1677,6 +1820,21 @@
     {/if}
 
     {#if !linkedSource}
+    <FrameBuilder
+      open={frameBuilderOpen}
+      initialSlideIdx={frameBuilderSlideIdx}
+      frame={editingFrame}
+      state={data}
+      onSaveLayout={(nextLayout: FrameLayout | null) => patchFrame({ layout: nextLayout })}
+      onSlideChange={(idx: number) => {
+        frameBuilderSlideIdx = idx;
+        onStudioChange?.(true, idx, false);
+      }}
+      onClose={closeStudio}
+      {onReload}
+    />
+    {/if}
+
     <div class="card">
       <div class="panel-hdr">
         <h2>Appearance</h2>
@@ -1684,88 +1842,130 @@
       </div>
 
       <div class="settings">
-        {#if editingFrame.device_type !== 'eink'}
+        {#if !linkedSource}
+        {@const hasCustomReel = Boolean(editingFrame.layout && ((editingFrame.layout.slides?.length ?? 0) > 0 || editingFrame.layout.tiles.length > 0))}
+        {@const reelSlides = editingFrame.layout?.slides?.length ? editingFrame.layout.slides : (editingFrame.layout?.tiles?.length ? [{ id: 's1', kind: 'custom' as const, name: 'Slide 1', duration_sec: 30, framed_mat: editingFrame.layout.framed_mat, overlay: editingFrame.layout.overlay, tiles: editingFrame.layout.tiles }] : [])}
         <div class="setting-row col-row">
           <div class="row-top">
             <div>
-              <div class="st-title">Display Views</div>
+              <div class="st-title">Frame Reel &amp; Views</div>
               <div class="st-sub">
-                {#if vMode === 'single'}
-                  Stays on one view until you tap the dock
-                {:else if vMode === 'random'}
-                  Picks a random enabled view every {editingFrame.view_cycle_min || 3}m when idle · snaps back on live birds
+                {#if hasCustomReel}
+                  {reelSlides.length} {reelSlides.length === 1 ? 'slide' : 'slides'}
+                  {#if editingFrame.device_type === 'eink'}
+                    · rotates on each E-Ink wakeup
+                  {:else if reelSlides.length > 1}
+                    · {editingFrame.layout?.order === 'random' ? 'plays in random order' : 'plays in sequence'}
+                  {:else}
+                    · pinned to 1 custom slide
+                  {/if}
+                {:else if editingFrame.device_type === 'eink'}
+                  Classic E-Ink layout — open Studio to customize widgets &amp; multi-slide reels
+                {:else if vMode === 'single'}
+                  Classic mode · stays on one view until you tap the dock
                 {:else}
-                  Cycles enabled views every {editingFrame.view_cycle_min || 3}m when idle · snaps back on live birds
+                  Classic mode · cycles views every {editingFrame.view_cycle_min || 3}m · open Studio for custom reels
                 {/if}
               </div>
             </div>
             <div class="ctrl-group">
-              <div class="seg">
-                <button class:active={vMode === 'single'} onclick={() => setViewMode('single')}>Single</button>
-                <button class:active={vMode === 'cycle'} onclick={() => setViewMode('cycle')}>Auto-Cycle</button>
-                <button class:active={vMode === 'random'} onclick={() => setViewMode('random')}>Random</button>
-              </div>
-              {#if vMode !== 'single'}
-                <select
-                  class="hour-sel"
-                  aria-label="View cycle interval"
-                  value={editingFrame.view_cycle_min || 3}
-                  onchange={(e) => patchFrame({ view_cycle_min: Number((e.currentTarget as HTMLSelectElement).value) })}
-                >
-                  {#each VIEW_CYCLE_MINS as m}
-                    <option value={m}>Every {m}m</option>
-                  {/each}
-                </select>
-              {/if}
-            </div>
-          </div>
-
-          <div class="view-panel">
-            <div class="view-chips">
-              {#if vMode === 'single'}
-                {#each DISPLAY_VIEWS as dv}
+              {#if hasCustomReel && editingFrame.device_type !== 'eink' && reelSlides.length > 1}
+                <div class="seg">
                   <button
-                    type="button"
-                    class="prop-chip"
-                    class:active={editingFrame.default_view === dv.id}
-                    aria-pressed={editingFrame.default_view === dv.id}
-                    onclick={() => {
-                      previewView = dv.id;
-                      void patchFrame({ default_view: dv.id });
-                    }}
+                    class:active={(editingFrame.layout?.order ?? 'sequence') !== 'random'}
+                    onclick={() => editingFrame.layout && patchFrame({ layout: { ...editingFrame.layout, order: 'sequence' } })}
                   >
-                    {editingFrame.default_view === dv.id ? '● ' : ''}{dv.label}
+                    In Order
                   </button>
-                {/each}
-              {:else}
-                {#each DISPLAY_VIEWS as dv}
-                  {@const on = cViews.includes(dv.id)}
                   <button
-                    type="button"
-                    class="prop-chip"
-                    class:active={on}
-                    aria-pressed={on}
-                    disabled={on && cViews.length <= 1}
-                    onclick={() => toggleCycleView(dv.id)}
+                    class:active={editingFrame.layout?.order === 'random'}
+                    onclick={() => editingFrame.layout && patchFrame({ layout: { ...editingFrame.layout, order: 'random' } })}
                   >
-                    {on ? '✓ ' : ''}{dv.label}
+                    Random
                   </button>
-                {/each}
-              {/if}
-            </div>
-
-            {#if galleryUsed}
-              <div class="art-sub-opts">
-                <span class="sub-opt-lbl">Gallery Layout:</span>
-                <div class="seg seg-sm">
-                  <button class:active={(editingFrame.gallery_layout ?? 'centered') === 'centered'} onclick={() => { previewView = 'gallery'; void patchFrame({ gallery_layout: 'centered' }); }}>Centered</button>
-                  <button class:active={editingFrame.gallery_layout === 'field_guide'} onclick={() => { previewView = 'gallery'; void patchFrame({ gallery_layout: 'field_guide' }); }}>Field Guide</button>
-                  <button class:active={editingFrame.gallery_layout === 'yard_stats'} onclick={() => { previewView = 'gallery'; void patchFrame({ gallery_layout: 'yard_stats' }); }}>Yard Stats</button>
-                  <button class:active={editingFrame.gallery_layout === 'random'} onclick={() => { previewView = 'gallery'; void patchFrame({ gallery_layout: 'random' }); }}>Random</button>
                 </div>
-              </div>
-            {/if}
+              {/if}
+              <button
+                type="button"
+                class="action-btn primary"
+                onclick={() => openStudio(0)}
+              >
+                Open Studio
+              </button>
+            </div>
           </div>
+
+          {#if hasCustomReel}
+            <div class="view-panel">
+              <div class="view-chips">
+                {#each reelSlides as sl, idx (`${sl.id}-${idx}`)}
+                  <button
+                    type="button"
+                    class="prop-chip"
+                    class:active={!sl.disabled}
+                    onclick={() => openStudio(idx)}
+                  >
+                    {sl.disabled ? '○' : '✓'} #{idx + 1} {sl.name || `Slide ${idx + 1}`}{!sl.disabled && editingFrame.device_type !== 'eink' ? ` · ${sl.duration_sec || 30}s` : ''}
+                  </button>
+                {/each}
+              </div>
+            </div>
+          {:else if editingFrame.device_type !== 'eink'}
+            <div class="view-panel">
+              <div class="view-chips">
+                {#if vMode === 'single'}
+                  {#each DISPLAY_VIEWS as dv}
+                    <button
+                      type="button"
+                      class="prop-chip"
+                      class:active={editingFrame.default_view === dv.id}
+                      aria-pressed={editingFrame.default_view === dv.id}
+                      onclick={() => {
+                        previewView = dv.id;
+                        void patchFrame({ default_view: dv.id });
+                      }}
+                    >
+                      {editingFrame.default_view === dv.id ? '● ' : ''}{dv.label}
+                    </button>
+                  {/each}
+                {:else}
+                  {#each DISPLAY_VIEWS as dv}
+                    {@const on = cViews.includes(dv.id)}
+                    <button
+                      type="button"
+                      class="prop-chip"
+                      class:active={on}
+                      aria-pressed={on}
+                      disabled={on && cViews.length <= 1}
+                      onclick={() => toggleCycleView(dv.id)}
+                    >
+                      {on ? '✓ ' : ''}{dv.label}
+                    </button>
+                  {/each}
+                {/if}
+              </div>
+
+              <div class="art-sub-opts">
+                <div class="seg seg-sm">
+                  <button class:active={vMode === 'single'} onclick={() => setViewMode('single')}>Single</button>
+                  <button class:active={vMode === 'cycle'} onclick={() => setViewMode('cycle')}>Auto-Cycle</button>
+                  <button class:active={vMode === 'random'} onclick={() => setViewMode('random')}>Random</button>
+                </div>
+                {#if vMode !== 'single'}
+                  <select
+                    class="hour-sel"
+                    aria-label="View cycle interval"
+                    value={editingFrame.view_cycle_min || 3}
+                    onchange={(e) => patchFrame({ view_cycle_min: Number((e.currentTarget as HTMLSelectElement).value) })}
+                  >
+                    {#each VIEW_CYCLE_MINS as m}
+                      <option value={m}>Every {m}m</option>
+                    {/each}
+                  </select>
+                {/if}
+              </div>
+            </div>
+          {/if}
         </div>
         {/if}
 
@@ -1795,6 +1995,7 @@
         </div>
         {/if}
 
+        {#if !linkedSource}
         <div class="setting-row col-row">
           <div class="row-top">
             <div>
@@ -2041,6 +2242,7 @@
           </div>
           </div>
         </div>
+        {/if}
       </div>
     </div>
 
@@ -2104,77 +2306,145 @@
               <div class="st-sub">
                 {#if curNightMode === 'off'}
                   Disabled — stays awake all night
-                {:else if curNightMode === 'sun'}
-                  {#if data.weather?.available && data.weather.sunset && data.weather.sunrise}
-                    Dim at {shiftClock(data.weather.sunset, editingFrame.sunset_offset_min ?? 0)} · Wake at {shiftClock(data.weather.sunrise, editingFrame.sunrise_offset_min ?? 0)}
-                  {:else}
-                    Follows local sunset &amp; sunrise via BirdNET-Go location
-                  {/if}
+                {:else if curNightWindow.active}
+                  Today: Dim at {formatClockMinutes(curNightWindow.dimMin)} · Wake at {formatClockMinutes(curNightWindow.wakeMin)}
                 {:else}
-                  Custom schedule {HOURS[editingFrame.night_start]?.label ?? '9 PM'} – {HOURS[editingFrame.night_end]?.label ?? '6 AM'}
+                  Dim and wake times are identical — stays awake
                 {/if}
               </div>
             </div>
             <div class="ctrl-group">
               <div class="seg">
-                <button class:active={curNightMode === 'off'} onclick={() => setNightMode('off')}>Off</button>
-                <button class:active={curNightMode === 'sun'} onclick={() => setNightMode('sun')}>Sunset–Sunrise</button>
-                <button class:active={curNightMode === 'custom'} onclick={() => setNightMode('custom')}>Custom</button>
+                <button class:active={curNightMode === 'off'} onclick={() => setNightEnabled(false)}>Off</button>
+                <button class:active={curNightMode !== 'off'} onclick={() => setNightEnabled(true)}>Scheduled</button>
               </div>
             </div>
           </div>
-          {#if curNightMode === 'sun'}
-            <div class="sun-offsets">
-              <label class="off-item">
-                <span>Sunset</span>
+          {#if curNightMode !== 'off'}
+            <div class="night-rules">
+              <div class="night-rule-row">
+                <span class="rule-lbl">Dim</span>
                 <select
                   class="hour-sel"
-                  aria-label="Sunset offset"
-                  value={editingFrame.sunset_offset_min ?? 0}
-                  onchange={(e) => patchFrame({ night_mode: 'sun', sunset_offset_min: Number((e.currentTarget as HTMLSelectElement).value) })}
+                  aria-label="Dim trigger"
+                  value={curDimKind}
+                  onchange={(e) => setNightDimKind((e.currentTarget as HTMLSelectElement).value as 'sun' | 'fixed')}
                 >
-                  {#each SUN_OFFSETS as o}
-                    <option value={o.value}>{o.label}</option>
-                  {/each}
+                  <option value="sun">Sunset</option>
+                  <option value="fixed">Fixed time</option>
                 </select>
-              </label>
-              <label class="off-item">
-                <span>Sunrise</span>
+                {#if curDimKind === 'sun'}
+                  <select
+                    class="hour-sel"
+                    aria-label="Sunset offset"
+                    value={editingFrame.sunset_offset_min ?? 0}
+                    onchange={(e) => patchFrame({ night_mode: 'sun', night_dim_kind: 'sun', sunset_offset_min: Number((e.currentTarget as HTMLSelectElement).value) })}
+                  >
+                    {#each SUN_OFFSETS as o}
+                      <option value={o.value}>{o.label}</option>
+                    {/each}
+                  </select>
+                  <label class="off-item">
+                    <span>not before</span>
+                    <select
+                      class="hour-sel"
+                      aria-label="Never dim before"
+                      value={editingFrame.night_dim_not_before ?? ''}
+                      onchange={(e) => patchFrame({ night_dim_not_before: (e.currentTarget as HTMLSelectElement).value })}
+                    >
+                      {#each DIM_BOUND_OPTIONS as o}
+                        <option value={o.value}>{o.label}</option>
+                      {/each}
+                    </select>
+                  </label>
+                  <label class="off-item">
+                    <span>not after</span>
+                    <select
+                      class="hour-sel"
+                      aria-label="Never dim after"
+                      value={editingFrame.night_dim_not_after ?? ''}
+                      onchange={(e) => patchFrame({ night_dim_not_after: (e.currentTarget as HTMLSelectElement).value })}
+                    >
+                      {#each DIM_BOUND_OPTIONS as o}
+                        <option value={o.value}>{o.label}</option>
+                      {/each}
+                    </select>
+                  </label>
+                {:else}
+                  <select
+                    class="hour-sel"
+                    aria-label="Fixed dim hour"
+                    value={editingFrame.night_start}
+                    onchange={(e) => patchFrame({ night_dim_kind: 'fixed', night_start: Number((e.currentTarget as HTMLSelectElement).value) })}
+                  >
+                    {#each HOURS as h}
+                      <option value={h.value}>{h.label}</option>
+                    {/each}
+                  </select>
+                {/if}
+              </div>
+
+              <div class="night-rule-row">
+                <span class="rule-lbl">Wake</span>
                 <select
                   class="hour-sel"
-                  aria-label="Sunrise offset"
-                  value={editingFrame.sunrise_offset_min ?? 0}
-                  onchange={(e) => patchFrame({ night_mode: 'sun', sunrise_offset_min: Number((e.currentTarget as HTMLSelectElement).value) })}
+                  aria-label="Wake trigger"
+                  value={curWakeKind}
+                  onchange={(e) => setNightWakeKind((e.currentTarget as HTMLSelectElement).value as 'sun' | 'fixed')}
                 >
-                  {#each SUN_OFFSETS as o}
-                    <option value={o.value}>{o.label}</option>
-                  {/each}
+                  <option value="sun">Sunrise</option>
+                  <option value="fixed">Fixed time</option>
                 </select>
-              </label>
-            </div>
-          {:else if curNightMode === 'custom'}
-            <div class="sun-offsets">
-              <select
-                class="hour-sel"
-                aria-label="Night mode start hour"
-                value={editingFrame.night_start}
-                onchange={(e) => patchFrame({ night_mode: 'custom', night_start: Number((e.currentTarget as HTMLSelectElement).value) })}
-              >
-                {#each HOURS as h}
-                  <option value={h.value}>{h.label}</option>
-                {/each}
-              </select>
-              <span class="to-lbl">to</span>
-              <select
-                class="hour-sel"
-                aria-label="Night mode end hour"
-                value={editingFrame.night_end}
-                onchange={(e) => patchFrame({ night_mode: 'custom', night_end: Number((e.currentTarget as HTMLSelectElement).value) })}
-              >
-                {#each HOURS as h}
-                  <option value={h.value}>{h.label}</option>
-                {/each}
-              </select>
+                {#if curWakeKind === 'sun'}
+                  <select
+                    class="hour-sel"
+                    aria-label="Sunrise offset"
+                    value={editingFrame.sunrise_offset_min ?? 0}
+                    onchange={(e) => patchFrame({ night_mode: 'sun', night_wake_kind: 'sun', sunrise_offset_min: Number((e.currentTarget as HTMLSelectElement).value) })}
+                  >
+                    {#each SUN_OFFSETS as o}
+                      <option value={o.value}>{o.label}</option>
+                    {/each}
+                  </select>
+                  <label class="off-item">
+                    <span>not before</span>
+                    <select
+                      class="hour-sel"
+                      aria-label="Never wake before"
+                      value={editingFrame.night_wake_not_before ?? ''}
+                      onchange={(e) => patchFrame({ night_wake_not_before: (e.currentTarget as HTMLSelectElement).value })}
+                    >
+                      {#each WAKE_BOUND_OPTIONS as o}
+                        <option value={o.value}>{o.label}</option>
+                      {/each}
+                    </select>
+                  </label>
+                  <label class="off-item">
+                    <span>not after</span>
+                    <select
+                      class="hour-sel"
+                      aria-label="Never wake after"
+                      value={editingFrame.night_wake_not_after ?? ''}
+                      onchange={(e) => patchFrame({ night_wake_not_after: (e.currentTarget as HTMLSelectElement).value })}
+                    >
+                      {#each WAKE_BOUND_OPTIONS as o}
+                        <option value={o.value}>{o.label}</option>
+                      {/each}
+                    </select>
+                  </label>
+                {:else}
+                  <select
+                    class="hour-sel"
+                    aria-label="Fixed wake hour"
+                    value={editingFrame.night_end}
+                    onchange={(e) => patchFrame({ night_wake_kind: 'fixed', night_end: Number((e.currentTarget as HTMLSelectElement).value) })}
+                  >
+                    {#each HOURS as h}
+                      <option value={h.value}>{h.label}</option>
+                    {/each}
+                  </select>
+                {/if}
+              </div>
             </div>
           {/if}
         </div>
@@ -2214,7 +2484,6 @@
         {/if}
       </div>
     </div>
-    {/if}
 
     {#if editingFrame.device_type !== 'eink' || editingFrame.id !== 'default'}
     <div class="card">
@@ -2293,39 +2562,100 @@
             </div>
 
             {#if editingFrame.device_type === 'eink'}
+              {@const allCustomSlides = (editingFrame.layout?.slides ?? []).filter((s) => (!s.kind || s.kind === 'custom') && s.tiles.length > 0)}
+              {@const enabledCustomSlides = allCustomSlides.filter((s) => !s.disabled)}
+              {@const einkSlides = enabledCustomSlides.length > 0 ? enabledCustomSlides : allCustomSlides}
+              {#if einkSlides.length > 1}
+                <div class="preview-tabs">
+                  {#each einkSlides as sl, idx (`${sl.id}-${idx}`)}
+                    <button
+                      type="button"
+                      class="preview-tab"
+                      class:active={einkPreviewSlideIdx % einkSlides.length === idx}
+                      onclick={() => {
+                        einkPreviewAuto = false;
+                        einkPreviewSlideIdx = idx;
+                      }}
+                    >
+                      #{idx + 1} {sl.name || `Slide ${idx + 1}`}
+                    </button>
+                  {/each}
+                  <button
+                    type="button"
+                    class="preview-tab"
+                    class:active={einkPreviewAuto}
+                    onclick={() => (einkPreviewAuto = !einkPreviewAuto)}
+                  >
+                    {einkPreviewAuto ? '⏸ Pause' : '▶ Play Reel'}
+                  </button>
+                </div>
+              {/if}
               <div class="preview-bezel eink-bezel">
                 <img
                   class="preview-eink-img"
-                  src={einkPreviewUrl(editingFrame)}
+                  src={einkPreviewUrl(editingFrame, einkSlides.length > 1 ? einkPreviewSlideIdx % einkSlides.length : undefined)}
                   alt={`E-Ink snapshot preview for ${editingFrame.name}`}
                 />
               </div>
               <div class="preview-foot">
                 <span>
                   {frameSummary(editingFrame)}
+                  {#if editingFrame.eink_battery_v}
+                    · 🔋 {editingFrame.eink_battery_v.toFixed(2)}V
+                  {/if}
+                  {#if editingFrame.eink_rssi}
+                    · 📶 {editingFrame.eink_rssi} dBm
+                  {/if}
+                  {#if editingFrame.eink_fw}
+                    · fw {editingFrame.eink_fw}
+                  {/if}
                   {#if editingFrame.last_poll_at}
-                    · Last polled {new Date(editingFrame.last_poll_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+                    · Polled {new Date(editingFrame.last_poll_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
                   {:else}
                     · Waiting for first device pull
                   {/if}
                 </span>
               </div>
             {:else}
-            <div class="preview-tabs">
-              {#each DISPLAY_VIEWS as dv}
-                <button
-                  type="button"
-                  class="preview-tab"
-                  class:active={previewView === dv.id}
-                  onclick={() => {
-                    followLivePreview = false;
-                    previewView = dv.id;
-                  }}
-                >
-                  {dv.label}
-                </button>
-              {/each}
-            </div>
+            {@const effectiveLayout = linkedSource?.layout ?? editingFrame.layout}
+            {@const allLiveSlides = effectiveLayout?.slides?.length ? effectiveLayout.slides : (effectiveLayout?.tiles?.length ? [{ id: 's1', kind: 'custom' as const, name: 'Slide 1', duration_sec: 30, framed_mat: effectiveLayout.framed_mat, overlay: effectiveLayout.overlay, tiles: effectiveLayout.tiles }] : [])}
+            {@const enabledLiveSlides = allLiveSlides.filter((s) => !s.disabled)}
+            {@const liveReelSlides = enabledLiveSlides.length > 0 ? enabledLiveSlides : allLiveSlides}
+            {#if liveReelSlides.length > 0}
+              <div class="preview-tabs">
+                {#each liveReelSlides as sl, idx (`${sl.id}-${idx}`)}
+                  <button
+                    type="button"
+                    class="preview-tab"
+                    class:active={livePreviewSlideIdx % liveReelSlides.length === idx}
+                    onclick={() => {
+                      followLivePreview = false;
+                      previewView = 'gallery';
+                      livePreviewSlideIdx = idx;
+                      postPreview({ type: 'perchframe_preview_view', view: 'gallery', slide: idx });
+                    }}
+                  >
+                    #{idx + 1} {sl.name || `Slide ${idx + 1}`}
+                  </button>
+                {/each}
+              </div>
+            {:else}
+              <div class="preview-tabs">
+                {#each DISPLAY_VIEWS as dv}
+                  <button
+                    type="button"
+                    class="preview-tab"
+                    class:active={previewView === dv.id}
+                    onclick={() => {
+                      followLivePreview = false;
+                      previewView = dv.id;
+                    }}
+                  >
+                    {dv.label}
+                  </button>
+                {/each}
+              </div>
+            {/if}
 
             <div class="preview-bezel">
               <div class="preview-stage" bind:clientWidth={previewStageW}>
@@ -2337,10 +2667,14 @@
                   style:transform={`scale(${Math.max(0.15, previewStageW / 1280)})`}
                   onload={() => {
                     const cur = editingFrame.current;
-                    const v = followLivePreview && cur && (cur.view === 'gallery' || cur.view === 'shadowbox' || cur.view === 'journal' || cur.view === 'species')
-                      ? cur.view
-                      : previewView;
-                    postPreview({ type: 'perchframe_preview_view', view: v, bird: followLivePreview ? cur?.bird : undefined });
+                    if (liveReelSlides.length > 0) {
+                      postPreview({ type: 'perchframe_preview_view', view: 'gallery', slide: livePreviewSlideIdx % liveReelSlides.length });
+                    } else {
+                      const v = followLivePreview && cur && (cur.view === 'gallery' || cur.view === 'shadowbox' || cur.view === 'journal' || cur.view === 'species')
+                        ? cur.view
+                        : previewView;
+                      postPreview({ type: 'perchframe_preview_view', view: v, bird: followLivePreview ? cur?.bird : undefined });
+                    }
                     postPreview({ type: 'perchframe_preview_update', frame: $state.snapshot(editingFrame) });
                   }}
                 ></iframe>
@@ -2820,8 +3154,8 @@
         </div>
       </div>
     {/if}
+    {/if}
   </div>
-  {/if}
 </section>
 
 <style>
@@ -2903,14 +3237,14 @@
 
   .yard-tabs button.active {
     background: var(--accent);
-    color: #fff;
+    color: var(--accent-ink);
   }
 
   .tab-count {
     font-size: 11px;
     padding: 1px 6px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.16);
+    background: rgba(0, 0, 0, 0.16);
   }
 
   .yard-tabs button:not(.active) .tab-count {
@@ -3014,17 +3348,35 @@
     gap: 8px;
   }
 
-  .sun-offsets {
+  .night-rules {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+
+  .night-rule-row {
     display: flex;
     align-items: center;
-    gap: 14px;
+    gap: 10px;
     flex-wrap: wrap;
+  }
+
+  .rule-lbl {
+    width: 42px;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text);
+    flex-shrink: 0;
   }
 
   .off-item {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
     font-size: 12px;
     font-weight: 600;
     color: var(--muted);

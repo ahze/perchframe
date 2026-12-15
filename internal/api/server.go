@@ -24,6 +24,7 @@ import (
 	"github.com/ahze/perchframe/internal/notify"
 	"github.com/ahze/perchframe/internal/wallpanel"
 	"github.com/ahze/perchframe/internal/weather"
+	"github.com/ahze/perchframe/internal/widgets"
 )
 
 // Server wires BirdNET-Go, media cache, weather, WallPanel, SSE fan-out, and embedded UI.
@@ -37,6 +38,7 @@ type Server struct {
 	frigate      *frigate.Client
 	notifier     *notify.Dispatcher
 	auth         *auth.Manager
+	widgets      *widgets.Store
 	uiFS         fs.FS
 	uiVersion    string
 	settingsPath string
@@ -47,6 +49,8 @@ type Server struct {
 	frames        map[string]FrameProfile
 	frameNow      map[string]FrameNow
 	einkLastPoll  map[string]time.Time
+	einkSlideIdx  map[string]int
+	einkSlideAt   map[string]time.Time
 	location      birdnet.Location
 	lifeListCount map[string]int // lower common_name -> all-time count
 	lifeListReady bool
@@ -79,6 +83,7 @@ func NewServer(cfg config.Config, bn *birdnet.Client, ms *media.Store, wc *weath
 		frigate:       frigate.NewClient(),
 		notifier:      notify.NewDispatcher(),
 		auth:          auth.NewManager(cfg.DataDir, cfg.EditPIN),
+		widgets:       widgets.NewStore(cfg.DataDir),
 		uiFS:          uiFS,
 		uiVersion:     uiVer,
 		settingsPath:  filepath.Join(cfg.DataDir, "settings.json"),
@@ -86,6 +91,8 @@ func NewServer(cfg config.Config, bn *birdnet.Client, ms *media.Store, wc *weath
 		frames:        make(map[string]FrameProfile),
 		frameNow:      make(map[string]FrameNow),
 		einkLastPoll:  make(map[string]time.Time),
+		einkSlideIdx:  make(map[string]int),
+		einkSlideAt:   make(map[string]time.Time),
 		lifeListCount: make(map[string]int),
 		lastNightMode: make(map[string]bool),
 		clients:       make(map[*sseClient]struct{}),
@@ -199,7 +206,6 @@ func (s *Server) nightLoop(ctx context.Context) {
 func (s *Server) applyWallPanelBrightness(ctx context.Context) {
 	s.mu.RLock()
 	loc := s.location
-	hour := s.nowInLocation(loc).Hour()
 	framesCopy := make([]FrameProfile, 0, len(s.frames))
 	for _, fp := range s.frames {
 		if fp.WallPanelURL != "" {
@@ -218,25 +224,13 @@ func (s *Server) applyWallPanelBrightness(ctx context.Context) {
 	var updates []target
 	s.mu.RLock()
 	for _, fp := range framesCopy {
-		var isNight bool
-		switch fp.NightMode {
-		case "off":
-			isNight = false
-		case "sun":
-			if !fetchedSun && (loc.Latitude != 0 || loc.Longitude != 0) {
-				s.mu.RUnlock()
-				sunWeather = s.weather.Get(ctx, loc.Latitude, loc.Longitude)
-				fetchedSun = true
-				s.mu.RLock()
-			}
-			if sunWeather.Available {
-				isNight = isNightBySun(s.nowInLocation(loc), sunWeather, fp.SunsetOffsetMin, fp.SunriseOffsetMin)
-			} else {
-				isNight = inNightWindow(hour, 21, 6)
-			}
-		default:
-			isNight = inNightWindow(hour, fp.NightStart, fp.NightEnd)
+		if frameUsesSun(fp) && !fetchedSun && (loc.Latitude != 0 || loc.Longitude != 0) {
+			s.mu.RUnlock()
+			sunWeather = s.weather.Get(ctx, loc.Latitude, loc.Longitude)
+			fetchedSun = true
+			s.mu.RLock()
 		}
+		isNight := isFrameNightNow(s.nowInLocation(loc), fp, sunWeather)
 		if prev, ok := s.lastNightMode[fp.ID]; ok && prev == isNight {
 			continue
 		}
@@ -338,8 +332,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/export/ebird.csv", s.handleExportEBird)
 	mux.HandleFunc("/api/render.png", s.handleRenderPNG)
 	mux.HandleFunc("/api/render.bmp", s.handleRenderPNG)
+	mux.HandleFunc("/api/render/preview", s.handleRenderPreview)
 	mux.HandleFunc("/api/setup", s.handleTRMNLSetup)
 	mux.HandleFunc("/api/display", s.handleTRMNLDisplay)
+	mux.HandleFunc("/api/widgets", s.handleWidgets)
+	mux.HandleFunc("/api/widgets/install", s.handleWidgetInstall)
+	mux.HandleFunc("/api/widgets/", s.handleWidgetByID)
 	mux.HandleFunc("/api/summary", s.handleSummary)
 	mux.HandleFunc("/api/ingest", s.handleIngest)
 	mux.HandleFunc("/api/ingest/snapshot/", s.handleIngestSnapshot)

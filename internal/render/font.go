@@ -59,11 +59,27 @@ var font5x7 = map[rune][7]uint8{
 	'Z':  {0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F},
 }
 
+func normalizeBitmapText(s string) string {
+	r := strings.NewReplacer(
+		"\u2014", "-",
+		"\u2013", "-",
+		"\u00b7", "-",
+		"\u2022", "-",
+		"\u00b0", "",
+		"\u00d7", "X",
+		"\u2019", "'",
+		"\u2018", "'",
+		"\u201c", "\"",
+		"\u201d", "\"",
+	)
+	return strings.ToUpper(r.Replace(s))
+}
+
 func measureText(s string, scale int) int {
 	if s == "" || scale <= 0 {
 		return 0
 	}
-	runes := []rune(strings.ToUpper(s))
+	runes := []rune(normalizeBitmapText(s))
 	return len(runes)*6*scale - scale
 }
 
@@ -73,7 +89,7 @@ func drawText(img *image.RGBA, x, y int, s string, scale int, c color.RGBA, maxX
 	}
 	b := img.Bounds()
 	cx := x
-	for _, r := range strings.ToUpper(s) {
+	for _, r := range normalizeBitmapText(s) {
 		if cx+5*scale > maxX {
 			break
 		}

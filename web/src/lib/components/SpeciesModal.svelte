@@ -54,12 +54,104 @@
   let pushTimer: ReturnType<typeof setTimeout> | null = null;
   let ignoreConfirm = $state(false);
   let ignoreBusy = $state(false);
+  let shareBusy = $state(false);
   let facts = $state<SpeciesFacts | null>(null);
 
-  let otherFrames = $derived(frames.filter((f) => f.id !== currentFrameId));
+  let otherFrames = $derived(frames.filter((f) => f.id !== currentFrameId && f.device_type !== 'eink'));
   let targetFrame = $derived(
     otherFrames.find((f) => f.online) ?? otherFrames[0] ?? null
   );
+
+  async function sharePostcard() {
+    if (!species || shareBusy) return;
+    shareBusy = true;
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = 1080;
+      canvas.height = 1350;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      // Archival Museum Paper backdrop & double mat frame
+      ctx.fillStyle = '#F4EFE4';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.strokeStyle = '#C9BFA9';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(42, 42, canvas.width - 84, canvas.height - 84);
+      ctx.strokeStyle = 'rgba(27, 38, 31, 0.18)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(58, 58, canvas.width - 116, canvas.height - 116);
+
+      // Header stamp
+      ctx.fillStyle = '#5D6B62';
+      ctx.font = '700 22px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      const todayLabel = new Date().toLocaleDateString([], { month: 'long', day: 'numeric', year: 'numeric' }).toUpperCase();
+      ctx.fillText(`BACKYARD VISITOR · ${todayLabel}`, canvas.width / 2, 118);
+
+      // Bird image
+      await new Promise<void>((resolve) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => {
+          const maxW = 780;
+          const maxH = 720;
+          const ratio = Math.min(maxW / img.width, maxH / img.height);
+          const w = img.width * ratio;
+          const h = img.height * ratio;
+          ctx.drawImage(img, (canvas.width - w) / 2, 165 + (maxH - h) / 2, w, h);
+          resolve();
+        };
+        img.onerror = () => resolve();
+        img.src = species.photo_url;
+      });
+
+      // Species typography
+      ctx.fillStyle = '#1B261F';
+      ctx.font = '700 66px Georgia, serif';
+      ctx.fillText(species.common_name, canvas.width / 2, 990);
+      ctx.fillStyle = '#5D6B62';
+      ctx.font = 'italic 34px Georgia, serif';
+      ctx.fillText(species.scientific_name || '', canvas.width / 2, 1044);
+
+      // Stats pill line
+      ctx.fillStyle = '#1F6B48';
+      ctx.font = '700 28px system-ui, sans-serif';
+      const visitText = `${species.count} ${species.count === 1 ? 'visit' : 'visits'} recorded`;
+      ctx.fillText(visitText, canvas.width / 2, 1120);
+
+      if (facts?.note) {
+        ctx.fillStyle = '#4B5950';
+        ctx.font = '400 24px Georgia, serif';
+        const note = facts.note.length > 86 ? facts.note.slice(0, 83) + '...' : facts.note;
+        ctx.fillText(note, canvas.width / 2, 1185);
+      }
+
+      ctx.fillStyle = '#8B948D';
+      ctx.font = '700 20px system-ui, sans-serif';
+      ctx.fillText('PERCHFRAME', canvas.width / 2, 1264);
+
+      const blob: Blob | null = await new Promise((res) => canvas.toBlob(res, 'image/png'));
+      if (!blob) return;
+      const slug = species.common_name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      const file = new File([blob], `perchframe-${slug}.png`, { type: 'image/png' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ title: species.common_name, text: `Heard ${species.common_name} in the backyard!`, files: [file] });
+      } else {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `perchframe-${slug}.png`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        setStatus('Postcard saved!', false);
+      }
+    } catch {
+      // User cancelled share sheet or canvas failed
+    } finally {
+      shareBusy = false;
+    }
+  }
 
   let lastSpeciesKey = '';
   $effect(() => {
@@ -251,6 +343,9 @@
           {/if}
           <span class="meta-tag emerald">{species.count} {species.count === 1 ? 'visit' : 'visits'}</span>
           <span class="meta-tag surface">Peak {species.max_confidence}%</span>
+          <button type="button" class="action-btn push-frame-btn" disabled={shareBusy} onclick={sharePostcard}>
+            {shareBusy ? 'Creating...' : '✉ Share Postcard'}
+          </button>
           {#if otherFrames.length === 1 && targetFrame}
             <button type="button" class="action-btn push-frame-btn" onclick={() => showOnFrame(targetFrame.id)}>
               {pushLabel || `Show on ${targetFrame.name}`}

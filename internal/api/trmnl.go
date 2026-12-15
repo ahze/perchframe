@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/ahze/perchframe/internal/media"
+	"github.com/ahze/perchframe/internal/weather"
 )
 
 // trmnlFrameID derives a stable PerchFrame frame ID and friendly ID from TRMNL's MAC ID header.
@@ -161,21 +162,64 @@ func (s *Server) handleTRMNLDisplay(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.recordEInkPoll(fp.ID, latestBird, string(fp.MediaStyle))
+	battV, _ := strconv.ParseFloat(strings.TrimSpace(r.Header.Get("Battery-Voltage")), 64)
+	rssi, _ := strconv.Atoi(strings.TrimSpace(r.Header.Get("RSSI")))
+	fw := strings.TrimSpace(r.Header.Get("FW-Version"))
+	s.recordEInkTelemetry(fp.ID, battV, rssi, fw)
+
+	refreshRate := fp.EInkRefreshSec
+	if refreshRate < 60 || refreshRate > 86400 {
+		refreshRate = 900
+	}
+	if fp.NightMode != "off" {
+		s.mu.RLock()
+		loc := s.location
+		s.mu.RUnlock()
+		var sunW weather.Info
+		if frameUsesSun(fp) && (loc.Latitude != 0 || loc.Longitude != 0) {
+			sunW = s.weather.Get(r.Context(), loc.Latitude, loc.Longitude)
+		}
+		if isFrameNightNow(s.nowInLocation(loc), fp, sunW) {
+			if refreshRate < 3600 {
+				refreshRate = 3600
+			}
+		}
+	}
 
 	ext := "bmp"
 	if fp.EInkFormat == "png" {
 		ext = "png"
 	}
-	sig := fmt.Sprintf("%s|%dx%d|%s|%s|%s|%s", latestKey, fp.EInkWidth, fp.EInkHeight, fp.Theme, fp.EInkDither, ext, media.CacheRevision())
+	slideIdx := 0
+	layoutPart := ""
+	slideParam := ""
+	if fp.Layout != nil {
+		slides := fp.Layout.EffectiveGridSlides()
+		if len(slides) > 0 {
+			if len(slides) > 1 {
+				slideIdx = s.nextEInkSlide(fp.ID, len(slides), true)
+			}
+			activeSlide := fp.Layout.GridSlideLayout(slideIdx)
+			layoutPart = fmt.Sprintf("|s%d|%s", slideIdx, activeSlide.LayoutSig())
+			if activeSlide.HasClockTile() {
+				s.mu.RLock()
+				loc := s.location
+				s.mu.RUnlock()
+				layoutPart += "|" + s.nowInLocation(loc).Format("15:04")
+			}
+			slideParam = fmt.Sprintf("&slide=%d", slideIdx)
+		}
+	}
+	sig := fmt.Sprintf("%s|%dx%d|%s|%s|%s|%s%s", latestKey, fp.EInkWidth, fp.EInkHeight, fp.Theme, fp.EInkDither, ext, media.CacheRevision(), layoutPart)
 	sum := sha256.Sum256([]byte(sig))
 	ver := hex.EncodeToString(sum[:6])
 
-	imgURL := fmt.Sprintf("%s/api/render.%s?frame=%s&v=%s", requestBaseURL(r), ext, fp.ID, ver)
+	imgURL := fmt.Sprintf("%s/api/render.%s?frame=%s%s&v=%s", requestBaseURL(r), ext, fp.ID, slideParam, ver)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":           0,
 		"image_url":        imgURL,
 		"filename":         fmt.Sprintf("perchframe-%s.%s", ver, ext),
-		"refresh_rate":     900,
+		"refresh_rate":     refreshRate,
 		"reset_firmware":   false,
 		"update_firmware":  false,
 		"special_function": "none",
