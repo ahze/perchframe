@@ -736,11 +736,9 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 	}
 	format = render.NormalizeFormat(format)
 
-	paperTheme := frame.Theme == "paper"
-	if th := r.URL.Query().Get("theme"); th == "paper" {
-		paperTheme = true
-	} else if th == "dark" {
-		paperTheme = false
+	paperTheme := isLightTheme(frame.Theme)
+	if th := strings.TrimSpace(r.URL.Query().Get("theme")); th != "" {
+		paperTheme = isLightTheme(th)
 	}
 
 	s.mu.RLock()
@@ -931,6 +929,18 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(order) == 0 {
 		order = []media.Style{media.StylePaperBIRB, media.StyleIllustrated, media.StylePhoto}
+	}
+	if activeGridLayout != nil && strings.TrimSpace(activeGridLayout.MediaStyle) != "" {
+		slideStyle := media.Style(strings.ToLower(strings.TrimSpace(activeGridLayout.MediaStyle)))
+		if slideStyle != media.StyleClassic {
+			pinned := []media.Style{slideStyle}
+			for _, st := range order {
+				if st != slideStyle {
+					pinned = append(pinned, st)
+				}
+			}
+			order = pinned
+		}
 	}
 
 	if activeGridLayout != nil && len(activeGridLayout.Tiles) > 0 {
@@ -1189,7 +1199,7 @@ func (s *Server) handleRenderPreview(w http.ResponseWriter, r *http.Request) {
 	if height < 200 || height > 2400 {
 		height = 480
 	}
-	paperTheme := strings.EqualFold(req.Theme, "paper")
+	paperTheme := isLightTheme(req.Theme)
 	dither := req.Dither
 	if dither == "" {
 		dither = "none"
@@ -1257,6 +1267,18 @@ func (s *Server) handleRenderPreview(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(order) == 0 {
 		order = []media.Style{media.StylePaperBIRB, media.StyleIllustrated, media.StylePhoto}
+	}
+	if activeSlide != nil && strings.TrimSpace(activeSlide.MediaStyle) != "" {
+		slideStyle := media.Style(strings.ToLower(strings.TrimSpace(activeSlide.MediaStyle)))
+		if slideStyle != media.StyleClassic {
+			pinned := []media.Style{slideStyle}
+			for _, st := range order {
+				if st != slideStyle {
+					pinned = append(pinned, st)
+				}
+			}
+			order = pinned
+		}
 	}
 
 	gridBirds := make([]render.GridBird, 0, len(uniqueDets))

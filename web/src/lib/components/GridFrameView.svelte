@@ -1,10 +1,11 @@
 <script lang="ts">
-  import type { FrameLayout, FrameSlide, GridTile, RangeMode, SpeciesFacts, SpeciesSummary, StateResponse, TileSurface } from '../types';
+  import type { FrameLayout, FrameSlide, GridTile, MediaStyle, RangeMode, SpeciesFacts, SpeciesSummary, StateResponse, TileSurface } from '../types';
   import PaperBird from './PaperBird.svelte';
   import ShadowboxView from '../../views/ShadowboxView.svelte';
   import JournalView from '../../views/JournalView.svelte';
   import SpeciesView from '../../views/SpeciesView.svelte';
   import { fetchSpeciesFacts, weatherGlyph } from '../api';
+  import { photoUrlForStyle, resolveViewArtwork } from '../sky';
 
   interface Props {
     state: StateResponse;
@@ -63,11 +64,18 @@
       : `${slideIdx % slideCount}:${activeSlide?.id ?? ''}:${Math.max(5, activeSlide?.duration_sec || 30)}:${slideCount}:${reelOrder}`
   );
 
+  let singleSlideTick = $state(0);
+
   $effect(() => {
     const key = activeSlideKey;
     if (key === 'single') {
       slideIdx = 0;
-      return;
+      if (forcedSlideIdx !== null) return;
+      const sec = Math.max(12, activeSlide?.duration_sec || data.frame.rotate_sec || 30);
+      const iv = setInterval(() => {
+        singleSlideTick += 1;
+      }, sec * 1000);
+      return () => clearInterval(iv);
     }
     const parts = key.split(':');
     const cur = Number(parts[0]) || 0;
@@ -106,14 +114,6 @@
     return out;
   });
 
-  $effect(() => {
-    const first = uniqueBirds[0];
-    if (!first) return;
-    fetchSpeciesFacts(first.common_name, first.scientific_name)
-      .then((f) => (topFacts = f))
-      .catch(() => {});
-  });
-
   let heroSlots = $derived.by(() => {
     const heroes = (activeSlide?.tiles ?? [])
       .filter((t) => t.type === 'bird_hero')
@@ -123,24 +123,87 @@
     return m;
   });
 
+  let randomHeroIdx = $state(0);
+  let lastHeroRollKey = '';
+  $effect(() => {
+    const n = uniqueBirds.length;
+    const rollKey = `${activeSlideKey}|${activeSlide?.id ?? ''}|${forcedSlideIdx ?? ''}|${singleSlideTick}|${n}`;
+    if (rollKey !== lastHeroRollKey) {
+      lastHeroRollKey = rollKey;
+      if (n <= 1) {
+        randomHeroIdx = 0;
+      } else {
+        let next = Math.floor(Math.random() * n);
+        if (next === randomHeroIdx) {
+          next = (next + 1 + Math.floor(Math.random() * (n - 1))) % n;
+        }
+        randomHeroIdx = next;
+      }
+    }
+  });
+
+  let singleHeroBird = $derived(
+    uniqueBirds.length > 0 ? uniqueBirds[randomHeroIdx % uniqueBirds.length] : null
+  );
+
+  $effect(() => {
+    const target = heroSlots.size === 1 ? singleHeroBird : uniqueBirds[0];
+    if (!target) return;
+    fetchSpeciesFacts(target.common_name, target.scientific_name)
+      .then((f) => (topFacts = f))
+      .catch(() => {});
+  });
+
   let sortedTiles = $derived([...(activeSlide?.tiles ?? [])].sort((a, b) => (a.z ?? 1) - (b.z ?? 1)));
-  let activeStyle = $derived(data.active_media_style ?? data.frame.media_style);
+  let resolvedArt = $derived(resolveViewArtwork(data, 'gallery'));
+  let randomStyle = $state<MediaStyle | null>(null);
+  let lastArtRollKey = '';
+  $effect(() => {
+    const mode = resolvedArt.mode;
+    const pool = resolvedArt.packs;
+    const rollKey = `${activeSlideKey}|${activeSlide?.id ?? ''}|${forcedSlideIdx ?? ''}|${singleSlideTick}|${singleHeroBird?.common_name ?? ''}|${mode}|${pool.join(',')}`;
+    if (rollKey !== lastArtRollKey) {
+      lastArtRollKey = rollKey;
+      if (mode === 'random' && pool.length > 0) {
+        const candidates = pool.length > 1 && randomStyle ? pool.filter((s) => s !== randomStyle) : pool;
+        randomStyle = candidates[Math.floor(Math.random() * candidates.length)];
+      } else {
+        randomStyle = null;
+      }
+    }
+  });
+  let activeStyle = $derived(
+    activeSlide?.media_style
+      ? activeSlide.media_style
+      : resolvedArt.mode === 'random' && randomStyle && resolvedArt.packs.includes(randomStyle)
+        ? randomStyle
+        : resolvedArt.primary
+  );
   let maxHour = $derived(Math.max(1, ...(data.hourly ?? [1])));
 
   function pickBird(t: GridTile): SpeciesSummary | null {
     if (uniqueBirds.length === 0) return null;
     const rawSlot = String(t.config?.slot ?? 'auto');
+    if (rawSlot === 'auto' && heroSlots.size === 1) {
+      return singleHeroBird;
+    }
     let idx = heroSlots.get(t.id) ?? 0;
     if (rawSlot !== 'auto') {
       const n = Number(rawSlot);
       if (Number.isFinite(n) && n >= 1) idx = n - 1;
     }
-    return uniqueBirds[idx % uniqueBirds.length] ?? uniqueBirds[0];
+    if (idx < 0 || idx >= uniqueBirds.length) return null;
+    return uniqueBirds[idx];
   }
 
   function stripBirds(t: GridTile): SpeciesSummary[] {
     const count = cfgInt(t, 'count', 4);
     const rawStart = String(t.config?.start_at ?? 'auto').trim().toLowerCase();
+    if ((rawStart === '' || rawStart === 'auto') && heroSlots.size === 1 && singleHeroBird) {
+      return uniqueBirds
+        .filter((b) => b.common_name.toLowerCase() !== singleHeroBird.common_name.toLowerCase())
+        .slice(0, count);
+    }
     let startIdx = heroSlots.size;
     if (rawStart !== '' && rawStart !== 'auto') {
       const n = Number(rawStart);
@@ -287,11 +350,12 @@
           {#if t.type === 'bird_hero'}
             {@const bird = pickBird(t)}
             {#if bird}
+              {@const birdSrc = photoUrlForStyle(bird.photo_url, activeStyle, resolvedArt.packs)}
               <button type="button" class="hero-btn" onclick={() => onOpenModal(bird)}>
                 <div class="hero-art">
                   {#if activeStyle === 'paperbirb'}
                     <PaperBird
-                      src={bird.photo_url}
+                      src={birdSrc}
                       alt={bird.common_name}
                       speciesName={bird.common_name}
                       propsMode={data.frame.props_mode}
@@ -300,7 +364,7 @@
                       hero
                     />
                   {:else}
-                    <img src={bird.photo_url} alt={bird.common_name} draggable={false} />
+                    <img src={birdSrc} alt={bird.common_name} draggable={false} />
                   {/if}
                 </div>
                 {#if cfgBool(t, 'show_name', true)}
@@ -317,18 +381,19 @@
                   </div>
                 {/if}
               </button>
-            {:else}
+            {:else if uniqueBirds.length === 0 && (heroSlots.get(t.id) ?? 0) === 0}
               <div class="empty-msg">Listening for backyard birds...</div>
             {/if}
           {:else if t.type === 'bird_strip'}
             {#if t.show_header}<div class="kicker">Recent Birds</div>{/if}
             <div class="strip-row">
               {#each stripBirds(t) as b (b.common_name)}
+                {@const stripSrc = photoUrlForStyle(b.photo_url, activeStyle, resolvedArt.packs)}
                 <button type="button" class="strip-item" onclick={() => onOpenModal(b)}>
                   <div class="strip-art">
                     {#if activeStyle === 'paperbirb'}
                       <PaperBird
-                        src={b.photo_url}
+                        src={stripSrc}
                         alt={b.common_name}
                         speciesName={b.common_name}
                         propsMode={data.frame.props_mode}
@@ -337,7 +402,7 @@
                         compact
                       />
                     {:else}
-                      <img src={b.photo_url} alt={b.common_name} draggable={false} />
+                      <img src={stripSrc} alt={b.common_name} draggable={false} />
                     {/if}
                   </div>
                   <div class="strip-name">{b.common_name}</div>
@@ -365,7 +430,7 @@
               <div class="sub">Weather unavailable</div>
             {/if}
           {:else if t.type === 'field_guide'}
-            {@const fgBird = uniqueBirds[0] ?? null}
+            {@const fgBird = heroSlots.size === 1 ? singleHeroBird : (uniqueBirds[0] ?? null)}
             {#if t.show_header}<div class="kicker">Field Guide</div>{/if}
             {#if fgBird}
               <div class="fg-wrap">

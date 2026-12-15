@@ -29,6 +29,15 @@
   let isPaperTree = $derived(activeStyle === 'paperbirb');
   let treeViewW = $state(0);
   let treeViewH = $state(0);
+  let knotEl = $state<SVGGElement | null>(null);
+  let squirrelHidden = $state(false);
+  let squirrelPeekTimer: ReturnType<typeof setTimeout> | null = null;
+  let acornState = $state<'ground' | 'held' | 'munching'>('ground');
+  let acornX = $state(0);
+  let acornY = $state(0);
+  let acornNearKnot = $state(false);
+  let acornPickedAt = 0;
+  let acornRespawnTimer: ReturnType<typeof setTimeout> | null = null;
   let tierCount = $derived(Math.max(2, Math.ceil(data.species.length / 4)));
   let baseTreeH = $derived(Math.max(800, 320 + tierCount * TIER_STEP + 140));
   let stageWidthPx = $derived.by(() => {
@@ -176,13 +185,121 @@
   onDestroy(() => {
     if (pageTimer) clearInterval(pageTimer);
     if (rafId !== null) cancelAnimationFrame(rafId);
+    if (squirrelPeekTimer) clearTimeout(squirrelPeekTimer);
+    if (acornRespawnTimer) clearTimeout(acornRespawnTimer);
   });
+
+  function distToKnot(clientX: number, clientY: number): { dist: number; radius: number } | null {
+    if (!knotEl) return null;
+    const r = knotEl.getBoundingClientRect();
+    if (r.width === 0 && r.height === 0) return null;
+    const cx = r.left + r.width / 2;
+    const cy = r.top + r.height / 2;
+    return {
+      dist: Math.hypot(clientX - cx, clientY - cy),
+      radius: Math.max(95, r.width * 2.6)
+    };
+  }
+
+  function feedSquirrel() {
+    acornState = 'munching';
+    acornNearKnot = false;
+    squirrelHidden = false;
+    if (squirrelPeekTimer) {
+      clearTimeout(squirrelPeekTimer);
+      squirrelPeekTimer = null;
+    }
+    if (acornRespawnTimer) clearTimeout(acornRespawnTimer);
+    // Munch happily, then duck inside to stash it, then pop back out with a fresh acorn on the ground
+    acornRespawnTimer = setTimeout(() => {
+      squirrelHidden = true;
+      acornRespawnTimer = setTimeout(() => {
+        squirrelHidden = false;
+        acornState = 'ground';
+        acornRespawnTimer = null;
+      }, 1500);
+    }, 1800);
+  }
+
+  function pickUpAcorn(e: PointerEvent) {
+    if (acornState !== 'ground') return;
+    e.stopPropagation();
+    acornState = 'held';
+    acornX = e.clientX;
+    acornY = e.clientY;
+    acornPickedAt = Date.now();
+    squirrelHidden = false;
+    if (squirrelPeekTimer) {
+      clearTimeout(squirrelPeekTimer);
+      squirrelPeekTimer = null;
+    }
+    const d = distToKnot(e.clientX, e.clientY);
+    acornNearKnot = Boolean(d && d.dist <= d.radius * 1.35);
+  }
+
+  function handleTreePointerMove(e: PointerEvent) {
+    if (acornState === 'held') {
+      acornX = e.clientX;
+      acornY = e.clientY;
+      const d = distToKnot(e.clientX, e.clientY);
+      acornNearKnot = Boolean(d && d.dist <= d.radius * 1.35);
+      return;
+    }
+    if (acornState === 'munching') return;
+    const d = distToKnot(e.clientX, e.clientY);
+    if (!d) return;
+    if (d.dist <= d.radius) {
+      if (squirrelPeekTimer) {
+        clearTimeout(squirrelPeekTimer);
+        squirrelPeekTimer = null;
+      }
+      squirrelHidden = true;
+    } else if (squirrelHidden && !squirrelPeekTimer) {
+      squirrelPeekTimer = setTimeout(() => {
+        squirrelHidden = false;
+        squirrelPeekTimer = null;
+      }, 650);
+    }
+  }
+
+  function handleTreePointerUp(e: PointerEvent) {
+    if (acornState !== 'held') return;
+    const d = distToKnot(e.clientX, e.clientY);
+    if (d && d.dist <= d.radius * 1.25) {
+      feedSquirrel();
+      return;
+    }
+    // If dragged and released away from the hole (not a quick click-to-hold), drop back to ground
+    if (Date.now() - acornPickedAt > 240) {
+      acornState = 'ground';
+      acornNearKnot = false;
+    }
+  }
+
+  function handleTreePointerLeave() {
+    acornNearKnot = false;
+    if (acornState !== 'ground' || !squirrelHidden) return;
+    if (squirrelPeekTimer) clearTimeout(squirrelPeekTimer);
+    squirrelPeekTimer = setTimeout(() => {
+      squirrelHidden = false;
+      squirrelPeekTimer = null;
+    }, 450);
+  }
+
+  function handleWindowKeyDown(e: KeyboardEvent) {
+    if (e.key === 'Escape' && acornState === 'held') {
+      acornState = 'ground';
+      acornNearKnot = false;
+    }
+  }
 
   function paperUrl(sp: SpeciesSummary): string {
     const base = sp.photo_url.replace(/([?&])(style|order)=[^&]*/g, '$1').replace(/[?&]+$/, '').replace(/\?&/, '?');
     return `${base}${base.includes('?') ? '&' : '?'}style=paperbirb`;
   }
 </script>
+
+<svelte:window onkeydown={handleWindowKeyDown} />
 
 <section class={`shadowbox sky-${sky} mode-${activeStyle}`}>
   {#if !isPaperTree}
@@ -228,6 +345,9 @@
       bind:clientWidth={treeViewW}
       bind:clientHeight={treeViewH}
       onpointerdown={markTreeTouch}
+      onpointermove={handleTreePointerMove}
+      onpointerup={handleTreePointerUp}
+      onpointerleave={handleTreePointerLeave}
       onwheel={markTreeTouch}
       ontouchstart={markTreeTouch}
     >
@@ -260,6 +380,9 @@
             <filter id="sb-tree-drop" x="-10%" y="-5%" width="120%" height="112%">
               <feDropShadow dx="3" dy="7" stdDeviation="5" flood-color="#000" flood-opacity="0.28" />
             </filter>
+            <clipPath id="sb-knot-clip">
+              <path d="M -30 -30 H 30 V 4 A 17 21 0 0 1 -17 4 H -30 Z" />
+            </clipPath>
           </defs>
 
           <!-- Rolling woodland hills anchored at the tree roots -->
@@ -295,12 +418,20 @@
           />
 
           <!-- Cut-paper oak knot hollow with a curious little squirrel peeking out -->
-          <g class="sb-knot" transform="translate(640 438)">
+          <g class="sb-knot" bind:this={knotEl} transform="translate(640 438)">
             <!-- Bark rim & hollow shadow -->
             <ellipse cx="0" cy="4" rx="22" ry="26" class="sb-knot-rim" />
             <ellipse cx="0" cy="4" rx="17" ry="21" class="sb-knot-hole" />
-            <!-- Peeking cut-paper squirrel -->
-            <g class="sb-squirrel">
+            <!-- Peeking cut-paper squirrel (ducks into hollow when pointer nears, begs for acorns!) -->
+            <g clip-path="url(#sb-knot-clip)">
+              <g
+                class="sb-squirrel-wrap"
+                class:hidden={squirrelHidden}
+                class:eager={acornState === 'held'}
+                class:near={acornNearKnot}
+                class:munching={acornState === 'munching'}
+              >
+                <g class="sb-squirrel">
               <!-- Fluffy tail curl peeking behind -->
               <path d="M 10 10 C 26 2, 26 -14, 14 -16 C 9 -17, 7 -11, 11 -6 Z" class="sb-sq-tail" />
               <!-- Perky ears -->
@@ -317,12 +448,42 @@
               <circle cx="-5.7" cy="-3.8" r="0.85" fill="#ffffff" />
               <circle cx="4.3" cy="-3.8" r="0.85" fill="#ffffff" />
               <ellipse cx="0" cy="1.5" rx="2.3" ry="1.6" fill="#2a1d17" />
+              {#if acornState === 'munching'}
+                <!-- Tiny acorn held in paws while munching -->
+                <g transform="translate(0 10) scale(0.75)">
+                  <ellipse cx="0" cy="3" rx="6" ry="7.5" fill="#c68642" />
+                  <path d="M -7 -1 Q 0 -7 7 -1 Q 0 2 -7 -1 Z" fill="#6b4423" />
+                  <path d="M 0 -5 L 1 -8" stroke="#5a381d" stroke-width="2" stroke-linecap="round" />
+                </g>
+              {/if}
               <!-- Tiny paws resting on the knot lip -->
               <ellipse cx="-8" cy="15" rx="4.2" ry="3" class="sb-sq-fur" />
               <ellipse cx="8" cy="15" rx="4.2" ry="3" class="sb-sq-fur" />
+                </g>
+              </g>
             </g>
             <!-- Lower bark lip overlapping squirrel base -->
             <path d="M -19 16 Q 0 24 19 16 L 19 28 Q 0 34 -19 28 Z" class="sb-trunk" />
+            {#if acornState === 'held'}
+              <g transform="translate(26 -30)">
+                <g class="sb-sq-bubble">
+                  <ellipse cx="0" cy="0" rx="16" ry="12" fill="#fbf8f1" stroke="#5a4435" stroke-width="1.5" />
+                  <circle cx="-12" cy="10" r="2.5" fill="#fbf8f1" stroke="#5a4435" stroke-width="1.2" />
+                  <ellipse cx="-2" cy="2" rx="4.2" ry="5" fill="#c68642" />
+                  <path d="M -7 -1 Q -2 -5 3 -1 Q -2 1 -7 -1 Z" fill="#6b4423" />
+                  <text x="6.5" y="4" font-size="11" font-weight="800" fill="#a85c32">!</text>
+                </g>
+              </g>
+            {:else if acornState === 'munching'}
+              <g transform="translate(0 -30)">
+                <g class="sb-sq-heart">
+                  <path
+                    d="M 0 5 C -8 -1 -10 -8 -4 -10 C -1 -11 0 -8 0 -7 C 0 -8 1 -11 4 -10 C 10 -8 8 -1 0 5 Z"
+                    fill="#e56b6f"
+                  />
+                </g>
+              </g>
+            {/if}
           </g>
 
           <!-- Tier 0: Upper-left & upper-right canopy boughs -->
@@ -383,6 +544,25 @@
               />
             {/each}
           </div>
+        {/if}
+
+        {#if acornState === 'ground'}
+          <button
+            type="button"
+            class="acorn-btn"
+            aria-label="Pick up acorn"
+            title="Pick up acorn"
+            onpointerdown={pickUpAcorn}
+          >
+            <svg viewBox="0 0 36 42" width="32" height="37" aria-hidden="true">
+              <ellipse cx="18" cy="37" rx="10" ry="3.2" fill="rgba(0,0,0,0.28)" />
+              <path d="M 18 5 C 18 2 21 1 23 2" stroke="#5a381d" stroke-width="2.6" stroke-linecap="round" fill="none" />
+              <ellipse cx="18" cy="24" rx="9.5" ry="11.5" fill="#c68642" />
+              <path d="M 14 19 Q 12 25 14 31" stroke="#dfaa67" stroke-width="2" stroke-linecap="round" fill="none" opacity="0.65" />
+              <path d="M 6.5 16 C 6.5 8 29.5 8 29.5 16 C 24 19 12 19 6.5 16 Z" fill="#6b4423" />
+              <path d="M 8 15 Q 18 18 28 15" stroke="#4f3118" stroke-width="1.4" fill="none" />
+            </svg>
+          </button>
         {/if}
 
         <div class="perches">
@@ -457,6 +637,22 @@
         {/each}
       </div>
     {/key}
+  {/if}
+  {#if acornState === 'held'}
+    <div
+      class="acorn-cursor"
+      style:left={`${acornX}px`}
+      style:top={`${acornY}px`}
+      aria-hidden="true"
+    >
+      <svg viewBox="0 0 36 42" width="34" height="40">
+        <path d="M 18 5 C 18 2 21 1 23 2" stroke="#5a381d" stroke-width="2.6" stroke-linecap="round" fill="none" />
+        <ellipse cx="18" cy="24" rx="9.5" ry="11.5" fill="#c68642" />
+        <path d="M 14 19 Q 12 25 14 31" stroke="#dfaa67" stroke-width="2" stroke-linecap="round" fill="none" opacity="0.65" />
+        <path d="M 6.5 16 C 6.5 8 29.5 8 29.5 16 C 24 19 12 19 6.5 16 Z" fill="#6b4423" />
+        <path d="M 8 15 Q 18 18 28 15" stroke="#4f3118" stroke-width="1.4" fill="none" />
+      </svg>
+    </div>
   {/if}
 </section>
 
@@ -624,8 +820,107 @@
   .sb-sq-belly {
     fill: #e8cfa9;
   }
+  .sb-squirrel-wrap {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+    transition:
+      transform 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 0.35s ease;
+  }
+  .sb-squirrel-wrap.hidden {
+    transform: translateY(34px) scale(0.84);
+    opacity: 0;
+    transition:
+      transform 0.18s cubic-bezier(0.32, 0.94, 0.6, 1),
+      opacity 0.15s ease;
+  }
+  .sb-squirrel-wrap.eager {
+    transform: translateY(-3px) scale(1.06);
+  }
+  .sb-squirrel-wrap.eager.near {
+    transform: translateY(-6px) scale(1.12);
+  }
+  .sb-squirrel-wrap.eager .sb-squirrel {
+    animation: sq-beg 0.55s ease-in-out infinite;
+  }
+  .sb-squirrel-wrap.munching .sb-squirrel {
+    animation: sq-munch 0.28s ease-in-out infinite;
+  }
   .sb-squirrel {
     animation: sq-peek 7.5s ease-in-out infinite;
+  }
+  @keyframes sq-beg {
+    0%, 100% {
+      transform: translateY(0) rotate(-2deg);
+    }
+    50% {
+      transform: translateY(-3px) rotate(2deg);
+    }
+  }
+  @keyframes sq-munch {
+    0%, 100% {
+      transform: translateY(0) scale(1);
+    }
+    50% {
+      transform: translateY(2px) scale(1.04, 0.96);
+    }
+  }
+  .sb-sq-bubble {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: sq-pop 0.3s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+  .sb-sq-heart {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: sq-heart-float 1.8s ease-out forwards;
+  }
+  @keyframes sq-pop {
+    from {
+      opacity: 0;
+      transform: translateY(8px) scale(0.5);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+  @keyframes sq-heart-float {
+    0% {
+      opacity: 0;
+      transform: translateY(8px) scale(0.5);
+    }
+    20% {
+      opacity: 1;
+      transform: translateY(-2px) scale(1.15);
+    }
+    100% {
+      opacity: 0;
+      transform: translateY(-26px) scale(0.95);
+    }
+  }
+
+  .acorn-btn {
+    position: absolute;
+    left: 42.5%;
+    bottom: 2.2%;
+    z-index: 5;
+    background: none;
+    border: none;
+    padding: 6px;
+    cursor: grab;
+    filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.32));
+    transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .acorn-btn:hover {
+    transform: translateY(-3px) rotate(-10deg) scale(1.12);
+  }
+  .acorn-cursor {
+    position: fixed;
+    z-index: 80;
+    pointer-events: none;
+    transform: translate(-50%, -50%) rotate(-14deg) scale(1.12);
+    filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.38));
   }
   @keyframes sq-peek {
     0%, 72%, 100% {

@@ -20,6 +20,7 @@
   import SetupWizard from './lib/components/SetupWizard.svelte';
   import GridFrameView from './lib/components/GridFrameView.svelte';
   import { isFrameNightNow } from './lib/night';
+  import { applyYardThemeToBody, isLightThemeMode, loadYardTheme, saveYardTheme, type YardThemeId } from './lib/yardTheme';
 
   function slugify(name: string): string {
     return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
@@ -71,6 +72,8 @@
   let yardEditFrame = $state(init.yardEditFrame);
   let yardStudioOpen = $state(init.yardStudioOpen);
   let yardStudioSlide = $state(init.yardStudioSlide);
+  let yardTheme = $state<YardThemeId>(loadYardTheme());
+  let systemThemeTick = $state(0);
   let previewSlideIdx = $state<number | null>(null);
   let galleryBirdName = $state('');
   let dockHidden = $state(false);
@@ -203,8 +206,35 @@
   }
 
   function applyTheme(theme: string) {
-    document.body.classList.toggle('theme-paper', theme === 'paper');
+    const t = theme || 'dark';
+    document.body.classList.toggle('theme-paper', isLightThemeMode(t));
+    if (view !== 'yard') {
+      document.body.dataset.frameTheme = t;
+    }
   }
+
+  $effect(() => {
+    void systemThemeTick;
+    if (view === 'yard') {
+      delete document.body.dataset.frameTheme;
+      applyYardThemeToBody(true, yardTheme);
+    } else {
+      applyYardThemeToBody(false, yardTheme);
+      const t = activeFrame?.theme ?? data?.settings.theme ?? 'dark';
+      document.body.dataset.frameTheme = t;
+      document.body.classList.toggle('theme-paper', isLightThemeMode(t));
+    }
+  });
+
+  $effect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: light)');
+    const onChange = () => {
+      systemThemeTick += 1;
+    };
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  });
 
   let lastInteractionAt = Date.now();
   let lastAutoCycleAt = Date.now();
@@ -814,6 +844,11 @@
         selectedFrameId={yardEditFrame}
         studioOpen={yardStudioOpen}
         studioSlideIdx={yardStudioSlide}
+        {yardTheme}
+        onYardThemeChange={(id) => {
+          yardTheme = id;
+          saveYardTheme(id);
+        }}
         onTabChange={(t) => {
           yardTab = t;
           yardStudioOpen = false;
