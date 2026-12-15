@@ -4,6 +4,7 @@ export interface PaperPropDef {
   layer: 'back' | 'front';
   category: string;
   anchor: string;
+  contexts?: string[];
   triggers: string[];
   compatible_archetypes?: string[];
   file: string;

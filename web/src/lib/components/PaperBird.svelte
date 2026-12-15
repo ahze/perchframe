@@ -64,7 +64,12 @@
 
   let backProp = $derived.by((): PaperPropDef | null => {
     if (!showBackBranch || !hasRemoteProps || !allowNatural) return null;
-    const allBack = (catalog?.props ?? []).filter((p) => p.layer === 'back');
+    const allBack = (catalog?.props ?? []).filter(
+      (p) =>
+        p.layer === 'back' &&
+        p.category !== 'scenery' &&
+        (!p.contexts || p.contexts.includes('portrait'))
+    );
     if (allBack.length === 0) return null;
     const arch = catalog?.species_archetypes?.[speciesName.toLowerCase().trim()];
     const matched = arch
@@ -83,7 +88,13 @@
 
   let frontFunProp = $derived.by((): PaperPropDef | null => {
     if (!hasRemoteProps || !allowFun) return null;
-    const allFront = (catalog?.props ?? []).filter((p) => p.layer === 'front' && p.category !== 'natural');
+    const ctx = showBackBranch ? 'portrait' : 'shadowbox';
+    const allFront = (catalog?.props ?? []).filter(
+      (p) =>
+        p.layer === 'front' &&
+        p.category !== 'natural' &&
+        (!p.contexts || p.contexts.includes(ctx))
+    );
     if (allFront.length === 0) return null;
 
     // Tap-to-cycle Photo Booth override lets users playfully step through every front prop

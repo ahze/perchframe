@@ -30,6 +30,7 @@ import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -553,15 +554,37 @@ public class MainActivity extends Activity {
             return !act.isSameOriginAsSaved(request.getUrl().toString());
         }
 
+        private static final String DARK_RECONNECT_HTML =
+            "<!doctype html><html><body style=\"margin:0;height:100vh;display:flex;align-items:center;"
+            + "justify-content:center;background:#080c0b;color:#6b8078;font-family:sans-serif;font-size:16px;\">"
+            + "Reconnecting to PerchFrame...</body></html>";
+
+        private void scheduleReconnect(WebView view) {
+            act.runOnUiThread(() -> {
+                if (view != null) {
+                    view.loadDataWithBaseURL(null, DARK_RECONNECT_HTML, "text/html", "utf-8", null);
+                }
+            });
+            act.handler.removeCallbacksAndMessages(this);
+            act.handler.postDelayed(() -> {
+                String u = act.getSavedUrl();
+                if (u != null && !u.isEmpty() && act.webView != null) {
+                    act.webView.loadUrl(u);
+                }
+            }, 5000);
+        }
+
         @Override
         public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
             if (request != null && request.isForMainFrame()) {
-                act.handler.postDelayed(() -> {
-                    String u = act.getSavedUrl();
-                    if (u != null && !u.isEmpty()) {
-                        act.webView.loadUrl(u);
-                    }
-                }, 5000);
+                scheduleReconnect(view);
+            }
+        }
+
+        @Override
+        public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse errorResponse) {
+            if (request != null && request.isForMainFrame() && errorResponse != null && errorResponse.getStatusCode() >= 400) {
+                scheduleReconnect(view);
             }
         }
     }

@@ -1,0 +1,183 @@
+package api
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/ahze/perchframe/internal/media"
+)
+
+// trmnlFrameID derives a stable PerchFrame frame ID and friendly ID from TRMNL's MAC ID header.
+func trmnlFrameID(mac string) (frameID, friendly string) {
+	var hexOnly strings.Builder
+	for _, r := range strings.ToLower(strings.TrimSpace(mac)) {
+		if (r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') {
+			hexOnly.WriteRune(r)
+		}
+	}
+	clean := hexOnly.String()
+	if len(clean) >= 4 {
+		suffix := clean[len(clean)-4:]
+		return "trmnl-" + suffix, "PF-" + strings.ToUpper(suffix)
+	}
+	if clean != "" {
+		return "trmnl-" + clean, "PF-" + strings.ToUpper(clean)
+	}
+	return "trmnl", "PF-TRMNL"
+}
+
+func requestBaseURL(r *http.Request) string {
+	scheme := "http"
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		scheme = "https"
+	}
+	host := r.Host
+	if host == "" {
+		host = "127.0.0.1:8082"
+	}
+	return scheme + "://" + host
+}
+
+func (s *Server) ensureTRMNLFrame(frameID string, width, height int) FrameProfile {
+	id := sanitizeFrameID(frameID)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if fp, ok := s.frames[id]; ok {
+		changed := false
+		if width >= 200 && width <= 1600 && fp.EInkWidth == 0 {
+			fp.EInkWidth = width
+			changed = true
+		}
+		if height >= 200 && height <= 1600 && fp.EInkHeight == 0 {
+			fp.EInkHeight = height
+			changed = true
+		}
+		if changed {
+			fp = normalizeFrame(fp)
+			s.frames[id] = fp
+			s.saveFrameFile(fp)
+		}
+		return s.resolveEffectiveFrameLocked(fp)
+	}
+	if width < 200 || width > 1600 {
+		width = 800
+	}
+	if height < 200 || height > 1600 {
+		height = 480
+	}
+	no := false
+	fp := normalizeFrame(FrameProfile{
+		ID:             id,
+		Name:           strings.ToUpper(strings.ReplaceAll(id, "-", " ")),
+		DeviceType:     "eink",
+		EInkWidth:      width,
+		EInkHeight:     height,
+		EInkDither:     "1bit",
+		EInkFormat:     "bmp",
+		Theme:          "paper",
+		InheritArtwork: true,
+		MediaStyle:     media.StylePaperBIRB,
+		MediaPriority:  []media.Style{media.StylePaperBIRB, media.StyleIllustrated, media.StylePhoto},
+		HasAudio:       &no,
+		Chime:          false,
+	})
+	s.frames[id] = fp
+	s.saveFrameFile(fp)
+	return s.resolveEffectiveFrameLocked(fp)
+}
+
+// handleTRMNLSetup implements the TRMNL BYOS /api/setup auto-provisioning endpoint.
+func (s *Server) handleTRMNLSetup(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	mac := r.Header.Get("ID")
+	frameID, friendly := trmnlFrameID(mac)
+	if qf := strings.TrimSpace(r.URL.Query().Get("frame")); qf != "" {
+		frameID = sanitizeFrameID(qf)
+	}
+	wPx, _ := strconv.Atoi(r.Header.Get("Width"))
+	hPx, _ := strconv.Atoi(r.Header.Get("Height"))
+	fp := s.ensureTRMNLFrame(frameID, wPx, hPx)
+
+	ext := "bmp"
+	if fp.EInkFormat == "png" {
+		ext = "png"
+	}
+	imgURL := fmt.Sprintf("%s/api/render.%s?frame=%s", requestBaseURL(r), ext, fp.ID)
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":      200,
+		"api_key":     fp.ID,
+		"friendly_id": friendly,
+		"image_url":   imgURL,
+		"message":     "Connected to PerchFrame",
+	})
+}
+
+// handleTRMNLDisplay implements the TRMNL BYOS /api/display polling endpoint.
+func (s *Server) handleTRMNLDisplay(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	frameID := strings.TrimSpace(r.URL.Query().Get("frame"))
+	if frameID == "" {
+		if tok := strings.TrimSpace(r.Header.Get("Access-Token")); tok != "" {
+			frameID = sanitizeFrameID(tok)
+		} else {
+			frameID, _ = trmnlFrameID(r.Header.Get("ID"))
+		}
+	}
+	wPx, _ := strconv.Atoi(r.Header.Get("Width"))
+	hPx, _ := strconv.Atoi(r.Header.Get("Height"))
+	fp := s.ensureTRMNLFrame(frameID, wPx, hPx)
+
+	// Determine latest visible bird so filename changes only when content changes.
+	s.mu.RLock()
+	ignored := append([]string(nil), s.settings.IgnoredSpecies...)
+	s.mu.RUnlock()
+
+	latestKey := "empty"
+	latestBird := ""
+	if dets, err := s.birdnet.FetchDetections(r.Context(), 250, ""); err == nil {
+		for i := range dets {
+			d := dets[i]
+			if isIgnoredSpecies(ignored, d.CommonName) {
+				continue
+			}
+			if fp.CritterMode == "hide" && isCritterSpecies(d.CommonName, d.ScientificName) {
+				continue
+			}
+			latestBird = d.CommonName
+			latestKey = fmt.Sprintf("%d|%s|%s", d.ID, d.CommonName, d.Timestamp)
+			break
+		}
+	}
+
+	s.recordEInkPoll(fp.ID, latestBird, string(fp.MediaStyle))
+
+	ext := "bmp"
+	if fp.EInkFormat == "png" {
+		ext = "png"
+	}
+	sig := fmt.Sprintf("%s|%dx%d|%s|%s|%s|%s", latestKey, fp.EInkWidth, fp.EInkHeight, fp.Theme, fp.EInkDither, ext, media.CacheRevision())
+	sum := sha256.Sum256([]byte(sig))
+	ver := hex.EncodeToString(sum[:6])
+
+	imgURL := fmt.Sprintf("%s/api/render.%s?frame=%s&v=%s", requestBaseURL(r), ext, fp.ID, ver)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":           0,
+		"image_url":        imgURL,
+		"filename":         fmt.Sprintf("perchframe-%s.%s", ver, ext),
+		"refresh_rate":     900,
+		"reset_firmware":   false,
+		"update_firmware":  false,
+		"special_function": "none",
+	})
+}

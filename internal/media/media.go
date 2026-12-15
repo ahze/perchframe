@@ -63,6 +63,7 @@ type PaperProp struct {
 	Layer                string   `json:"layer"`
 	Category             string   `json:"category"`
 	Anchor               string   `json:"anchor"`
+	Contexts             []string `json:"contexts,omitempty"`
 	Triggers             []string `json:"triggers"`
 	CompatibleArchetypes []string `json:"compatible_archetypes,omitempty"`
 	File                 string   `json:"file"`

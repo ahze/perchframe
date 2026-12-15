@@ -139,11 +139,20 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	switch rng {
 	case "today":
 		startDate = todayStr
+		if len(settings.IgnoredSpecies) > 0 || frame.CritterMode == "hide" {
+			limit = 1000
+		}
 	case "7d":
 		startDate = now.AddDate(0, 0, -6).Format("2006-01-02")
 		limit = 400
+		if len(settings.IgnoredSpecies) > 0 || frame.CritterMode == "hide" {
+			limit = 1200
+		}
 	case "all":
 		limit = 200
+		if len(settings.IgnoredSpecies) > 0 || frame.CritterMode == "hide" {
+			limit = 1000
+		}
 	}
 
 	dets, err := s.birdnet.FetchDetections(ctx, limit, startDate)
@@ -197,26 +206,42 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	mediaOrder, activeMediaStyle, rotateInMin := effectiveMediaOrder(frame, now)
 
 	// Tag critters & optionally hide non-bird or user-ignored detections
-	filteredDets := make([]birdnet.Detection, 0, len(dets))
-	for i := range dets {
-		d := dets[i]
-		if isIgnoredSpecies(settings.IgnoredSpecies, d.CommonName) {
-			continue
+	filterAndEnrich := func(raw []birdnet.Detection) []birdnet.Detection {
+		out := make([]birdnet.Detection, 0, len(raw))
+		for i := range raw {
+			d := raw[i]
+			if isIgnoredSpecies(settings.IgnoredSpecies, d.CommonName) {
+				continue
+			}
+			d.IsCritter = isCritterSpecies(d.CommonName, d.ScientificName)
+			if d.IsCritter && frame.CritterMode == "hide" {
+				continue
+			}
+			if _, hasSnap := s.ingest.SnapshotURL(d.ID); hasSnap && activeMediaStyle == media.StylePhoto {
+				d.PhotoURL = fmt.Sprintf("/api/ingest/snapshot/%d", d.ID)
+			} else {
+				d.PhotoURL = media.PhotoURLWithOrder(d.CommonName, d.ScientificName, mediaOrder)
+			}
+			key := strings.ToLower(strings.TrimSpace(d.CommonName))
+			if ll, ok := lifeByName[key]; ok && ll.Count <= 1 && strings.HasPrefix(ll.FirstHeard, todayStr) {
+				d.IsLifeBird = true
+			}
+			out = append(out, d)
 		}
-		d.IsCritter = isCritterSpecies(d.CommonName, d.ScientificName)
-		if d.IsCritter && frame.CritterMode == "hide" {
-			continue
+		return out
+	}
+
+	filteredDets := filterAndEnrich(dets)
+	if len(filteredDets) == 0 && online && rng == "today" {
+		// Fall back across recent history when today only has ignored/hidden species (e.g., 300 frogs)
+		fallbackLimit := 250
+		if len(settings.IgnoredSpecies) > 0 || frame.CritterMode == "hide" {
+			fallbackLimit = 1000
 		}
-		if _, hasSnap := s.ingest.SnapshotURL(d.ID); hasSnap && activeMediaStyle == media.StylePhoto {
-			d.PhotoURL = fmt.Sprintf("/api/ingest/snapshot/%d", d.ID)
-		} else {
-			d.PhotoURL = media.PhotoURLWithOrder(d.CommonName, d.ScientificName, mediaOrder)
+		if fallback, ferr := s.birdnet.FetchDetections(ctx, fallbackLimit, ""); ferr == nil && len(fallback) > 0 {
+			normalizeDetectionsTZ(fallback, now.Location())
+			filteredDets = filterAndEnrich(fallback)
 		}
-		key := strings.ToLower(strings.TrimSpace(d.CommonName))
-		if ll, ok := lifeByName[key]; ok && ll.Count <= 1 && strings.HasPrefix(ll.FirstHeard, todayStr) {
-			d.IsLifeBird = true
-		}
-		filteredDets = append(filteredDets, d)
 	}
 	dets = filteredDets
 
@@ -663,15 +688,41 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	frame := s.getFrame(r.URL.Query().Get("frame"))
+	rawFrameID := strings.TrimSpace(r.URL.Query().Get("frame"))
+	frame := s.getFrame(rawFrameID)
+
 	width, _ := strconv.Atoi(r.URL.Query().Get("w"))
 	height, _ := strconv.Atoi(r.URL.Query().Get("h"))
-	if width < 320 || width > 1600 {
+	if width == 0 && frame.EInkWidth > 0 {
+		width = frame.EInkWidth
+	}
+	if height == 0 && frame.EInkHeight > 0 {
+		height = frame.EInkHeight
+	}
+	if width < 200 || width > 1600 {
 		width = 800
 	}
-	if height < 240 || height > 1200 {
+	if height < 200 || height > 1600 {
 		height = 480
 	}
+
+	dither := frame.EInkDither
+	if qd := r.URL.Query().Get("dither"); qd != "" {
+		if strings.EqualFold(strings.TrimSpace(qd), "none") {
+			dither = ""
+		} else {
+			dither = render.NormalizeDither(qd)
+		}
+	}
+	format := frame.EInkFormat
+	if strings.HasSuffix(strings.ToLower(r.URL.Path), ".bmp") {
+		format = "bmp"
+	}
+	if qf := r.URL.Query().Get("format"); qf != "" {
+		format = render.NormalizeFormat(qf)
+	}
+	format = render.NormalizeFormat(format)
+
 	paperTheme := frame.Theme == "paper"
 	if th := r.URL.Query().Get("theme"); th == "paper" {
 		paperTheme = true
@@ -681,29 +732,83 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.RLock()
 	ignored := append([]string(nil), s.settings.IgnoredSpecies...)
+	yardTitle := s.settings.Title
+	loc := s.location
 	s.mu.RUnlock()
 
+	now := s.nowInLocation(loc)
+	todayStr := now.Format("2006-01-02")
+
+	critterMode := frame.CritterMode
+	if qc := strings.TrimSpace(r.URL.Query().Get("critters")); qc == "hide" || qc == "badge" || qc == "show" {
+		critterMode = qc
+	}
+
 	var matched *birdnet.Detection
-	if dets, err := s.birdnet.FetchDetections(ctx, 10, ""); err == nil {
+	todaySpecies := make(map[string]struct{})
+	todayCalls := 0
+	renderLimit := 250
+	if len(ignored) > 0 || critterMode == "hide" {
+		renderLimit = 1000
+	}
+	if dets, err := s.birdnet.FetchDetections(ctx, renderLimit, ""); err == nil {
+		normalizeDetectionsTZ(dets, now.Location())
 		for i := range dets {
 			d := dets[i]
 			if isIgnoredSpecies(ignored, d.CommonName) {
 				continue
 			}
-			if frame.CritterMode == "hide" && isCritterSpecies(d.CommonName, d.ScientificName) {
+			if critterMode == "hide" && isCritterSpecies(d.CommonName, d.ScientificName) {
 				continue
 			}
-			matched = &dets[i]
-			break
+			if matched == nil {
+				matched = &dets[i]
+			}
+			if d.Date == todayStr {
+				todayCalls++
+				todaySpecies[strings.ToLower(strings.TrimSpace(d.CommonName))] = struct{}{}
+			}
 		}
+	}
+	if matched == nil {
+		if dets, err := s.birdnet.FetchDetections(ctx, 1000, "7d"); err == nil {
+			normalizeDetectionsTZ(dets, now.Location())
+			for i := range dets {
+				d := dets[i]
+				if isIgnoredSpecies(ignored, d.CommonName) {
+					continue
+				}
+				if critterMode == "hide" && isCritterSpecies(d.CommonName, d.ScientificName) {
+					continue
+				}
+				matched = &dets[i]
+				break
+			}
+		}
+	}
+
+	headerRight := now.Format("Mon Jan 2")
+	if loc.Latitude != 0 || loc.Longitude != 0 {
+		if wx := s.weather.Get(ctx, loc.Latitude, loc.Longitude); wx.Available {
+			headerRight = fmt.Sprintf("%s - %dF %s", now.Format("Mon Jan 2"), wx.TempF, wx.Condition)
+		}
+	}
+	statsLine := ""
+	if todayCalls > 0 {
+		statsLine = fmt.Sprintf("%d SPECIES TODAY - %d CALLS", len(todaySpecies), todayCalls)
 	}
 
 	captionTitle := ""
 	captionSub := ""
+	sciName := ""
+	badgeLine := ""
+	var traitLines []string
+	factNote := ""
 	cacheRev := media.CacheRevision()
-	etagKey := fmt.Sprintf("empty|%dx%d|%v|%s", width, height, paperTheme, cacheRev)
+	etagKey := fmt.Sprintf("empty|%dx%d|%v|%s|%s|%s|%s", width, height, paperTheme, dither, format, statsLine, cacheRev)
 	if matched != nil {
 		captionTitle = matched.CommonName
+		sciName = matched.ScientificName
 		if matched.Time != "" {
 			captionSub = matched.Time
 		} else if matched.Timestamp != "" {
@@ -716,7 +821,23 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 				captionSub = matched.Source
 			}
 		}
-		etagKey = fmt.Sprintf("%d|%s|%s|%dx%d|%v|%s", matched.ID, matched.CommonName, matched.Timestamp, width, height, paperTheme, cacheRev)
+		if matched.Confidence > 0 {
+			badgeLine = fmt.Sprintf("%d%% MATCH - %s", matched.Confidence, captionSub)
+		} else {
+			badgeLine = captionSub
+		}
+		activeStyleKey := strings.TrimSpace(r.URL.Query().Get("style"))
+		if activeStyleKey == "" {
+			activeStyleKey = string(frame.ActiveMediaStyle)
+		}
+		if activeStyleKey == "" {
+			activeStyleKey = string(frame.MediaStyle)
+		}
+		etagKey = fmt.Sprintf("%d|%s|%s|%dx%d|%v|%s|%s|%s|%s|%s|%s", matched.ID, matched.CommonName, matched.Timestamp, width, height, paperTheme, dither, format, activeStyleKey, statsLine, headerRight, cacheRev)
+	}
+
+	if rawFrameID != "" && r.URL.Query().Get("preview") != "1" {
+		s.recordEInkPoll(rawFrameID, captionTitle, string(frame.MediaStyle))
 	}
 
 	sum := sha256.Sum256([]byte(etagKey))
@@ -731,14 +852,59 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 
 	var imgBytes []byte
 	if matched != nil {
+		facts := s.media.GetSpeciesFacts(ctx, matched.CommonName, matched.ScientificName)
+		if facts.Habitat != "" {
+			traitLines = append(traitLines, "HABITAT: "+facts.Habitat)
+		}
+		if facts.Diet != "" {
+			traitLines = append(traitLines, "DIET: "+facts.Diet)
+		}
+		if facts.Size != "" {
+			traitLines = append(traitLines, "SIZE: "+facts.Size)
+		}
+		factNote = facts.Note
+
 		slug := media.Slug(matched.CommonName)
-		// Prefer raster plates or photos for static e-ink PNG rendering
-		if raw, _, _, ierr := s.media.GetImageByOrderSized(ctx, slug, matched.CommonName, matched.ScientificName, []media.Style{media.StyleIllustrated, media.StylePhoto}, 1280); ierr == nil {
+		// Respect frame's active/preferred artwork style (PaperBIRB SVG, Inky Plates, Photos, Custom Packs).
+		order := []media.Style{}
+		if qs := strings.TrimSpace(r.URL.Query().Get("style")); qs != "" {
+			st := media.NormalizeStyle(media.Style(qs))
+			if st != media.StyleClassic {
+				order = append(order, st)
+			}
+		}
+		if frame.ActiveMediaStyle != "" && frame.ActiveMediaStyle != media.StyleClassic {
+			order = append(order, frame.ActiveMediaStyle)
+		}
+		for _, st := range frame.MediaPriority {
+			if st == media.StylePaperBIRB || st == media.StyleIllustrated || st == media.StylePhoto || media.IsCustomPackStyle(st) {
+				order = append(order, st)
+			}
+		}
+		if len(order) == 0 {
+			order = []media.Style{media.StylePaperBIRB, media.StyleIllustrated, media.StylePhoto}
+		}
+		if raw, _, _, ierr := s.media.GetImageByOrderSized(ctx, slug, matched.CommonName, matched.ScientificName, order, 1280); ierr == nil {
 			imgBytes = raw
 		}
 	}
 
-	pngBytes, err := render.ComposeSnapshotWithCaption(imgBytes, width, height, paperTheme, captionTitle, captionSub)
+	outBytes, contentType, err := render.ComposeSnapshotOptions(imgBytes, render.Options{
+		Width:          width,
+		Height:         height,
+		PaperTheme:     paperTheme,
+		Title:          captionTitle,
+		Subtitle:       captionSub,
+		ScientificName: sciName,
+		YardTitle:      yardTitle,
+		HeaderRight:    headerRight,
+		BadgeLine:      badgeLine,
+		TraitLines:     traitLines,
+		Note:           factNote,
+		StatsLine:      statsLine,
+		Dither:         dither,
+		Format:         format,
+	})
 	if err != nil {
 		http.Error(w, "render failed", http.StatusInternalServerError)
 		return
@@ -750,9 +916,9 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("ETag", etag)
 		w.Header().Set("Cache-Control", "public, max-age=60")
 	}
-	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Content-Type", contentType)
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(pngBytes)
+	_, _ = w.Write(outBytes)
 }
 
 func (s *Server) handleAudio(w http.ResponseWriter, r *http.Request) {

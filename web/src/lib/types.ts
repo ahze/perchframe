@@ -37,12 +37,15 @@ export interface UISettings {
   default_media_mode?: MediaMode;
   default_media_rotate_hours?: number;
   props_mode: PropsMode;
+  gallery_layout?: GalleryLayout;
+  view_mode?: ViewMode;
   rotate_sec: number;
   night_mode?: NightMode;
   night_start: number;
   night_end: number;
   sunset_offset_min?: number;
   sunrise_offset_min?: number;
+  critter_mode?: CritterMode;
   chime: boolean;
   frigate_url?: string;
   frigate_cameras?: string;
@@ -122,6 +125,10 @@ export interface FrameNow {
   updated_at?: string;
 }
 
+export type FrameDeviceType = '' | 'eink';
+export type EInkDither = '' | '1bit' | '7color';
+export type EInkFormat = 'png' | 'bmp';
+
 export interface FrameProfile {
   id: string;
   name: string;
@@ -134,6 +141,7 @@ export interface FrameProfile {
   gallery_layout?: GalleryLayout;
   auto_cycle_views?: boolean;
   theme: ThemeMode;
+  custom_overrides?: boolean;
   inherit_artwork?: boolean;
   media_style: MediaStyle;
   media_mode: MediaMode;
@@ -157,6 +165,12 @@ export interface FrameProfile {
   tv_mat?: boolean;
   ui_scale?: number;
   wallpanel_url?: string;
+  device_type?: FrameDeviceType;
+  eink_width?: number;
+  eink_height?: number;
+  eink_dither?: EInkDither;
+  eink_format?: EInkFormat;
+  last_poll_at?: string;
   online?: boolean;
   native_app?: boolean;
   active_media_style?: MediaStyle;
