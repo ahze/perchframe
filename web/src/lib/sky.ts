@@ -36,18 +36,9 @@ export function resolveViewArtwork(data: StateResponse, view: DisplayView): Reso
   }
 
   const frameSet = new Set<MediaStyle>(framePacks);
-  const rule = frame.view_artwork?.[view];
-  let packs: MediaStyle[];
-  if (rule?.packs && rule.packs.length > 0) {
-    const filtered = rule.packs.filter((s) => frameSet.has(s));
-    packs = filtered.length > 0 ? filtered : framePacks;
-  } else if (view === 'shadowbox') {
-    packs = frameSet.has('paperbirb') ? ['paperbirb'] : framePacks;
-  } else {
-    packs = framePacks;
-  }
-
-  const mode: MediaMode = rule?.mode ? rule.mode : frameMode;
+  const packs: MediaStyle[] =
+    view === 'shadowbox' && frameSet.has('paperbirb') ? ['paperbirb'] : framePacks;
+  const mode: MediaMode = frameMode;
 
   let primary: MediaStyle = packs[0] ?? 'paperbirb';
   if (mode === 'rotate' && packs.length > 1) {
@@ -55,7 +46,7 @@ export function resolveViewArtwork(data: StateResponse, view: DisplayView): Reso
     const bucket = Math.floor(Date.now() / (hrs * 3600_000));
     const off = frame.media_rotate_offset ?? 0;
     primary = packs[(bucket + off) % packs.length];
-  } else if (mode === 'priority' && !rule?.packs?.length && !frame.inherit_artwork && data.active_media_style && packs.includes(data.active_media_style)) {
+  } else if (mode === 'priority' && !frame.inherit_artwork && data.active_media_style && packs.includes(data.active_media_style)) {
     primary = data.active_media_style;
   }
 

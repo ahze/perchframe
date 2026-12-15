@@ -5,6 +5,7 @@
     FrameProfile,
     FrameSlide,
     GridTile,
+    MediaStyle,
     SlideKind,
     SpeciesFacts,
     SpeciesSummary,
@@ -13,6 +14,8 @@
     WidgetManifest
   } from '../types';
   import PaperBird from './PaperBird.svelte';
+  import { photoUrlForStyle } from '../sky';
+  import { isLightThemeMode } from '../yardTheme';
 
   interface Props {
     open: boolean;
@@ -329,7 +332,7 @@
   let isCustomSlide = $derived(!activeSlide?.kind || activeSlide.kind === 'custom');
   let selectedTile = $derived(activeSlide?.tiles.find((t) => t.id === selectedId) ?? null);
   let selectedManifest = $derived(selectedTile ? manifests.find((m) => m.id === selectedTile.type) ?? null : null);
-  let activeStyle = $derived(frame.active_media_style ?? frame.media_style ?? 'paperbirb');
+  let activeStyle = $derived<MediaStyle>((activeSlide?.media_style || frame.active_media_style || frame.media_style || 'paperbirb') as MediaStyle);
   let maxHour = $derived(Math.max(1, ...(data.hourly ?? [1])));
 
   let uniqueBirds = $derived.by(() => {
@@ -1221,6 +1224,22 @@
               {/if}
             {/if}
             {#if isCustomSlide}
+            <label class="fld-inline">
+              <span>Art</span>
+              <select
+                aria-label="Slide artwork style"
+                value={activeSlide.media_style || ''}
+                onchange={(e) => mutateActiveSlide((sl) => { sl.media_style = (e.currentTarget as HTMLSelectElement).value as MediaStyle | ''; })}
+              >
+                <option value="">Follow Frame</option>
+                <option value="paperbirb">PaperBIRB</option>
+                <option value="illustrated">Inky Plates</option>
+                {#if frame.device_type !== 'eink'}
+                  <option value="classic">Classic Cuts</option>
+                {/if}
+                <option value="photo">HD Photos</option>
+              </select>
+            </label>
             <label class="chk">
               <input type="checkbox" checked={activeSlide.framed_mat} onchange={(e) => mutateActiveSlide((sl) => { sl.framed_mat = (e.currentTarget as HTMLInputElement).checked; })} />
               Mat
@@ -1245,7 +1264,7 @@
 
             {#if !isCustomSlide && activeSlide.kind && activeSlide.kind !== 'custom'}
               {@const meta = BUILTIN_VIEW_META[activeSlide.kind]}
-              <div class="bezel builtin-bezel" class:paper={frame.theme === 'paper'} style={`aspect-ratio:${bezelAspect}`}>
+              <div class="bezel builtin-bezel" class:paper={isLightThemeMode(frame.theme)} style={`aspect-ratio:${bezelAspect}`}>
                 <div class="builtin-card">
                   <div class="builtin-ico">{meta.icon}</div>
                   <h2>{meta.title}</h2>
@@ -1266,7 +1285,7 @@
             {:else}
               <div
                 class="bezel"
-                class:paper={frame.theme === 'paper'}
+                class:paper={isLightThemeMode(frame.theme)}
                 class:mono={frame.device_type === 'eink' && frame.eink_dither === '1bit'}
                 class:preview-mode={previewMode}
                 style={`aspect-ratio:${bezelAspect}`}
@@ -1349,12 +1368,13 @@
                         {#if t.type === 'bird_hero'}
                           {@const bird = pickBird(t)}
                           {#if bird}
+                            {@const birdSrc = photoUrlForStyle(bird.photo_url, activeStyle, frame.media_priority)}
                             <div class="w-hero">
                               <div class="w-art">
                                 {#if activeStyle === 'paperbirb'}
-                                  <PaperBird src={bird.photo_url} alt={bird.common_name} speciesName={bird.common_name} propsMode={frame.props_mode} weather={data.weather} localHour={data.local_hour} hero />
+                                  <PaperBird src={birdSrc} alt={bird.common_name} speciesName={bird.common_name} propsMode={frame.props_mode} weather={data.weather} localHour={data.local_hour} hero />
                                 {:else}
-                                  <img src={bird.photo_url} alt={bird.common_name} draggable={false} />
+                                  <img src={birdSrc} alt={bird.common_name} draggable={false} />
                                 {/if}
                               </div>
                               {#if cfgBool(t, 'show_name', true)}<div class="w-hname">{bird.common_name}</div>{/if}
@@ -1371,12 +1391,13 @@
                           {#if t.show_header}<div class="wk">Recent Birds</div>{/if}
                           <div class="w-strip">
                             {#each stripBirds(t) as b (b.common_name)}
+                              {@const stripSrc = photoUrlForStyle(b.photo_url, activeStyle, frame.media_priority)}
                               <div class="ws-item">
                                 <div class="w-art">
                                   {#if activeStyle === 'paperbirb'}
-                                    <PaperBird src={b.photo_url} alt={b.common_name} speciesName={b.common_name} propsMode={frame.props_mode} weather={data.weather} localHour={data.local_hour} compact />
+                                    <PaperBird src={stripSrc} alt={b.common_name} speciesName={b.common_name} propsMode={frame.props_mode} weather={data.weather} localHour={data.local_hour} compact />
                                   {:else}
-                                    <img src={b.photo_url} alt={b.common_name} draggable={false} />
+                                    <img src={stripSrc} alt={b.common_name} draggable={false} />
                                   {/if}
                                 </div>
                                 <div class="ws-n">{b.common_name}</div>

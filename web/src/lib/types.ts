@@ -1,6 +1,6 @@
 export type ViewName = 'gallery' | 'shadowbox' | 'journal' | 'species' | 'yard';
 export type RangeMode = 'today' | '7d' | 'all';
-export type ThemeMode = 'dark' | 'paper';
+export type ThemeMode = 'dark' | 'light' | 'paper' | 'sage' | 'slate' | 'dusk';
 export type MediaStyle = 'photo' | 'illustrated' | 'paperbirb' | 'classic';
 export type MediaMode = 'priority' | 'rotate' | 'random';
 export type PropsMode = 'off' | 'natural' | 'fun_only' | 'fun';
@@ -168,6 +168,7 @@ export interface FrameSlide {
   name?: string;
   disabled?: boolean;
   duration_sec?: number;
+  media_style?: MediaStyle | '';
   framed_mat: boolean;
   overlay: OverlayConfig;
   tiles: GridTile[];

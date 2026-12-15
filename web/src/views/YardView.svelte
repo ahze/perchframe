@@ -26,6 +26,7 @@
     formatClockMinutes,
     resolveNightWindow
   } from '../lib/night';
+  import { FRAME_THEMES, YARD_THEMES, type YardThemeId } from '../lib/yardTheme';
 
   const DIM_BOUND_OPTIONS: Array<{ value: string; label: string }> = [
     { value: '', label: 'No limit' },
@@ -95,6 +96,8 @@
     selectedFrameId?: string;
     studioOpen?: boolean;
     studioSlideIdx?: number;
+    yardTheme?: YardThemeId;
+    onYardThemeChange?: (id: YardThemeId) => void;
     onTabChange?: (tab: YardTab) => void;
     onSelectFrame?: (id: string) => void;
     onStudioChange?: (open: boolean, slideIdx: number, push?: boolean) => void;
@@ -110,6 +113,8 @@
     selectedFrameId: routeFrameId = '',
     studioOpen: routeStudioOpen = false,
     studioSlideIdx: routeStudioSlideIdx = 0,
+    yardTheme = 'system',
+    onYardThemeChange,
     onTabChange,
     onSelectFrame,
     onStudioChange,
@@ -132,6 +137,8 @@
   let selectedEInkPreset = $state('trmnl');
   let newFrameKind = $state<'push' | 'pull'>('push');
   let newFrameSyncFrom = $state('default');
+  let themeMenuOpen = $state(false);
+  let activeYardThemeObj = $derived(YARD_THEMES.find((t) => t.id === yardTheme) ?? YARD_THEMES[0]);
 
   $effect(() => {
     activeTab = routeTab;
@@ -253,7 +260,7 @@
     }
     const src = f.sync_from ? data.frames.find((x) => x.id === f.sync_from) : null;
     if (src) return `Synced with ${src.name}`;
-    const th = f.theme === 'paper' ? 'Paper' : 'Dark';
+    const th = FRAME_THEMES.find((t) => t.id === f.theme)?.label ?? 'Forest Dark';
     const vm = f.view_mode ?? (f.auto_cycle_views ? 'cycle' : 'single');
     const vw = vm === 'single' ? f.default_view : vm === 'random' ? 'Random Views' : 'Auto-Cycle';
     const art = f.inherit_artwork
@@ -440,46 +447,6 @@
     ...(['paperbirb', 'classic', 'illustrated', 'photo'] as MediaStyle[]).filter((s) => !globalEnabledPacks.includes(s))
   ]);
 
-  function viewMatrixPacks(v: DisplayView): MediaStyle[] {
-    const rule = editingFrame.view_artwork?.[v];
-    if (rule?.packs && rule.packs.length > 0) {
-      return rule.packs.filter((s) => globalEnabledPacks.includes(s));
-    }
-    if (v === 'shadowbox') {
-      return globalEnabledPacks.includes('paperbirb') ? ['paperbirb'] : [globalEnabledPacks[0]];
-    }
-    const base = editingFrame.inherit_artwork ? globalEnabledPacks : currentPriority(editingFrame);
-    const filtered = base.filter((s) => globalEnabledPacks.includes(s));
-    return filtered.length > 0 ? filtered : [...globalEnabledPacks];
-  }
-
-  function toggleViewPack(v: DisplayView, st: MediaStyle) {
-    const cur = viewMatrixPacks(v);
-    const has = cur.includes(st);
-    if (has && cur.length <= 1) return;
-    const nextPacks = has ? cur.filter((x) => x !== st) : [...cur, st];
-    const prevMap = { ...(editingFrame.view_artwork ?? {}) };
-    prevMap[v] = { ...(prevMap[v] ?? {}), packs: nextPacks };
-    previewView = v;
-    void patchFrame({ view_artwork: prevMap });
-  }
-
-  function setViewArtMode(v: DisplayView, mode: '' | 'priority' | 'rotate' | 'random') {
-    const prevMap = { ...(editingFrame.view_artwork ?? {}) };
-    const nextRule = { ...(prevMap[v] ?? {}), mode };
-    if (!nextRule.mode && (!nextRule.packs || nextRule.packs.length === 0)) {
-      delete prevMap[v];
-    } else {
-      prevMap[v] = nextRule;
-    }
-    previewView = v;
-    void patchFrame({ view_artwork: prevMap });
-  }
-
-  function resetAllViewArt() {
-    void patchFrame({ view_artwork: {} });
-  }
-
   function postPreview(payload: Record<string, unknown>) {
     try {
       previewIframeEl?.contentWindow?.postMessage(payload, window.location.origin);
@@ -629,7 +596,7 @@
       const idx = list.indexOf(st);
       if (idx >= 0) list.splice(idx, 1);
     }
-    void patchFrame({ media_priority: list, media_style: list[0] });
+    void patchFrame({ media_priority: list, media_style: list[0], view_artwork: {} });
   }
 
   let effectiveFrameId = $derived(
@@ -902,7 +869,7 @@
     const target = index + delta;
     if (target < 0 || target >= list.length) return;
     [list[index], list[target]] = [list[target], list[index]];
-    void patchFrame({ media_priority: list, media_style: list[0] });
+    void patchFrame({ media_priority: list, media_style: list[0], view_artwork: {} });
   }
 
   function reorderPriority(fromIdx: number, toIdx: number) {
@@ -911,7 +878,7 @@
     if (fromIdx < 0 || toIdx < 0 || fromIdx >= list.length || toIdx >= list.length) return;
     const [moved] = list.splice(fromIdx, 1);
     list.splice(toIdx, 0, moved);
-    void patchFrame({ media_priority: list, media_style: list[0] });
+    void patchFrame({ media_priority: list, media_style: list[0], view_artwork: {} });
   }
 
   function setNightEnabled(enabled: boolean) {
@@ -1073,6 +1040,24 @@
     }
   }
 
+  function formatHardwareError(e: unknown, fallback: string): string {
+    const raw = e instanceof Error ? e.message : fallback;
+    if (
+      editingFrame.wallpanel_url &&
+      /connection refused|i\/o timeout|no route to host|dial tcp|api\/command/i.test(raw)
+    ) {
+      const host = editingFrame.wallpanel_url.replace(/^https?:\/\//i, '');
+      return `Couldn't reach WallPanel at ${host} — check that WallPanel is running, or clear the URL in Frames → ${editingFrame.name} → Advanced.`;
+    }
+    return raw;
+  }
+
+  function openFrameAdvanced() {
+    advancedOpen = true;
+    setTab('frames');
+    selectFrame(editingFrame.id);
+  }
+
   async function remoteCmd(action: 'view' | 'reload' | 'night' | 'wake', view?: string) {
     cmdError = '';
     try {
@@ -1081,7 +1066,7 @@
       if (cmdTimer) clearTimeout(cmdTimer);
       cmdTimer = setTimeout(() => (cmdNote = ''), 2400);
     } catch (e) {
-      cmdError = e instanceof Error ? e.message : 'Command failed';
+      cmdError = formatHardwareError(e, 'Command failed');
     }
   }
 
@@ -1095,7 +1080,7 @@
       if (cmdTimer) clearTimeout(cmdTimer);
       cmdTimer = setTimeout(() => (cmdNote = ''), 2400);
     } catch (e) {
-      cmdError = e instanceof Error ? e.message : 'Brightness command failed';
+      cmdError = formatHardwareError(e, 'Brightness command failed');
     }
   }
 
@@ -1111,7 +1096,7 @@
       if (cmdTimer) clearTimeout(cmdTimer);
       cmdTimer = setTimeout(() => (cmdNote = ''), 2400);
     } catch (e) {
-      cmdError = e instanceof Error ? e.message : 'Hardware command failed';
+      cmdError = formatHardwareError(e, 'Hardware command failed');
     }
   }
 
@@ -1169,39 +1154,100 @@
         </div>
       </div>
 
-      <div class="yard-tabs" role="tablist" aria-label="Yard sections">
-        <button
-          role="tab"
-          aria-selected={activeTab === 'overview'}
-          class:active={activeTab === 'overview'}
-          onclick={() => setTab('overview')}
-        >
-          Today
-        </button>
-        <button
-          role="tab"
-          aria-selected={activeTab === 'badges'}
-          class:active={activeTab === 'badges'}
-          onclick={() => setTab('badges')}
-        >
-          Badges <span class="tab-count">{unlockedCount}/{badges.length || 12}</span>
-        </button>
-        <button
-          role="tab"
-          aria-selected={activeTab === 'frames'}
-          class:active={activeTab === 'frames'}
-          onclick={() => setTab('frames')}
-        >
-          {#if data.has_pin && !data.admin_unlocked}🔒 {/if}Frames <span class="tab-count">{data.frames.length}</span>
-        </button>
-        <button
-          role="tab"
-          aria-selected={activeTab === 'integrations'}
-          class:active={activeTab === 'integrations'}
-          onclick={() => setTab('integrations')}
-        >
-          {#if data.has_pin && !data.admin_unlocked}🔒 {/if}Settings
-        </button>
+      <div class="yard-nav-right">
+        <div class="yard-tabs" role="tablist" aria-label="Yard sections">
+          <button
+            role="tab"
+            aria-selected={activeTab === 'overview'}
+            class:active={activeTab === 'overview'}
+            onclick={() => setTab('overview')}
+          >
+            Today
+          </button>
+          <button
+            role="tab"
+            aria-selected={activeTab === 'badges'}
+            class:active={activeTab === 'badges'}
+            onclick={() => setTab('badges')}
+          >
+            Badges <span class="tab-count">{unlockedCount}/{badges.length || 12}</span>
+          </button>
+          <button
+            role="tab"
+            aria-selected={activeTab === 'frames'}
+            class:active={activeTab === 'frames'}
+            onclick={() => setTab('frames')}
+          >
+            {#if data.has_pin && !data.admin_unlocked}🔒 {/if}Frames <span class="tab-count">{data.frames.length}</span>
+          </button>
+          <button
+            role="tab"
+            aria-selected={activeTab === 'integrations'}
+            class:active={activeTab === 'integrations'}
+            onclick={() => setTab('integrations')}
+          >
+            {#if data.has_pin && !data.admin_unlocked}🔒 {/if}Settings
+          </button>
+        </div>
+
+        <div class="theme-picker-wrap">
+          <button
+            type="button"
+            class="theme-btn"
+            aria-expanded={themeMenuOpen}
+            aria-haspopup="menu"
+            title={`Yard theme: ${activeYardThemeObj.label}`}
+            onclick={() => (themeMenuOpen = !themeMenuOpen)}
+          >
+            <span class="swatch-dots" aria-hidden="true">
+              <i style:background={activeYardThemeObj.swatches[0]}></i>
+              <i style:background={activeYardThemeObj.swatches[2]}></i>
+            </span>
+            <span class="theme-btn-lbl">{activeYardThemeObj.label}</span>
+          </button>
+          {#if themeMenuOpen}
+            <button
+              type="button"
+              class="theme-backdrop"
+              aria-label="Close theme menu"
+              onclick={() => (themeMenuOpen = false)}
+            ></button>
+            <div class="theme-popover" role="menu" aria-label="Choose Yard theme">
+              <div class="theme-pop-hdr">
+                <div class="st-title">Yard &amp; Settings Theme</div>
+                <div class="st-sub">Saved to this browser · frames keep their own theme</div>
+              </div>
+              <div class="theme-list">
+                {#each YARD_THEMES as t (t.id)}
+                  <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={yardTheme === t.id}
+                    class="theme-opt"
+                    class:active={yardTheme === t.id}
+                    onclick={() => {
+                      onYardThemeChange?.(t.id);
+                      themeMenuOpen = false;
+                    }}
+                  >
+                    <span class="swatch-dots" aria-hidden="true">
+                      <i style:background={t.swatches[0]}></i>
+                      <i style:background={t.swatches[1]}></i>
+                      <i style:background={t.swatches[2]}></i>
+                    </span>
+                    <span class="theme-opt-text">
+                      <span class="theme-opt-name">{t.label}</span>
+                      <span class="theme-opt-desc">{t.desc}</span>
+                    </span>
+                    {#if yardTheme === t.id}
+                      <span class="theme-check">✓</span>
+                    {/if}
+                  </button>
+                {/each}
+              </div>
+            </div>
+          {/if}
+        </div>
       </div>
     </header>
 
@@ -1314,9 +1360,20 @@
             </div>
 
             {#if cmdError || cmdNote}
-              <div class="status-msg" class:err={Boolean(cmdError)}>{cmdError || cmdNote}</div>
+              <div class="status-msg" class:err={Boolean(cmdError)}>
+                <span>{cmdError || cmdNote}</span>
+                {#if cmdError && editingFrame.wallpanel_url}
+                  <button type="button" class="link-inline" onclick={openFrameAdvanced}>Open Advanced →</button>
+                {/if}
+              </div>
             {/if}
 
+            {#if editingFrame.device_type === 'eink'}
+              <div class="hw-source-row">
+                <span class="st-sub">E-Ink pull frame · {frameSummary(editingFrame)}</span>
+                <a class="action-btn sm-btn" href={shareUrl(editingFrame.id)} target="_blank" rel="noreferrer">Open Image ↗</a>
+              </div>
+            {:else}
             <div class="remote-grid">
               <button class="action-btn" onclick={() => remoteCmd('view', 'gallery')}>Gallery</button>
               <button class="action-btn" onclick={() => remoteCmd('view', 'shadowbox')}>Shadowbox</button>
@@ -1326,11 +1383,24 @@
               <button class="action-btn" onclick={() => remoteCmd('wake')}>Wake</button>
               <button class="action-btn" onclick={() => remoteCmd('reload')}>Reload</button>
             </div>
+            {/if}
 
             {#if editingFrame.native_app || editingFrame.wallpanel_url}
               <div class="brt-box">
+                <div class="hw-source-row">
+                  <span class="st-sub">
+                    {#if editingFrame.native_app}
+                      Hardware via PerchFrame Android App
+                    {:else}
+                      Hardware via WallPanel ({editingFrame.wallpanel_url?.replace(/^https?:\/\//i, '')})
+                    {/if}
+                  </span>
+                  {#if !editingFrame.native_app && editingFrame.wallpanel_url}
+                    <button type="button" class="link-inline" onclick={openFrameAdvanced}>Change / Clear →</button>
+                  {/if}
+                </div>
                 <div class="brt-hdr">
-                  <span class="st-title">Screen Brightness {editingFrame.native_app ? '· PerchFrame App' : ''}</span>
+                  <span class="st-title">Screen Brightness</span>
                   <span class="st-sub">{Math.round((brightnessVal / 255) * 100)}%</span>
                 </div>
                 <input
@@ -1814,6 +1884,18 @@
             <button type="button" class:active={editingFrame.eink_format === 'bmp'} onclick={() => patchFrame({ eink_format: 'bmp' })}>BMP</button>
           </div>
         </div>
+        <div class="setting-row">
+          <div>
+            <div class="st-title">Refresh Interval</div>
+            <div class="st-sub">How often TRMNL or Raspberry Pi pulls a fresh image (slows to 1h during Night Schedule)</div>
+          </div>
+          <div class="seg">
+            <button type="button" class:active={(editingFrame.eink_refresh_sec || 900) === 900} onclick={() => patchFrame({ eink_refresh_sec: 900 })}>15m</button>
+            <button type="button" class:active={editingFrame.eink_refresh_sec === 1800} onclick={() => patchFrame({ eink_refresh_sec: 1800 })}>30m</button>
+            <button type="button" class:active={editingFrame.eink_refresh_sec === 3600} onclick={() => patchFrame({ eink_refresh_sec: 3600 })}>1h</button>
+            <button type="button" class:active={editingFrame.eink_refresh_sec === 7200} onclick={() => patchFrame({ eink_refresh_sec: 7200 })}>2h</button>
+          </div>
+        </div>
       </div>
       {/if}
     </div>
@@ -1845,19 +1927,23 @@
         {#if !linkedSource}
         {@const hasCustomReel = Boolean(editingFrame.layout && ((editingFrame.layout.slides?.length ?? 0) > 0 || editingFrame.layout.tiles.length > 0))}
         {@const reelSlides = editingFrame.layout?.slides?.length ? editingFrame.layout.slides : (editingFrame.layout?.tiles?.length ? [{ id: 's1', kind: 'custom' as const, name: 'Slide 1', duration_sec: 30, framed_mat: editingFrame.layout.framed_mat, overlay: editingFrame.layout.overlay, tiles: editingFrame.layout.tiles }] : [])}
+        {@const einkActiveCount = reelSlides.filter((sl) => (!sl.kind || sl.kind === 'custom') && !sl.disabled).length}
+        {@const einkSkippedCount = reelSlides.filter((sl) => Boolean(sl.kind && sl.kind !== 'custom')).length}
         <div class="setting-row col-row">
           <div class="row-top">
             <div>
               <div class="st-title">Frame Reel &amp; Views</div>
               <div class="st-sub">
                 {#if hasCustomReel}
-                  {reelSlides.length} {reelSlides.length === 1 ? 'slide' : 'slides'}
                   {#if editingFrame.device_type === 'eink'}
-                    · rotates on each E-Ink wakeup
-                  {:else if reelSlides.length > 1}
-                    · {editingFrame.layout?.order === 'random' ? 'plays in random order' : 'plays in sequence'}
+                    {einkActiveCount} E-Ink {einkActiveCount === 1 ? 'slide' : 'slides'} · rotates on each wakeup{einkSkippedCount > 0 ? ` · ${einkSkippedCount} not on E-Ink` : ''}
                   {:else}
-                    · pinned to 1 custom slide
+                    {reelSlides.length} {reelSlides.length === 1 ? 'slide' : 'slides'}
+                    {#if reelSlides.length > 1}
+                      · {editingFrame.layout?.order === 'random' ? 'plays in random order' : 'plays in sequence'}
+                    {:else}
+                      · pinned to 1 custom slide
+                    {/if}
                   {/if}
                 {:else if editingFrame.device_type === 'eink'}
                   Classic E-Ink layout — open Studio to customize widgets &amp; multi-slide reels
@@ -1899,13 +1985,20 @@
             <div class="view-panel">
               <div class="view-chips">
                 {#each reelSlides as sl, idx (`${sl.id}-${idx}`)}
+                  {@const isLiveOnly = editingFrame.device_type === 'eink' && Boolean(sl.kind && sl.kind !== 'custom')}
                   <button
                     type="button"
                     class="prop-chip"
-                    class:active={!sl.disabled}
+                    class:active={!sl.disabled && !isLiveOnly}
+                    class:live-only={isLiveOnly}
+                    title={isLiveOnly ? 'Interactive views (Shadowbox, Journal, Species) are for web/tablet screens and are skipped on static E-Ink images' : undefined}
                     onclick={() => openStudio(idx)}
                   >
-                    {sl.disabled ? '○' : '✓'} #{idx + 1} {sl.name || `Slide ${idx + 1}`}{!sl.disabled && editingFrame.device_type !== 'eink' ? ` · ${sl.duration_sec || 30}s` : ''}
+                    {#if isLiveOnly}
+                      — #{idx + 1} {sl.name || `Slide ${idx + 1}`} (not on E-Ink)
+                    {:else}
+                      {sl.disabled ? '○' : '✓'} #{idx + 1} {sl.name || `Slide ${idx + 1}`}{!sl.disabled && editingFrame.device_type !== 'eink' ? ` · ${sl.duration_sec || 30}s` : ''}
+                    {/if}
                   </button>
                 {/each}
               </div>
@@ -1969,14 +2062,33 @@
         </div>
         {/if}
 
-        <div class="setting-row">
+        <div class="setting-row col-row">
           <div>
             <div class="st-title">Theme</div>
-            <div class="st-sub">Dark Gallery or Museum Paper</div>
+            <div class="st-sub">
+              {editingFrame.device_type === 'eink'
+                ? 'Light palettes render with crisp paper backgrounds on E-Ink; dark palettes invert'
+                : 'Choose a color palette for this display'}
+            </div>
           </div>
-          <div class="seg">
-            <button class:active={editingFrame.theme === 'dark'} onclick={() => setTheme('dark')}>Dark</button>
-            <button class:active={editingFrame.theme === 'paper'} onclick={() => setTheme('paper')}>Paper</button>
+          <div class="frame-theme-grid">
+            {#each FRAME_THEMES as t (t.id)}
+              <button
+                type="button"
+                class="theme-opt theme-opt-sm"
+                class:active={editingFrame.theme === t.id}
+                onclick={() => setTheme(t.id)}
+              >
+                <span class="swatch-dots" aria-hidden="true">
+                  <i style:background={t.swatches[0]}></i>
+                  <i style:background={t.swatches[2]}></i>
+                </span>
+                <span class="theme-opt-name">{t.label}</span>
+                {#if editingFrame.theme === t.id}
+                  <span class="theme-check">✓</span>
+                {/if}
+              </button>
+            {/each}
           </div>
         </div>
 
@@ -2193,26 +2305,6 @@
                     </button>
                   </div>
                 </div>
-
-                {#if enabled}
-                  <div class="art-sub-opts">
-                    <span class="sub-opt-lbl">Show in:</span>
-                    {#each DISPLAY_VIEWS as dv (dv.id)}
-                      {@const vPacks = viewMatrixPacks(dv.id)}
-                      {@const checked = vPacks.includes(st)}
-                      <button
-                        type="button"
-                        class="prop-chip"
-                        class:active={checked}
-                        aria-pressed={checked}
-                        disabled={checked && vPacks.length <= 1}
-                        onclick={() => toggleViewPack(dv.id, st)}
-                      >
-                        {checked ? '✓ ' : ''}{dv.label}
-                      </button>
-                    {/each}
-                  </div>
-                {/if}
 
                 {#if st === 'paperbirb' && enabled}
                   <div class="art-sub-opts">
@@ -2796,6 +2888,37 @@
       <div class="single-col">
         <div class="card">
           <div class="panel-hdr">
+            <h2>Yard &amp; Settings Theme</h2>
+            <span>Saved to this browser</span>
+          </div>
+          <p class="st-sub" style="margin:0 0 12px">Choose how Yard, Badges, Frames, and Settings look on this device. Each wall frame keeps its own display theme.</p>
+          <div class="theme-grid">
+            {#each YARD_THEMES as t (t.id)}
+              <button
+                type="button"
+                class="theme-opt"
+                class:active={yardTheme === t.id}
+                onclick={() => onYardThemeChange?.(t.id)}
+              >
+                <span class="swatch-dots" aria-hidden="true">
+                  <i style:background={t.swatches[0]}></i>
+                  <i style:background={t.swatches[1]}></i>
+                  <i style:background={t.swatches[2]}></i>
+                </span>
+                <span class="theme-opt-text">
+                  <span class="theme-opt-name">{t.label}</span>
+                  <span class="theme-opt-desc">{t.desc}</span>
+                </span>
+                {#if yardTheme === t.id}
+                  <span class="theme-check">✓</span>
+                {/if}
+              </button>
+            {/each}
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="panel-hdr">
             <h2>Primary Bird Source</h2>
             <button class="action-btn" onclick={onOpenSetup}>Change Source (Setup)</button>
           </div>
@@ -3207,6 +3330,165 @@
     opacity: 0.5;
   }
 
+  .yard-nav-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .theme-picker-wrap {
+    position: relative;
+  }
+
+  .theme-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 12px;
+    padding: 9px 12px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background 0.15s ease;
+  }
+
+  .theme-btn:hover {
+    border-color: var(--accent);
+    background: var(--surface-2);
+  }
+
+  .theme-backdrop {
+    position: fixed;
+    inset: 0;
+    background: transparent;
+    border: 0;
+    z-index: 49;
+    cursor: default;
+  }
+
+  .theme-popover {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    width: 290px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 12px;
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.32);
+    z-index: 50;
+  }
+
+  .theme-pop-hdr {
+    padding: 2px 4px 10px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 8px;
+  }
+
+  .theme-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .theme-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 8px;
+  }
+
+  .frame-theme-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    width: 100%;
+  }
+
+  .theme-opt-sm {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+
+  .theme-opt-sm .theme-opt-name {
+    font-size: 12px;
+    flex: 1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .theme-opt {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    text-align: left;
+    padding: 9px 11px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+    cursor: pointer;
+    transition: border-color 0.15s ease, background 0.15s ease;
+  }
+
+  .theme-opt:hover {
+    border-color: var(--accent);
+  }
+
+  .theme-opt.active {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 13%, var(--surface));
+  }
+
+  .swatch-dots {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    flex-shrink: 0;
+  }
+
+  .swatch-dots i {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    border: 1px solid rgba(128, 128, 128, 0.35);
+    display: inline-block;
+  }
+
+  .theme-opt-text {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .theme-opt-name {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text);
+  }
+
+  .theme-opt-desc {
+    font-size: 11px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .theme-check {
+    color: var(--accent);
+    font-weight: 800;
+    font-size: 13px;
+    flex-shrink: 0;
+  }
+
   .yard-tabs {
     display: inline-flex;
     background: var(--surface);
@@ -3330,6 +3612,32 @@
     gap: 10px;
   }
 
+  .hw-source-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 6px 10px;
+    border-radius: 8px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+
+  .link-inline {
+    background: none;
+    border: none;
+    padding: 0;
+    margin-left: 6px;
+    color: var(--accent);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
   .brt-hdr {
     display: flex;
     align-items: center;
@@ -3432,8 +3740,16 @@
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
-    .yard-tabs {
+    .yard-nav-right {
       width: 100%;
+    }
+
+    .theme-btn-lbl {
+      display: none;
+    }
+
+    .yard-tabs {
+      flex: 1;
       justify-content: space-between;
     }
 
@@ -3812,9 +4128,14 @@
   }
 
   .prop-chip.active {
-    background: rgba(74, 222, 128, 0.14);
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
     border-color: var(--accent);
     color: var(--accent);
+  }
+
+  .prop-chip.live-only {
+    opacity: 0.55;
+    border-style: dashed;
   }
 
   .art-row[draggable='true'] {

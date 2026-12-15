@@ -127,6 +127,24 @@ func (s *Server) defaultFrameProfile() FrameProfile {
 	}
 }
 
+func normalizeTheme(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "dark", "light", "paper", "sage", "slate", "dusk":
+		return strings.ToLower(strings.TrimSpace(raw))
+	default:
+		return "dark"
+	}
+}
+
+func isLightTheme(t string) bool {
+	switch strings.ToLower(strings.TrimSpace(t)) {
+	case "light", "paper", "sage":
+		return true
+	default:
+		return false
+	}
+}
+
 func normalizeFrame(f FrameProfile) FrameProfile {
 	f.ID = sanitizeFrameID(f.ID)
 	if strings.TrimSpace(f.SyncFrom) != "" {
@@ -177,9 +195,7 @@ func normalizeFrame(f FrameProfile) FrameProfile {
 	default:
 		f.GalleryLayout = "centered"
 	}
-	if f.Theme != "paper" {
-		f.Theme = "dark"
-	}
+	f.Theme = normalizeTheme(f.Theme)
 	f.MediaStyle = media.NormalizeStyle(f.MediaStyle)
 	switch f.MediaMode {
 	case "priority", "rotate", "random":
@@ -590,14 +606,17 @@ func (s *Server) ensureNativeFrame(id, rawName string) {
 
 func effectiveMediaOrder(f FrameProfile, now time.Time) ([]media.Style, media.Style, int) {
 	base := media.NormalizeOrder(f.MediaPriority, f.MediaStyle)
-	if f.MediaMode != "rotate" || len(base) <= 1 {
+	if (f.MediaMode != "rotate" && f.MediaMode != "random") || len(base) <= 1 {
 		return base, base[0], 0
 	}
-	hours := f.MediaRotateHours
-	if hours < 1 || hours > 24 {
-		hours = 4
+	var periodSec int64 = 900
+	if f.MediaMode == "rotate" {
+		hours := f.MediaRotateHours
+		if hours < 1 || hours > 24 {
+			hours = 4
+		}
+		periodSec = int64(hours) * 3600
 	}
-	periodSec := int64(hours) * 3600
 	unix := now.Unix()
 	if unix < 0 {
 		unix = 0
@@ -605,6 +624,10 @@ func effectiveMediaOrder(f FrameProfile, now time.Time) ([]media.Style, media.St
 	bucket := uint64(unix / periodSec)
 	remSec := periodSec - (unix % periodSec)
 	nextInMin := int((remSec + 59) / 60)
+	if f.MediaMode == "random" {
+		nextInMin = 0
+		bucket *= 2654435761
+	}
 
 	var h uint64 = 1469598103934665603
 	for i := 0; i < len(f.ID); i++ {

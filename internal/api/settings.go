@@ -69,9 +69,7 @@ func (s *Server) normalizeSettings() {
 	if strings.TrimSpace(s.settings.BirdNETURL) == "" {
 		s.settings.BirdNETURL = s.cfg.BirdNETURL
 	}
-	if s.settings.Theme != "paper" {
-		s.settings.Theme = "dark"
-	}
+	s.settings.Theme = normalizeTheme(s.settings.Theme)
 	s.settings.MediaStyle = media.NormalizeStyle(s.settings.MediaStyle)
 	if len(s.settings.EnabledMedia) == 0 {
 		s.settings.EnabledMedia = []media.Style{media.StylePaperBIRB, media.StyleClassic, media.StyleIllustrated, media.StylePhoto}

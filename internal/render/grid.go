@@ -210,7 +210,9 @@ func ComposeGrid(gd GridData) ([]byte, string, error) {
 		case "bird_hero":
 			b, ok := pickBirdForTile(gd.Birds, t, heroSlotByID[t.ID])
 			if !ok {
-				drawWrappedText(canvas, ix0, iy0+(iy1-iy0)/2, "WAITING FOR BIRDS", baseScale, muted, ix1, 2, 4)
+				if len(gd.Birds) == 0 && heroSlotByID[t.ID] == 0 {
+					drawWrappedText(canvas, ix0, iy0+(iy1-iy0)/2, "WAITING FOR BIRDS", baseScale, muted, ix1, 2, 4)
+				}
 				continue
 			}
 			showName := cfgBool(t.Config, "show_name", true)
@@ -545,7 +547,7 @@ func pickBirdForTile(birds []GridBird, t widgets.Tile, autoIdx int) (GridBird, b
 		}
 	}
 	if idx < 0 || idx >= len(birds) {
-		idx = idx % len(birds)
+		return GridBird{}, false
 	}
 	return birds[idx], true
 }

@@ -45,6 +45,7 @@ type Slide struct {
 	Name        string        `json:"name,omitempty"`
 	Disabled    bool          `json:"disabled,omitempty"`
 	DurationSec int           `json:"duration_sec,omitempty"`
+	MediaStyle  string        `json:"media_style,omitempty"` // "" (follow frame) | "paperbirb" | "classic" | "illustrated" | "photo"
 	FramedMat   bool          `json:"framed_mat"`
 	Overlay     OverlayConfig `json:"overlay"`
 	Tiles       []Tile        `json:"tiles"`
@@ -52,13 +53,14 @@ type Slide struct {
 
 // FrameLayout defines a complete 12x8 grid layout (or multi-slide reel) shared by Live Displays and E-Ink.
 type FrameLayout struct {
-	Cols      int           `json:"cols"`
-	Rows      int           `json:"rows"`
-	Order     string        `json:"order,omitempty"` // "" or "sequence" | "random"
-	FramedMat bool          `json:"framed_mat"`
-	Overlay   OverlayConfig `json:"overlay"`
-	Tiles     []Tile        `json:"tiles"`
-	Slides    []Slide       `json:"slides,omitempty"`
+	Cols       int           `json:"cols"`
+	Rows       int           `json:"rows"`
+	Order      string        `json:"order,omitempty"` // "" or "sequence" | "random"
+	MediaStyle string        `json:"media_style,omitempty"`
+	FramedMat  bool          `json:"framed_mat"`
+	Overlay    OverlayConfig `json:"overlay"`
+	Tiles      []Tile        `json:"tiles"`
+	Slides     []Slide       `json:"slides,omitempty"`
 }
 
 // SizeSpec defines widget grid dimensions.
@@ -220,11 +222,12 @@ func (l *FrameLayout) GridSlideLayout(idx int) *FrameLayout {
 	}
 	sl := slides[idx]
 	return &FrameLayout{
-		Cols:      DefaultCols,
-		Rows:      DefaultRows,
-		FramedMat: sl.FramedMat,
-		Overlay:   sl.Overlay,
-		Tiles:     sl.Tiles,
+		Cols:       DefaultCols,
+		Rows:       DefaultRows,
+		MediaStyle: sl.MediaStyle,
+		FramedMat:  sl.FramedMat,
+		Overlay:    sl.Overlay,
+		Tiles:      sl.Tiles,
 	}
 }
 
@@ -239,11 +242,25 @@ func (l *FrameLayout) SlideLayout(idx int) *FrameLayout {
 	}
 	sl := slides[idx]
 	return &FrameLayout{
-		Cols:      DefaultCols,
-		Rows:      DefaultRows,
-		FramedMat: sl.FramedMat,
-		Overlay:   sl.Overlay,
-		Tiles:     sl.Tiles,
+		Cols:       DefaultCols,
+		Rows:       DefaultRows,
+		MediaStyle: sl.MediaStyle,
+		FramedMat:  sl.FramedMat,
+		Overlay:    sl.Overlay,
+		Tiles:      sl.Tiles,
+	}
+}
+
+func normalizeSlideMediaStyle(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	switch s {
+	case "paperbirb", "classic", "illustrated", "photo":
+		return s
+	default:
+		if strings.HasPrefix(s, "custom:") && len(s) > len("custom:") {
+			return s
+		}
+		return ""
 	}
 }
 
@@ -255,6 +272,7 @@ func NormalizeLayout(l *FrameLayout) *FrameLayout {
 	out := *l
 	out.Cols = DefaultCols
 	out.Rows = DefaultRows
+	out.MediaStyle = normalizeSlideMediaStyle(out.MediaStyle)
 	if strings.EqualFold(strings.TrimSpace(out.Order), "random") {
 		out.Order = "random"
 	} else {
@@ -279,6 +297,7 @@ func NormalizeLayout(l *FrameLayout) *FrameLayout {
 			if sl.DurationSec < 5 || sl.DurationSec > 3600 {
 				sl.DurationSec = 30
 			}
+			sl.MediaStyle = normalizeSlideMediaStyle(sl.MediaStyle)
 			sl.Tiles = normalizeTiles(sl.Tiles)
 			cleanSlides = append(cleanSlides, sl)
 		}
@@ -287,6 +306,7 @@ func NormalizeLayout(l *FrameLayout) *FrameLayout {
 			for _, sl := range cleanSlides {
 				if sl.IsCustomSlide() && len(sl.Tiles) > 0 {
 					out.Tiles = sl.Tiles
+					out.MediaStyle = sl.MediaStyle
 					out.FramedMat = sl.FramedMat
 					out.Overlay = sl.Overlay
 					break
