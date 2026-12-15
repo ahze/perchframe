@@ -27,8 +27,22 @@
   let resolvedArt = $derived(resolveViewArtwork(data, 'shadowbox'));
   let activeStyle = $derived(resolvedArt.primary);
   let isPaperTree = $derived(activeStyle === 'paperbirb');
+  let treeViewW = $state(0);
+  let treeViewH = $state(0);
   let tierCount = $derived(Math.max(2, Math.ceil(data.species.length / 4)));
-  let treeH = $derived(Math.max(800, 320 + tierCount * TIER_STEP + 140));
+  let baseTreeH = $derived(Math.max(800, 320 + tierCount * TIER_STEP + 140));
+  let stageWidthPx = $derived.by(() => {
+    const maxW = treeViewW > 0 ? Math.min(treeViewW, STAGE_W) : STAGE_W;
+    if (tierCount <= 2 && treeViewH > 0) {
+      const fitW = Math.floor((treeViewH * STAGE_W) / baseTreeH);
+      return Math.max(320, Math.min(maxW, fitW));
+    }
+    return maxW;
+  });
+  let minViewportTreeH = $derived(
+    stageWidthPx > 0 && treeViewH > 0 ? Math.ceil((treeViewH / stageWidthPx) * STAGE_W) : 800
+  );
+  let treeH = $derived(Math.max(baseTreeH, minViewportTreeH));
   let lowerTiers = $derived(Array.from({ length: Math.max(1, tierCount - 1) }, (_, idx) => idx + 1));
 
   let treeSlots = $derived.by((): PerchSlot[] => {
@@ -211,11 +225,17 @@
       role="region"
       aria-label="Scrollable bird tree"
       bind:this={treeScrollEl}
+      bind:clientWidth={treeViewW}
+      bind:clientHeight={treeViewH}
       onpointerdown={markTreeTouch}
       onwheel={markTreeTouch}
       ontouchstart={markTreeTouch}
     >
-      <div class="tree-stage" style:aspect-ratio={`${STAGE_W} / ${treeH}`}>
+      <div
+        class="tree-stage"
+        style:width={treeViewW > 0 ? `${stageWidthPx}px` : undefined}
+        style:aspect-ratio={`${STAGE_W} / ${treeH}`}
+      >
         <header class="sb-top">
           <div>
             <h1>{data.title}</h1>
@@ -483,7 +503,6 @@
     overflow-x: hidden;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
-    padding-bottom: 84px;
   }
 
   .tree-scroll::-webkit-scrollbar {

@@ -1,33 +1,38 @@
 :root {
-  --bg: #0c0f10;
-  --surface: #14191b;
-  --surface-2: #1c2326;
-  --border: rgba(255, 255, 255, 0.09);
-  --text: #f3f1ec;
-  --muted: #9aa5a0;
-  --accent: #4ade80;
-  --accent-ink: #062111;
-  --gold: #f5c451;
-  --danger: #f87171;
-  --glass: rgba(14, 18, 20, 0.7);
-  --glass-border: rgba(255, 255, 255, 0.14);
+  --bg: #0b0e0d;
+  --surface: #131816;
+  --surface-2: #1b221f;
+  --border: rgba(243, 241, 236, 0.1);
+  --text: #f3f0e8;
+  --fg: var(--text);
+  --muted: #94a099;
+  --text-muted: var(--muted);
+  --accent: #52c788;
+  --accent-ink: #071a10;
+  --gold: #e6b84f;
+  --danger: #e56b6f;
+  --glass: rgba(14, 19, 17, 0.84);
+  --glass-border: rgba(243, 241, 236, 0.14);
   --serif: Georgia, "Iowan Old Style", "Palatino Linotype", "Book Antiqua", serif;
+  --font-serif: var(--serif);
   --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
 }
 
 body.theme-paper {
-  --bg: #f4efe6;
-  --surface: #fbf8f2;
-  --surface-2: #ece5d8;
-  --border: rgba(26, 46, 36, 0.12);
-  --text: #18251e;
-  --muted: #5a6a60;
-  --accent: #1f6f4a;
-  --accent-ink: #ffffff;
-  --gold: #b8740e;
-  --danger: #c0392b;
-  --glass: rgba(251, 248, 242, 0.86);
-  --glass-border: rgba(26, 46, 36, 0.14);
+  --bg: #f4efe4;
+  --surface: #fbf8f1;
+  --surface-2: #ede5d5;
+  --border: rgba(28, 39, 32, 0.13);
+  --text: #1b261f;
+  --fg: var(--text);
+  --muted: #5d6b62;
+  --text-muted: var(--muted);
+  --accent: #1f6b48;
+  --accent-ink: #faf7f0;
+  --gold: #a6680c;
+  --danger: #b83b33;
+  --glass: rgba(251, 248, 241, 0.9);
+  --glass-border: rgba(28, 39, 32, 0.14);
 }
 
 * {

@@ -1,4 +1,4 @@
-import type { FrameNow, FrameProfile, RangeMode, SpeciesFacts, StateResponse, UISettings } from './types';
+import type { FrameLayout, FrameNow, FrameProfile, RangeMode, SpeciesFacts, StateResponse, UISettings } from './types';
 
 const factsCache = new Map<string, SpeciesFacts>();
 
@@ -224,6 +224,20 @@ export async function detectionAction(id: number, action: 'verify' | 'dismiss', 
   }
 }
 
+export async function installWidget(url: string): Promise<{ ok: boolean; widget?: unknown; error?: string }> {
+  const res = await fetch('/api/widgets/install', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url })
+  });
+  return res.json();
+}
+
+export async function deleteWidget(id: string): Promise<void> {
+  const res = await fetch(`/api/widgets/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+}
+
 let sharedAudioCtx: AudioContext | null = null;
 
 export function playGentleChime(): void {
@@ -277,4 +291,24 @@ export function weatherGlyph(icon: string): string {
     default:
       return '⛅';
   }
+}
+
+export async function renderPreviewImage(payload: {
+  frame_id: string;
+  width: number;
+  height: number;
+  theme: string;
+  dither: string;
+  layout: FrameLayout;
+  slide_idx: number;
+}): Promise<Blob> {
+  const res = await fetch('/api/render/preview', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) {
+    throw new Error(`Preview render failed (${res.status})`);
+  }
+  return res.blob();
 }

@@ -45,6 +45,12 @@ export interface UISettings {
   night_end: number;
   sunset_offset_min?: number;
   sunrise_offset_min?: number;
+  night_dim_kind?: 'sun' | 'fixed';
+  night_wake_kind?: 'sun' | 'fixed';
+  night_dim_not_before?: string;
+  night_dim_not_after?: string;
+  night_wake_not_before?: string;
+  night_wake_not_after?: string;
   critter_mode?: CritterMode;
   chime: boolean;
   frigate_url?: string;
@@ -129,6 +135,83 @@ export type FrameDeviceType = '' | 'eink';
 export type EInkDither = '' | '1bit' | '7color';
 export type EInkFormat = 'png' | 'bmp';
 
+export interface OverlayConfig {
+  enabled: boolean;
+  floating?: boolean;
+  show_title: boolean;
+  show_time: boolean;
+  show_weather: boolean;
+  show_controls: boolean;
+}
+
+export type TileSurface = 'card' | 'glass' | 'frameless';
+
+export interface GridTile {
+  id: string;
+  type: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  z?: number;
+  surface?: TileSurface;
+  frameless?: boolean;
+  show_header?: boolean;
+  config?: Record<string, unknown>;
+}
+
+export type SlideKind = 'custom' | 'shadowbox' | 'journal' | 'species';
+
+export interface FrameSlide {
+  id: string;
+  kind?: SlideKind;
+  name?: string;
+  disabled?: boolean;
+  duration_sec?: number;
+  framed_mat: boolean;
+  overlay: OverlayConfig;
+  tiles: GridTile[];
+}
+
+export interface FrameLayout {
+  cols: number;
+  rows: number;
+  order?: 'sequence' | 'random';
+  framed_mat: boolean;
+  overlay: OverlayConfig;
+  tiles: GridTile[];
+  slides?: FrameSlide[];
+}
+
+export interface WidgetConfigField {
+  key: string;
+  label: string;
+  type: 'bool' | 'string' | 'number' | 'url' | 'secret' | 'select';
+  options?: string[];
+  default?: unknown;
+}
+
+export interface WidgetManifest {
+  id: string;
+  name: string;
+  author?: string;
+  version?: string;
+  description?: string;
+  builtin?: boolean;
+  has_header: boolean;
+  default_frameless?: boolean;
+  default_size: { w: number; h: number };
+  min_size: { w: number; h: number };
+  config_fields?: WidgetConfigField[];
+}
+
+export interface RenderedCustomWidget {
+  kicker?: string;
+  value?: string;
+  subtitle?: string;
+  rows?: string[];
+}
+
 export interface FrameProfile {
   id: string;
   name: string;
@@ -139,6 +222,7 @@ export interface FrameProfile {
   cycle_views?: DisplayView[];
   view_cycle_min?: number;
   gallery_layout?: GalleryLayout;
+  layout?: FrameLayout | null;
   auto_cycle_views?: boolean;
   theme: ThemeMode;
   custom_overrides?: boolean;
@@ -158,6 +242,12 @@ export interface FrameProfile {
   night_end: number;
   sunset_offset_min?: number;
   sunrise_offset_min?: number;
+  night_dim_kind?: 'sun' | 'fixed';
+  night_wake_kind?: 'sun' | 'fixed';
+  night_dim_not_before?: string;
+  night_dim_not_after?: string;
+  night_wake_not_before?: string;
+  night_wake_not_after?: string;
   chime: boolean;
   has_audio: boolean;
   hide_dock: boolean;
@@ -170,6 +260,10 @@ export interface FrameProfile {
   eink_height?: number;
   eink_dither?: EInkDither;
   eink_format?: EInkFormat;
+  eink_refresh_sec?: number;
+  eink_battery_v?: number;
+  eink_rssi?: number;
+  eink_fw?: string;
   last_poll_at?: string;
   online?: boolean;
   native_app?: boolean;
@@ -236,4 +330,6 @@ export interface StateResponse {
   species: SpeciesSummary[];
   achievements?: Achievement[];
   custom_packs?: CustomPackInfo[];
+  widgets?: WidgetManifest[];
+  custom_widgets?: Record<string, RenderedCustomWidget>;
 }

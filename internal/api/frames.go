@@ -14,6 +14,7 @@ import (
 	"github.com/ahze/perchframe/internal/media"
 	"github.com/ahze/perchframe/internal/render"
 	"github.com/ahze/perchframe/internal/wallpanel"
+	"github.com/ahze/perchframe/internal/widgets"
 )
 
 // ViewArtRule overrides which art packs and mode one display section uses.
@@ -34,51 +35,62 @@ type FrameNow struct {
 
 // FrameProfile holds per-device display settings for one physical frame or browser.
 type FrameProfile struct {
-	ID                string                 `json:"id"`
-	Name              string                 `json:"name"`
-	SyncFrom          string                 `json:"sync_from,omitempty"`        // optional frame ID whose display settings this frame mirrors
-	Current           *FrameNow              `json:"current,omitempty"`          // live now-showing telemetry from the physical frame
-	DefaultView       string                 `json:"default_view"`               // "gallery" | "shadowbox" | "journal" | "species"
-	ViewMode          string                 `json:"view_mode,omitempty"`        // "single" | "cycle" | "random"
-	CycleViews        []string               `json:"cycle_views,omitempty"`      // subset of gallery, shadowbox, journal, species
-	ViewCycleMin      int                    `json:"view_cycle_min,omitempty"`   // minutes between idle view switches
-	GalleryLayout     string                 `json:"gallery_layout,omitempty"`   // "centered" | "field_guide" | "yard_stats" | "random"
-	AutoCycleViews    bool                   `json:"auto_cycle_views,omitempty"` // legacy alias for view_mode=cycle
-	Theme             string                 `json:"theme"`                      // "dark" | "paper"
-	CustomOverrides   bool                   `json:"custom_overrides,omitempty"` // when true, display overrides Yard defaults (Theme, Artwork, View)
-	InheritArtwork    bool                   `json:"inherit_artwork,omitempty"`  // when true, inherits Yard global art library & mode
-	MediaStyle        media.Style            `json:"media_style"`                // "photo" | "illustrated" | "paperbirb" | "classic"
-	MediaMode         string                 `json:"media_mode"`                 // "priority" | "rotate" | "random"
-	ViewMediaStyle    map[string]media.Style `json:"view_media_style,omitempty"`
-	ViewArtwork       map[string]ViewArtRule `json:"view_artwork,omitempty"`
-	MediaPriority     []media.Style          `json:"media_priority"`
-	MediaRotateHours  int                    `json:"media_rotate_hours"`
-	MediaRotateOffset int                    `json:"media_rotate_offset"`
-	PropsMode         string                 `json:"props_mode"`   // "off" | "natural" | "fun"
-	CritterMode       string                 `json:"critter_mode"` // "hide" | "badge" | "show"
-	RotateSec         int                    `json:"rotate_sec"`
-	NightMode         string                 `json:"night_mode,omitempty"` // "sun" | "custom" | "off"
-	NightStart        int                    `json:"night_start"`
-	NightEnd          int                    `json:"night_end"`
-	SunsetOffsetMin   int                    `json:"sunset_offset_min,omitempty"`
-	SunriseOffsetMin  int                    `json:"sunrise_offset_min,omitempty"`
-	Chime             bool                   `json:"chime"`
-	HasAudio          *bool                  `json:"has_audio"`
-	HideDock          bool                   `json:"hide_dock"`
-	LockFrame         bool                   `json:"lock_frame,omitempty"`
-	TVMat             bool                   `json:"tv_mat"`
-	UIScale           int                    `json:"ui_scale,omitempty"` // 85 | 100 | 115 | 130
-	WallPanelURL      string                 `json:"wallpanel_url,omitempty"`
-	DeviceType        string                 `json:"device_type,omitempty"` // "" ("interactive") | "eink"
-	EInkWidth         int                    `json:"eink_width,omitempty"`
-	EInkHeight        int                    `json:"eink_height,omitempty"`
-	EInkDither        string                 `json:"eink_dither,omitempty"` // "" | "1bit" | "7color"
-	EInkFormat        string                 `json:"eink_format,omitempty"` // "" ("png") | "bmp"
-	LastPollAt        string                 `json:"last_poll_at,omitempty"`
-	Online            bool                   `json:"online,omitempty"`
-	NativeApp         bool                   `json:"native_app,omitempty"`
-	ActiveMediaStyle  media.Style            `json:"active_media_style,omitempty"`
-	MediaRotateInMin  int                    `json:"media_rotate_in_min,omitempty"`
+	ID                 string                 `json:"id"`
+	Name               string                 `json:"name"`
+	SyncFrom           string                 `json:"sync_from,omitempty"`        // optional frame ID whose display settings this frame mirrors
+	Current            *FrameNow              `json:"current,omitempty"`          // live now-showing telemetry from the physical frame
+	DefaultView        string                 `json:"default_view"`               // "gallery" | "shadowbox" | "journal" | "species"
+	ViewMode           string                 `json:"view_mode,omitempty"`        // "single" | "cycle" | "random"
+	CycleViews         []string               `json:"cycle_views,omitempty"`      // subset of gallery, shadowbox, journal, species
+	ViewCycleMin       int                    `json:"view_cycle_min,omitempty"`   // minutes between idle view switches
+	GalleryLayout      string                 `json:"gallery_layout,omitempty"`   // "centered" | "field_guide" | "yard_stats" | "random"
+	Layout             *widgets.FrameLayout   `json:"layout,omitempty"`           // optional unified 12x8 grid Frame Builder layout
+	AutoCycleViews     bool                   `json:"auto_cycle_views,omitempty"` // legacy alias for view_mode=cycle
+	Theme              string                 `json:"theme"`                      // "dark" | "paper"
+	CustomOverrides    bool                   `json:"custom_overrides,omitempty"` // when true, display overrides Yard defaults (Theme, Artwork, View)
+	InheritArtwork     bool                   `json:"inherit_artwork,omitempty"`  // when true, inherits Yard global art library & mode
+	MediaStyle         media.Style            `json:"media_style"`                // "photo" | "illustrated" | "paperbirb" | "classic"
+	MediaMode          string                 `json:"media_mode"`                 // "priority" | "rotate" | "random"
+	ViewMediaStyle     map[string]media.Style `json:"view_media_style,omitempty"`
+	ViewArtwork        map[string]ViewArtRule `json:"view_artwork,omitempty"`
+	MediaPriority      []media.Style          `json:"media_priority"`
+	MediaRotateHours   int                    `json:"media_rotate_hours"`
+	MediaRotateOffset  int                    `json:"media_rotate_offset"`
+	PropsMode          string                 `json:"props_mode"`   // "off" | "natural" | "fun"
+	CritterMode        string                 `json:"critter_mode"` // "hide" | "badge" | "show"
+	RotateSec          int                    `json:"rotate_sec"`
+	NightMode          string                 `json:"night_mode,omitempty"` // "sun" | "custom" | "off"
+	NightStart         int                    `json:"night_start"`
+	NightEnd           int                    `json:"night_end"`
+	SunsetOffsetMin    int                    `json:"sunset_offset_min,omitempty"`
+	SunriseOffsetMin   int                    `json:"sunrise_offset_min,omitempty"`
+	NightDimKind       string                 `json:"night_dim_kind,omitempty"`       // "" | "sun" | "fixed"
+	NightWakeKind      string                 `json:"night_wake_kind,omitempty"`      // "" | "sun" | "fixed"
+	NightDimNotBefore  string                 `json:"night_dim_not_before,omitempty"` // "" or "HH:MM"
+	NightDimNotAfter   string                 `json:"night_dim_not_after,omitempty"`  // "" or "HH:MM"
+	NightWakeNotBefore string                 `json:"night_wake_not_before,omitempty"`
+	NightWakeNotAfter  string                 `json:"night_wake_not_after,omitempty"`
+	Chime              bool                   `json:"chime"`
+	HasAudio           *bool                  `json:"has_audio"`
+	HideDock           bool                   `json:"hide_dock"`
+	LockFrame          bool                   `json:"lock_frame,omitempty"`
+	TVMat              bool                   `json:"tv_mat"`
+	UIScale            int                    `json:"ui_scale,omitempty"` // 85 | 100 | 115 | 130
+	WallPanelURL       string                 `json:"wallpanel_url,omitempty"`
+	DeviceType         string                 `json:"device_type,omitempty"` // "" ("interactive") | "eink"
+	EInkWidth          int                    `json:"eink_width,omitempty"`
+	EInkHeight         int                    `json:"eink_height,omitempty"`
+	EInkDither         string                 `json:"eink_dither,omitempty"` // "" | "1bit" | "7color"
+	EInkFormat         string                 `json:"eink_format,omitempty"` // "" ("png") | "bmp"
+	EInkRefreshSec     int                    `json:"eink_refresh_sec,omitempty"`
+	EInkBatteryV       float64                `json:"eink_battery_v,omitempty"`
+	EInkRSSI           int                    `json:"eink_rssi,omitempty"`
+	EInkFW             string                 `json:"eink_fw,omitempty"`
+	LastPollAt         string                 `json:"last_poll_at,omitempty"`
+	Online             bool                   `json:"online,omitempty"`
+	NativeApp          bool                   `json:"native_app,omitempty"`
+	ActiveMediaStyle   media.Style            `json:"active_media_style,omitempty"`
+	MediaRotateInMin   int                    `json:"media_rotate_in_min,omitempty"`
 }
 
 type sseClient struct {
@@ -101,6 +113,7 @@ func (s *Server) defaultFrameProfile() FrameProfile {
 		ID:           "default",
 		Name:         "Default Frame",
 		DefaultView:  "gallery",
+		Layout:       widgets.DefaultLiveLayout(),
 		Theme:        s.settings.Theme,
 		MediaStyle:   s.settings.MediaStyle,
 		PropsMode:    "fun",
@@ -263,6 +276,16 @@ func normalizeFrame(f FrameProfile) FrameProfile {
 	if f.SunriseOffsetMin < -180 || f.SunriseOffsetMin > 240 {
 		f.SunriseOffsetMin = 0
 	}
+	if f.NightDimKind != "sun" && f.NightDimKind != "fixed" {
+		f.NightDimKind = ""
+	}
+	if f.NightWakeKind != "sun" && f.NightWakeKind != "fixed" {
+		f.NightWakeKind = ""
+	}
+	f.NightDimNotBefore = normalizeHHMM(f.NightDimNotBefore)
+	f.NightDimNotAfter = normalizeHHMM(f.NightDimNotAfter)
+	f.NightWakeNotBefore = normalizeHHMM(f.NightWakeNotBefore)
+	f.NightWakeNotAfter = normalizeHHMM(f.NightWakeNotAfter)
 	if f.HasAudio == nil {
 		t := true
 		f.HasAudio = &t
@@ -274,6 +297,9 @@ func normalizeFrame(f FrameProfile) FrameProfile {
 	case 85, 100, 115, 130:
 	default:
 		f.UIScale = 100
+	}
+	if f.Layout != nil {
+		f.Layout = widgets.NormalizeLayout(f.Layout)
 	}
 	f.WallPanelURL = strings.TrimRight(strings.TrimSpace(f.WallPanelURL), "/")
 	if strings.EqualFold(strings.TrimSpace(f.DeviceType), "eink") {
@@ -399,6 +425,19 @@ func (s *Server) resolveEffectiveFrameLocked(f FrameProfile) FrameProfile {
 			eff.ID = f.ID
 			eff.Name = f.Name
 			eff.SyncFrom = f.SyncFrom
+			eff.Theme = f.Theme
+			eff.CritterMode = f.CritterMode
+			eff.NightMode = f.NightMode
+			eff.NightStart = f.NightStart
+			eff.NightEnd = f.NightEnd
+			eff.SunsetOffsetMin = f.SunsetOffsetMin
+			eff.SunriseOffsetMin = f.SunriseOffsetMin
+			eff.NightDimKind = f.NightDimKind
+			eff.NightWakeKind = f.NightWakeKind
+			eff.NightDimNotBefore = f.NightDimNotBefore
+			eff.NightDimNotAfter = f.NightDimNotAfter
+			eff.NightWakeNotBefore = f.NightWakeNotBefore
+			eff.NightWakeNotAfter = f.NightWakeNotAfter
 			eff.WallPanelURL = f.WallPanelURL
 			eff.Online = f.Online
 			eff.NativeApp = f.NativeApp
@@ -413,6 +452,10 @@ func (s *Server) resolveEffectiveFrameLocked(f FrameProfile) FrameProfile {
 			eff.EInkHeight = f.EInkHeight
 			eff.EInkDither = f.EInkDither
 			eff.EInkFormat = f.EInkFormat
+			eff.EInkRefreshSec = f.EInkRefreshSec
+			eff.EInkBatteryV = f.EInkBatteryV
+			eff.EInkRSSI = f.EInkRSSI
+			eff.EInkFW = f.EInkFW
 			eff.LastPollAt = f.LastPollAt
 		}
 	}
@@ -475,11 +518,42 @@ func (s *Server) recordEInkPoll(frameID, birdName, style string) {
 	if fp, ok := s.frames[id]; ok && fp.DeviceType == "eink" {
 		now := time.Now()
 		s.einkLastPoll[id] = now
+		fp.LastPollAt = now.UTC().Format(time.RFC3339)
+		s.frames[id] = fp
+		s.saveFrameFile(fp)
 		s.frameNow[id] = FrameNow{
 			View:      "eink",
 			Bird:      strings.TrimSpace(birdName),
 			Style:     strings.TrimSpace(style),
-			UpdatedAt: now.UTC().Format(time.RFC3339),
+			UpdatedAt: fp.LastPollAt,
+		}
+	}
+	s.mu.Unlock()
+}
+
+func (s *Server) recordEInkTelemetry(frameID string, batteryV float64, rssi int, fw string) {
+	if batteryV <= 0 && rssi == 0 && fw == "" {
+		return
+	}
+	id := sanitizeFrameID(frameID)
+	s.mu.Lock()
+	if fp, ok := s.frames[id]; ok && fp.DeviceType == "eink" {
+		changed := false
+		if batteryV > 0 && fp.EInkBatteryV != batteryV {
+			fp.EInkBatteryV = batteryV
+			changed = true
+		}
+		if rssi != 0 && fp.EInkRSSI != rssi {
+			fp.EInkRSSI = rssi
+			changed = true
+		}
+		if fw != "" && fp.EInkFW != fw {
+			fp.EInkFW = fw
+			changed = true
+		}
+		if changed {
+			s.frames[id] = fp
+			s.saveFrameFile(fp)
 		}
 	}
 	s.mu.Unlock()
@@ -626,7 +700,7 @@ func (s *Server) handleFrames(w http.ResponseWriter, r *http.Request) {
 		list := s.listFramesLocked()
 		s.mu.RUnlock()
 		if !s.auth.IsAdminRequest(r) {
-			list = redactFramesForPublic(list)
+			list = redactFramesForPublic(list, s.widgets.SecretConfigKeys())
 		}
 		writeJSON(w, http.StatusOK, list)
 		return
@@ -658,6 +732,13 @@ func (s *Server) handleFrames(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "a frame with that name already exists"})
 			return
 		}
+		if fp.Layout == nil && fp.SyncFrom == "" {
+			if fp.DeviceType == "eink" {
+				fp.Layout = widgets.DefaultEInkLayout()
+			} else {
+				fp.Layout = widgets.DefaultLiveLayout()
+			}
+		}
 	}
 	s.frames[fp.ID] = fp
 	s.saveFrameFile(fp)
@@ -688,6 +769,59 @@ func (s *Server) handleFrameByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := sanitizeFrameID(parts[0])
+
+	if len(parts) == 2 && parts[1] == "setup.sh" && r.Method == http.MethodGet {
+		fp := s.getFrame(id)
+		ext := "png"
+		if fp.EInkFormat == "bmp" {
+			ext = "bmp"
+		}
+		pullURL := fmt.Sprintf("%s/api/render.%s?frame=%s", requestBaseURL(r), ext, fp.ID)
+		script := fmt.Sprintf(`#!/usr/bin/env bash
+set -euo pipefail
+# PerchFrame 1-Click Raspberry Pi + Pimoroni Inky Setup (%s)
+FRAME_ID="%s"
+PULL_URL="%s"
+mkdir -p /opt/perchframe
+cat << 'PYEOF' > /opt/perchframe/update-inky.py
+#!/usr/bin/env python3
+import os, sys, urllib.request
+from PIL import Image
+from inky.auto import auto
+
+url = os.environ["PULL_URL"]
+etag_file = "/opt/perchframe/last.etag"
+img_file = "/opt/perchframe/latest.png"
+headers = {"User-Agent": "PerchFrame-Inky/1.0"}
+if os.path.exists(etag_file):
+    headers["If-None-Match"] = open(etag_file).read().strip()
+
+req = urllib.request.Request(url, headers=headers)
+try:
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        open(img_file, "wb").write(resp.read())
+        if resp.headers.get("ETag"):
+            open(etag_file, "w").write(resp.headers["ETag"])
+except urllib.error.HTTPError as e:
+    if e.code == 304:
+        sys.exit(0)
+    raise
+
+disp = auto()
+img = Image.open(img_file).convert("RGB").resize(disp.resolution)
+disp.set_image(img)
+disp.show()
+PYEOF
+chmod +x /opt/perchframe/update-inky.py
+PULL_URL="$PULL_URL" python3 /opt/perchframe/update-inky.py || true
+(crontab -l 2>/dev/null | grep -v "update-inky.py"; echo "*/15 * * * * PULL_URL='$PULL_URL' /usr/bin/python3 /opt/perchframe/update-inky.py") | crontab -
+echo "PerchFrame Inky frame '$FRAME_ID' installed and scheduled every 15m!"
+`, fp.Name, fp.ID, pullURL)
+		w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(script))
+		return
+	}
 
 	if len(parts) == 2 && parts[1] == "now" && r.Method == http.MethodPost {
 		if !requireSameOriginWrite(w, r) {

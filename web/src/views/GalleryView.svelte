@@ -65,7 +65,7 @@
   let hasSidePanel = $derived((galleryLayout === 'field_guide' || galleryLayout === 'yard_stats') && Boolean(current));
   let sky = $derived(skyPhase(data.local_hour, data.weather));
   let activePlaying = $derived(Boolean(current?.audio_url && playingUrl === current.audio_url && isPlaying));
-  let showDigestChip = $derived(data.species_today > 0 && data.local_hour >= 8 && data.local_hour <= 11);
+  let showDigestChip = $derived(data.species_today > 0 && data.local_hour >= 6 && data.local_hour <= 13);
 
   let hourlyMax = $derived(Math.max(1, ...data.hourly));
   let recentVisitors = $derived(data.species.slice(0, galleryLayout === 'yard_stats' ? 4 : 3));
@@ -275,7 +275,7 @@
         {#if data.birdnet_online}
           <span>Listening · {data.species_today} species · {data.detections_today} calls today</span>
         {:else}
-          <span>Reconnecting to BirdNET-Go...</span>
+          <span>Connecting to backyard microphone...</span>
         {/if}
       </div>
       {#if data.is_yesterday_fallback}
@@ -652,6 +652,16 @@
       rgba(8, 11, 12, 0.88) 100%
     );
     pointer-events: none;
+  }
+
+  :global(body.theme-paper) .gallery:not(.is-photo) .scrim {
+    background: linear-gradient(
+      180deg,
+      rgba(244, 239, 228, 0.45) 0%,
+      rgba(244, 239, 228, 0) 24%,
+      rgba(244, 239, 228, 0) 60%,
+      rgba(244, 239, 228, 0.85) 100%
+    );
   }
 
   .tap-zone {

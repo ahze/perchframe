@@ -135,7 +135,7 @@
     grid-auto-rows: max-content;
     gap: 16px;
     align-content: start;
-    padding-bottom: 12px;
+    padding: 6px 2px 16px;
     scrollbar-width: thin;
     scrollbar-color: var(--border) transparent;
   }
