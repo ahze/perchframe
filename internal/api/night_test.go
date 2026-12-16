@@ -4,7 +4,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ahze/perchframe/internal/media"
 	"github.com/ahze/perchframe/internal/weather"
+	"github.com/ahze/perchframe/internal/widgets"
 )
 
 func TestResolveNightWindow(t *testing.T) {
@@ -73,4 +75,71 @@ func TestResolveNightWindow(t *testing.T) {
 			t.Fatalf("expected inactive for off mode")
 		}
 	})
+}
+
+func TestPreserveRememberedFrameSettings(t *testing.T) {
+	customReel := &widgets.FrameLayout{
+		Cols: 12,
+		Rows: 8,
+		Slides: []widgets.Slide{
+			{ID: "alysia-1", Name: "Alysia Custom", DurationSec: 45, Tiles: []widgets.Tile{{ID: "t1", Type: "bird_hero", X: 0, Y: 0, W: 12, H: 8}}},
+		},
+	}
+	defaultReel := widgets.DefaultLiveLayout()
+
+	// 1. Start with Alysia's own custom Reel, Inky Plates art, 115% UI Scale, and Slate theme
+	saved := FrameProfile{
+		ID:            "frame-fdb358",
+		Name:          "Alysia",
+		Theme:         "slate",
+		UIScale:       115,
+		MediaStyle:    media.StyleIllustrated,
+		MediaMode:     "priority",
+		MediaPriority: []media.Style{media.StyleIllustrated},
+		PropsMode:     "off",
+		Layout:        customReel,
+	}
+
+	// 2. Toggle Follow Default ON (client sends SyncFrom="default" along with current payload)
+	followPayload := saved
+	followPayload.SyncFrom = "default"
+	saved = preserveRememberedFrameSettings(saved, followPayload)
+
+	// 3. While following Default, client edits Theme to "dusk" (payload carries Default's effective reel/art)
+	editWhileLinked := saved
+	editWhileLinked.Theme = "dusk"
+	editWhileLinked.Layout = defaultReel
+	editWhileLinked.MediaStyle = media.StylePaperBIRB
+	editWhileLinked.MediaMode = "random"
+	editWhileLinked.MediaPriority = []media.Style{media.StylePaperBIRB, media.StylePhoto}
+	saved = preserveRememberedFrameSettings(saved, editWhileLinked)
+
+	// 4. Toggle back to Custom (client sends SyncFrom="" while payload still carries Default's effective reel/art)
+	unlinkPayload := editWhileLinked
+	unlinkPayload.SyncFrom = ""
+	saved = preserveRememberedFrameSettings(saved, unlinkPayload)
+
+	if saved.UIScale != 115 || saved.Theme != "dusk" {
+		t.Fatalf("lost room preferences across toggle: ui_scale=%d theme=%q", saved.UIScale, saved.Theme)
+	}
+	if saved.Layout == nil || len(saved.Layout.Slides) != 1 || saved.Layout.Slides[0].ID != "alysia-1" {
+		t.Fatalf("lost remembered custom reel across Follow Default -> Custom toggle: %+v", saved.Layout)
+	}
+	if len(saved.MediaPriority) != 1 || saved.MediaPriority[0] != media.StyleIllustrated || saved.MediaMode != "priority" {
+		t.Fatalf("lost remembered custom artwork across toggle: priority=%v mode=%q", saved.MediaPriority, saved.MediaMode)
+	}
+
+	// 5. Toggle Follow Yard (InheritArtwork) ON then OFF — custom Inky Plates artwork must come back
+	followYard := saved
+	followYard.InheritArtwork = true
+	followYard.MediaPriority = []media.Style{media.StylePaperBIRB, media.StylePhoto}
+	followYard.MediaMode = "rotate"
+	saved = preserveRememberedFrameSettings(saved, followYard)
+
+	unfollowYard := followYard
+	unfollowYard.InheritArtwork = false
+	saved = preserveRememberedFrameSettings(saved, unfollowYard)
+	if len(saved.MediaPriority) != 1 || saved.MediaPriority[0] != media.StyleIllustrated || saved.MediaMode != "priority" {
+		t.Fatalf("lost remembered custom artwork across Follow Yard -> Custom toggle: priority=%v mode=%q", saved.MediaPriority, saved.MediaMode)
+	}
 }

@@ -8,6 +8,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInstaller;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
@@ -15,6 +16,7 @@ import android.media.AudioManager;
 import android.net.Uri;
 import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
+import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -48,6 +50,9 @@ import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.net.URL;
 import java.util.Enumeration;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import javax.net.ssl.HttpsURLConnection;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -58,15 +63,67 @@ public class MainActivity extends Activity {
     private static final String MDNS_TYPE = "_perchframe._tcp.";
 
     private WebView webView;
+    private TextView reconnectView;
     private TextView gearBtn;
     private View returnOverlay;
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private volatile boolean hasLoadError = false;
+    private volatile boolean nightScreenOff = false;
+    private final Runnable reconnectRunnable = () -> {
+        String u = getSavedUrl();
+        if (u != null && !u.isEmpty() && webView != null) {
+            webView.loadUrl(u);
+        }
+    };
+    private final Runnable nightHeartbeatRunnable = this::tickNightHeartbeat;
+
+    private void tickNightHeartbeat() {
+        if (webView != null) {
+            try {
+                webView.resumeTimers();
+                webView.evaluateJavascript(
+                    "window.__perchframeNativeTick && window.__perchframeNativeTick()",
+                    null
+                );
+            } catch (Exception ignored) {
+            }
+        }
+        if (nightScreenOff) {
+            handler.postDelayed(nightHeartbeatRunnable, 30000L);
+        }
+    }
     private int cornerTaps = 0;
     private long lastCornerTapMs = 0;
 
     private NsdManager nsdManager;
     private DiscoveryListenerImpl discoveryListener;
     private AlertDialog discoveryDialog;
+    private final AtomicBoolean resolvingMdns = new AtomicBoolean(false);
+    private PowerManager.WakeLock nightPollWakeLock;
+    private WifiManager.WifiLock nightWifiLock;
+    private WifiManager.MulticastLock mdnsMulticastLock;
+    private String pendingUpdateUrl = null;
+    private String pendingUpdateTag = null;
+    private volatile String activeInstallToken = null;
+
+    private static class KioskWebView extends WebView {
+        private final MainActivity act;
+
+        KioskWebView(MainActivity act) {
+            super(act);
+            this.act = act;
+        }
+
+        @Override
+        protected void onWindowVisibilityChanged(int visibility) {
+            // Keep Chromium JS timers and EventSource alive while the physical backlight is off overnight.
+            if (act.nightScreenOff && visibility != View.VISIBLE) {
+                super.onWindowVisibilityChanged(View.VISIBLE);
+                return;
+            }
+            super.onWindowVisibilityChanged(visibility);
+        }
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -75,11 +132,17 @@ public class MainActivity extends Activity {
         applyImmersiveMode();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
-        webView = new WebView(this);
+        webView = new KioskWebView(this);
         webView.setBackgroundColor(0xFF0C0F10);
         WebSettings ws = webView.getSettings();
         ws.setJavaScriptEnabled(true);
         ws.setDomStorageEnabled(true);
+        ws.setAllowFileAccess(false);
+        ws.setAllowContentAccess(false);
+        ws.setAllowFileAccessFromFileURLs(false);
+        ws.setAllowUniversalAccessFromFileURLs(false);
+        ws.setGeolocationEnabled(false);
+        ws.setSaveFormData(false);
         ws.setMediaPlaybackRequiresUserGesture(false);
         ws.setUseWideViewPort(true);
         ws.setLoadWithOverviewMode(true);
@@ -92,6 +155,18 @@ public class MainActivity extends Activity {
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xFF0C0F10);
         root.addView(webView, new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        ));
+
+        reconnectView = new TextView(this);
+        reconnectView.setBackgroundColor(0xFF080C0B);
+        reconnectView.setTextColor(0xFF6B8078);
+        reconnectView.setTextSize(16f);
+        reconnectView.setGravity(Gravity.CENTER);
+        reconnectView.setText("Reconnecting to PerchFrame...");
+        reconnectView.setVisibility(View.GONE);
+        root.addView(reconnectView, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT
         ));
@@ -128,13 +203,101 @@ public class MainActivity extends Activity {
         super.onResume();
         hideReturnOverlay();
         applyImmersiveMode();
+        if (pendingUpdateUrl != null && Build.VERSION.SDK_INT >= 26 && getPackageManager().canRequestPackageInstalls()) {
+            String url = pendingUpdateUrl;
+            String tag = pendingUpdateTag != null ? pendingUpdateTag : "update";
+            pendingUpdateUrl = null;
+            pendingUpdateTag = null;
+            startApkDownload(tag, url);
+            return;
+        }
+        String saved = getSavedUrl();
+        if ((saved == null || saved.isEmpty()) && discoveryDialog == null) {
+            startMdnsDiscovery(true);
+        }
     }
 
     @Override
     protected void onDestroy() {
+        handler.removeCallbacks(reconnectRunnable);
+        handler.removeCallbacks(nightHeartbeatRunnable);
+        releaseNightWakeLock();
         hideReturnOverlay();
         stopMdnsDiscovery();
+        if (webView != null) {
+            try {
+                webView.stopLoading();
+                webView.removeJavascriptInterface("PerchFrameNative");
+                webView.destroy();
+            } catch (Exception ignored) {
+            }
+            webView = null;
+        }
         super.onDestroy();
+    }
+
+    @SuppressWarnings("deprecation")
+    private void acquireNightWakeLock() {
+        try {
+            if (nightPollWakeLock == null || !nightPollWakeLock.isHeld()) {
+                PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                if (pm != null) {
+                    nightPollWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "perchframe:night_poll");
+                    nightPollWakeLock.setReferenceCounted(false);
+                    // Cap at 16 hours as a safety ceiling; released automatically on screenOn() / onDestroy().
+                    nightPollWakeLock.acquire(16L * 60L * 60L * 1000L);
+                }
+            }
+            if (nightWifiLock == null || !nightWifiLock.isHeld()) {
+                WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                if (wm != null) {
+                    int mode = Build.VERSION.SDK_INT >= 29
+                        ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                        : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+                    nightWifiLock = wm.createWifiLock(mode, "perchframe:night_wifi");
+                    nightWifiLock.setReferenceCounted(false);
+                    nightWifiLock.acquire();
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void releaseNightWakeLock() {
+        try {
+            if (nightPollWakeLock != null && nightPollWakeLock.isHeld()) {
+                nightPollWakeLock.release();
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            if (nightWifiLock != null && nightWifiLock.isHeld()) {
+                nightWifiLock.release();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void acquireMulticastLock() {
+        try {
+            if (mdnsMulticastLock != null && mdnsMulticastLock.isHeld()) return;
+            WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wm != null) {
+                mdnsMulticastLock = wm.createMulticastLock("perchframe:mdns");
+                mdnsMulticastLock.setReferenceCounted(false);
+                mdnsMulticastLock.acquire();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void releaseMulticastLock() {
+        try {
+            if (mdnsMulticastLock != null && mdnsMulticastLock.isHeld()) {
+                mdnsMulticastLock.release();
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     @Override
@@ -142,14 +305,27 @@ public class MainActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         if (intent != null && intent.hasExtra(PackageInstaller.EXTRA_STATUS)) {
+            String expectedToken = activeInstallToken;
+            String gotToken = intent.getStringExtra("pf_install_token");
+            if (expectedToken == null || !expectedToken.equals(gotToken)) {
+                return;
+            }
             int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
             if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
                 Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
                 if (confirm != null) {
+                    confirm.removeFlags(
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                            | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+                    );
                     startActivity(confirm);
                 }
                 return;
-            } else if (status == PackageInstaller.STATUS_SUCCESS) {
+            }
+            activeInstallToken = null;
+            if (status == PackageInstaller.STATUS_SUCCESS) {
                 Toast.makeText(this, "PerchFrame updated", Toast.LENGTH_SHORT).show();
                 return;
             } else if (status != PackageInstaller.STATUS_FAILURE_ABORTED) {
@@ -190,7 +366,9 @@ public class MainActivity extends Activity {
             if (!s.getScheme().equalsIgnoreCase(t.getScheme())) return false;
             if (s.getHost() == null || t.getHost() == null) return false;
             if (!s.getHost().equalsIgnoreCase(t.getHost())) return false;
-            return s.getPort() == t.getPort();
+            int sp = s.getPort() != -1 ? s.getPort() : ("https".equalsIgnoreCase(s.getScheme()) ? 443 : 80);
+            int tp = t.getPort() != -1 ? t.getPort() : ("https".equalsIgnoreCase(t.getScheme()) ? 443 : 80);
+            return sp == tp;
         } catch (Exception ignored) {
             return false;
         }
@@ -261,6 +439,17 @@ public class MainActivity extends Activity {
             raw = raw.substring(0, 6);
         }
         return "frame-" + raw;
+    }
+
+    private String getAppVersion() {
+        try {
+            String v = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            if (v != null && !v.trim().isEmpty()) {
+                return v.trim();
+            }
+        } catch (Exception ignored) {
+        }
+        return "0.1.0";
     }
 
     private String getDeviceName() {
@@ -344,7 +533,7 @@ public class MainActivity extends Activity {
                 };
 
             new AlertDialog.Builder(this)
-                .setTitle("PerchFrame \u00b7 " + getDeviceIP())
+                .setTitle("PerchFrame v" + getAppVersion() + " \u00b7 " + getFrameDeviceId() + " (" + getDeviceIP() + ")")
                 .setItems(items, (d, which) -> {
                     String choice = items[which];
                     if (choice.startsWith("Find PerchFrame")) {
@@ -389,13 +578,42 @@ public class MainActivity extends Activity {
     private void startMdnsDiscovery(final boolean autoConnectFirst) {
         runOnUiThread(() -> {
             stopMdnsDiscovery();
+            boolean offline = "offline".equals(getDeviceIP());
+            if (offline && autoConnectFirst) {
+                discoveryDialog = new AlertDialog.Builder(this)
+                    .setTitle("Connect to Wi-Fi First")
+                    .setMessage("Join your home Wi-Fi network, then tap \"\u2190 Back to PerchFrame\" to auto-discover your server.")
+                    .setCancelable(false)
+                    .setPositiveButton("Open Wi-Fi Settings", (d, w) -> {
+                        discoveryDialog = null;
+                        try {
+                            showReturnOverlay();
+                            startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS));
+                        } catch (Exception ignored) {
+                        }
+                    })
+                    .setNeutralButton("Enter URL", (d, w) -> {
+                        discoveryDialog = null;
+                        promptForUrl();
+                    })
+                    .show();
+                return;
+            }
             discoveryDialog = new AlertDialog.Builder(this)
                 .setTitle("Searching for PerchFrame...")
-                .setMessage("Looking for PerchFrame servers on your Wi-Fi network (_perchframe._tcp)...")
+                .setMessage("Looking for PerchFrame servers on Wi-Fi (" + getDeviceIP() + ")...")
                 .setCancelable(true)
                 .setPositiveButton("Enter URL Manually", (d, w) -> {
                     stopMdnsDiscovery();
                     promptForUrl();
+                })
+                .setNeutralButton("Wi-Fi Settings", (d, w) -> {
+                    stopMdnsDiscovery();
+                    try {
+                        showReturnOverlay();
+                        startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS));
+                    } catch (Exception ignored) {
+                    }
                 })
                 .setNegativeButton("Cancel", (d, w) -> {
                     stopMdnsDiscovery();
@@ -404,6 +622,7 @@ public class MainActivity extends Activity {
                 .show();
 
             try {
+                acquireMulticastLock();
                 nsdManager = (NsdManager) getSystemService(Context.NSD_SERVICE);
                 if (nsdManager != null) {
                     discoveryListener = new DiscoveryListenerImpl(this, autoConnectFirst);
@@ -422,6 +641,8 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {
         }
         discoveryListener = null;
+        resolvingMdns.set(false);
+        releaseMulticastLock();
         if (discoveryDialog != null && discoveryDialog.isShowing()) {
             try {
                 discoveryDialog.dismiss();
@@ -433,6 +654,7 @@ public class MainActivity extends Activity {
 
     private void onMdnsResolved(final String name, final String hostIp, final int port, final boolean autoConnect) {
         runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed() || webView == null) return;
             stopMdnsDiscovery();
             final String foundUrl = withFrameParam("http://" + hostIp + ":" + port);
             if (autoConnect) {
@@ -460,6 +682,7 @@ public class MainActivity extends Activity {
 
     private void promptForUrl() {
         runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
             final EditText input = new EditText(this);
             input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
             input.setHint("http://192.168.1.50:8082/?frame=kitchen");
@@ -511,9 +734,11 @@ public class MainActivity extends Activity {
         @Override
         public void onServiceFound(NsdServiceInfo service) {
             if (service == null || act.nsdManager == null) return;
+            if (!act.resolvingMdns.compareAndSet(false, true)) return;
             try {
                 act.nsdManager.resolveService(service, new ResolveListenerImpl(act, autoConnect));
             } catch (Exception ignored) {
+                act.resolvingMdns.set(false);
             }
         }
     }
@@ -527,10 +752,14 @@ public class MainActivity extends Activity {
             this.autoConnect = autoConnect;
         }
 
-        @Override public void onResolveFailed(NsdServiceInfo serviceInfo, int errorCode) {}
+        @Override
+        public void onResolveFailed(NsdServiceInfo serviceInfo, int errorCode) {
+            act.resolvingMdns.set(false);
+        }
 
         @Override
         public void onServiceResolved(NsdServiceInfo serviceInfo) {
+            act.resolvingMdns.set(false);
             if (serviceInfo == null || serviceInfo.getHost() == null) return;
             String host = serviceInfo.getHost().getHostAddress();
             int port = serviceInfo.getPort();
@@ -554,24 +783,53 @@ public class MainActivity extends Activity {
             return !act.isSameOriginAsSaved(request.getUrl().toString());
         }
 
-        private static final String DARK_RECONNECT_HTML =
-            "<!doctype html><html><body style=\"margin:0;height:100vh;display:flex;align-items:center;"
-            + "justify-content:center;background:#080c0b;color:#6b8078;font-family:sans-serif;font-size:16px;\">"
-            + "Reconnecting to PerchFrame...</body></html>";
-
         private void scheduleReconnect(WebView view) {
+            act.hasLoadError = true;
             act.runOnUiThread(() -> {
+                if (act.reconnectView != null) {
+                    act.reconnectView.setVisibility(View.VISIBLE);
+                }
                 if (view != null) {
-                    view.loadDataWithBaseURL(null, DARK_RECONNECT_HTML, "text/html", "utf-8", null);
+                    try {
+                        view.stopLoading();
+                    } catch (Exception ignored) {
+                    }
                 }
             });
-            act.handler.removeCallbacksAndMessages(this);
-            act.handler.postDelayed(() -> {
-                String u = act.getSavedUrl();
-                if (u != null && !u.isEmpty() && act.webView != null) {
-                    act.webView.loadUrl(u);
+            act.handler.removeCallbacks(act.reconnectRunnable);
+            act.handler.postDelayed(act.reconnectRunnable, 4000);
+        }
+
+        @Override
+        public void onPageStarted(WebView view, String url, Bitmap favicon) {
+            super.onPageStarted(view, url, favicon);
+            if (act.isSameOriginAsSaved(url)) {
+                act.hasLoadError = false;
+            }
+        }
+
+        @Override
+        public void onPageFinished(WebView view, String url) {
+            super.onPageFinished(view, url);
+            if (!act.hasLoadError && act.isSameOriginAsSaved(url)) {
+                act.runOnUiThread(() -> {
+                    if (act.reconnectView != null) {
+                        act.reconnectView.setVisibility(View.GONE);
+                    }
+                });
+            }
+        }
+
+        @Override
+        @SuppressWarnings("deprecation")
+        public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
+            if (failingUrl != null && act.isSameOriginAsSaved(failingUrl)) {
+                String saved = act.getSavedUrl();
+                String cur = view != null ? view.getUrl() : null;
+                if (failingUrl.equals(saved) || failingUrl.equals(cur)) {
+                    scheduleReconnect(view);
                 }
-            }, 5000);
+            }
         }
 
         @Override
@@ -598,7 +856,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String getInfo() {
-            return "{\"app\":\"perchframe-kiosk\",\"version\":\"1.0.0\",\"device_id\":\"" + act.getFrameDeviceId() + "\"}";
+            return "{\"app\":\"perchframe-kiosk\",\"version\":\"" + act.getAppVersion() + "\",\"device_id\":\"" + act.getFrameDeviceId() + "\"}";
         }
 
         @JavascriptInterface
@@ -638,6 +896,10 @@ public class MainActivity extends Activity {
         public void screenOff() {
             act.runOnUiThread(() -> {
                 if (!verifyOriginOnUI()) return;
+                act.nightScreenOff = true;
+                act.acquireNightWakeLock();
+                act.handler.removeCallbacks(act.nightHeartbeatRunnable);
+                act.handler.postDelayed(act.nightHeartbeatRunnable, 30000L);
                 act.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 WindowManager.LayoutParams lp = act.getWindow().getAttributes();
                 lp.screenBrightness = 0.005f;
@@ -657,6 +919,9 @@ public class MainActivity extends Activity {
         public void screenOn() {
             act.runOnUiThread(() -> {
                 if (!verifyOriginOnUI()) return;
+                act.nightScreenOff = false;
+                act.handler.removeCallbacks(act.nightHeartbeatRunnable);
+                act.releaseNightWakeLock();
                 try {
                     PowerManager pm = (PowerManager) act.getSystemService(Context.POWER_SERVICE);
                     if (pm != null) {
@@ -778,9 +1043,56 @@ public class MainActivity extends Activity {
         new UpdateCheckThread(this).start();
     }
 
+    private static int compareSemver(String a, String b) {
+        String ca = (a == null ? "" : a.trim()).replaceFirst("^[vV]", "").split("-")[0];
+        String cb = (b == null ? "" : b.trim()).replaceFirst("^[vV]", "").split("-")[0];
+        String[] pa = ca.split("\\.");
+        String[] pb = cb.split("\\.");
+        int len = Math.max(pa.length, pb.length);
+        for (int i = 0; i < len; i++) {
+            int na = 0;
+            int nb = 0;
+            try { if (i < pa.length) na = Integer.parseInt(pa[i].replaceAll("[^0-9]", "")); } catch (Exception ignored) {}
+            try { if (i < pb.length) nb = Integer.parseInt(pb[i].replaceAll("[^0-9]", "")); } catch (Exception ignored) {}
+            if (na != nb) return Integer.compare(na, nb);
+        }
+        return 0;
+    }
+
+    private void startApkDownload(final String tag, final String apkUrl) {
+        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+            pendingUpdateTag = tag;
+            pendingUpdateUrl = apkUrl;
+            new AlertDialog.Builder(this)
+                .setTitle("Allow In-App Updates")
+                .setMessage("Grant PerchFrame permission to install updates, then tap Back to PerchFrame to continue.")
+                .setPositiveButton("Open Permission", (d, w) -> {
+                    try {
+                        showReturnOverlay();
+                        Intent i = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES);
+                        i.setData(Uri.parse("package:" + getPackageName()));
+                        startActivity(i);
+                    } catch (Exception ignored) {
+                    }
+                })
+                .setNegativeButton("Cancel", (d, w) -> {
+                    pendingUpdateTag = null;
+                    pendingUpdateUrl = null;
+                    applyImmersiveMode();
+                })
+                .show();
+            return;
+        }
+        showReturnOverlay();
+        Toast.makeText(this, "Downloading " + tag + "...", Toast.LENGTH_SHORT).show();
+        new ApkInstallThread(this, apkUrl).start();
+    }
+
     private void onUpdateCheckResult(final String tag, final String apkUrl, final String err) {
         runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
             if (err != null) {
+                hideReturnOverlay();
                 new AlertDialog.Builder(this)
                     .setTitle("App Update")
                     .setMessage(err)
@@ -788,14 +1100,20 @@ public class MainActivity extends Activity {
                     .show();
                 return;
             }
+            String curVer = getAppVersion();
+            if (compareSemver(tag, curVer) <= 0) {
+                new AlertDialog.Builder(this)
+                    .setTitle("Up to Date")
+                    .setMessage("PerchFrame Kiosk v" + curVer + " is already the latest version (" + tag + ").")
+                    .setPositiveButton("OK", (d, w) -> applyImmersiveMode())
+                    .setNeutralButton("Reinstall", (d, w) -> startApkDownload(tag, apkUrl))
+                    .show();
+                return;
+            }
             new AlertDialog.Builder(this)
                 .setTitle("PerchFrame " + tag + " Available")
-                .setMessage("Download and install the latest PerchFrame Kiosk APK over Wi-Fi?")
-                .setPositiveButton("Install Update", (d, w) -> {
-                    showReturnOverlay();
-                    Toast.makeText(this, "Downloading " + tag + "...", Toast.LENGTH_SHORT).show();
-                    new ApkInstallThread(this, apkUrl).start();
-                })
+                .setMessage("Update PerchFrame Kiosk from v" + curVer + " to " + tag + " over Wi-Fi?")
+                .setPositiveButton("Install Update", (d, w) -> startApkDownload(tag, apkUrl))
                 .setNegativeButton("Later", (d, w) -> applyImmersiveMode())
                 .show();
         });
@@ -862,14 +1180,19 @@ public class MainActivity extends Activity {
 
         @Override
         public void run() {
-            HttpURLConnection conn = null;
+            HttpsURLConnection conn = null;
             PackageInstaller.Session session = null;
             try {
+                if (apkUrl == null || !apkUrl.startsWith("https://github.com/ahze/perchframe/releases/download/")) {
+                    act.onUpdateCheckResult(null, null, "Blocked untrusted update URL.");
+                    return;
+                }
                 URL u = new URL(apkUrl);
-                conn = (HttpURLConnection) u.openConnection();
+                conn = (HttpsURLConnection) u.openConnection();
                 conn.setInstanceFollowRedirects(true);
                 conn.setConnectTimeout(8000);
-                conn.setReadTimeout(20000);
+                conn.setReadTimeout(25000);
+                conn.setRequestProperty("User-Agent", "PerchFrame-Kiosk/" + act.getAppVersion());
                 if (conn.getResponseCode() != 200) {
                     act.onUpdateCheckResult(null, null, "APK download failed (HTTP " + conn.getResponseCode() + ")");
                     return;
@@ -890,7 +1213,11 @@ public class MainActivity extends Activity {
                 out.close();
                 in.close();
 
+                String token = UUID.randomUUID().toString();
+                act.activeInstallToken = token;
                 Intent callback = new Intent(act, MainActivity.class);
+                callback.setPackage(act.getPackageName());
+                callback.putExtra("pf_install_token", token);
                 int flags = Build.VERSION.SDK_INT >= 31
                     ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE
                     : PendingIntent.FLAG_UPDATE_CURRENT;
@@ -899,6 +1226,7 @@ public class MainActivity extends Activity {
                 session.close();
                 session = null;
             } catch (Exception e) {
+                act.activeInstallToken = null;
                 if (session != null) {
                     try { session.abandon(); } catch (Exception ignored) {}
                 }

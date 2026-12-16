@@ -4,7 +4,7 @@ PerchFrame supports drop-in local art packs so you can add your own bird illustr
 
 ## Folder Layout
 
-Place each pack in its own directory under `<DATA_DIR>/packs/<pack-id>/` (for example `/var/db/perchframe/packs/my-watercolors/` or `/config/packs/my-watercolors/`):
+Place each pack in its own directory under `<DATA_DIR>/packs/<pack-id>/` (for example `/data/packs/my-watercolors/` in Docker/Podman, `./data/packs/my-watercolors/` from source, or `/var/db/perchframe/packs/my-watercolors/` on FreeBSD):
 
 ```text
 packs/
@@ -42,7 +42,7 @@ packs/
    - `<common-name-slug>.{webp,svg,png,jpg,jpeg}` (e.g. `northern-cardinal.webp`)
    - `<scientific-name-slug>.{webp,svg,png,jpg,jpeg}` (e.g. `cardinalis-cardinalis.webp`)
 
-Any species not present in your custom pack automatically falls back to the next enabled pack in your frame's **Bird Artwork** order.
+Any species not present in your custom pack automatically falls back to the next enabled pack in your frame's **Bird Artwork** order. Once placed in `<DATA_DIR>/packs/`, custom packs appear automatically in **Yard → Frames → Bird Artwork** and in **Frame Studio → Slide → Bird Artwork** (`pack:<pack-id>`) for per-slide pinning.
 
 ## Image Format Recommendations
 

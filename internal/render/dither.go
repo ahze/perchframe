@@ -44,6 +44,125 @@ var palette7Color = color.Palette{
 	color.RGBA{R: 255, G: 128, B: 0, A: 255},   // Orange
 }
 
+type renderPalette struct {
+	bg     color.RGBA
+	cardBg color.RGBA
+	border color.RGBA
+	fg     color.RGBA
+	muted  color.RGBA
+	accent color.RGBA
+}
+
+func resolveRenderPalette(rawTheme string, paperFallback bool, dither string) renderPalette {
+	th := strings.ToLower(strings.TrimSpace(rawTheme))
+	switch th {
+	case "light", "paper", "sage", "dark", "slate", "dusk":
+	default:
+		if paperFallback {
+			th = "paper"
+		} else {
+			th = "dark"
+		}
+	}
+	isLight := th == "light" || th == "paper" || th == "sage"
+
+	// 1-bit monochrome E-Ink: use pure #FFFFFF / #000000 surfaces and text so
+	// Floyd-Steinberg error diffusion never peppers the paper background with grey speckle dots.
+	if dither == "1bit" {
+		if isLight {
+			white := color.RGBA{R: 255, G: 255, B: 255, A: 255}
+			black := color.RGBA{R: 0, G: 0, B: 0, A: 255}
+			return renderPalette{bg: white, cardBg: white, border: black, fg: black, muted: black, accent: black}
+		}
+		black := color.RGBA{R: 0, G: 0, B: 0, A: 255}
+		white := color.RGBA{R: 255, G: 255, B: 255, A: 255}
+		return renderPalette{bg: black, cardBg: black, border: white, fg: white, muted: white, accent: white}
+	}
+
+	// 7-color ACeP / Spectra E-Paper: use exact hardware pigments for surfaces and typography
+	// so backgrounds stay 100% confetti-free while each theme highlights a distinct pigment accent.
+	if dither == "7color" {
+		white := color.RGBA{R: 255, G: 255, B: 255, A: 255}
+		black := color.RGBA{R: 0, G: 0, B: 0, A: 255}
+		green := color.RGBA{R: 0, G: 255, B: 0, A: 255}
+		blue := color.RGBA{R: 0, G: 0, B: 255, A: 255}
+		red := color.RGBA{R: 255, G: 0, B: 0, A: 255}
+		orange := color.RGBA{R: 255, G: 128, B: 0, A: 255}
+		switch th {
+		case "light":
+			return renderPalette{bg: white, cardBg: white, border: black, fg: black, muted: black, accent: blue}
+		case "paper":
+			return renderPalette{bg: white, cardBg: white, border: black, fg: black, muted: black, accent: red}
+		case "sage":
+			return renderPalette{bg: white, cardBg: white, border: black, fg: black, muted: black, accent: green}
+		case "slate":
+			return renderPalette{bg: black, cardBg: black, border: white, fg: white, muted: white, accent: blue}
+		case "dusk":
+			return renderPalette{bg: black, cardBg: black, border: white, fg: white, muted: white, accent: orange}
+		default:
+			return renderPalette{bg: black, cardBg: black, border: white, fg: white, muted: white, accent: green}
+		}
+	}
+
+	// Full-color 24-bit PNG / BMP rendering: match all 6 web palettes.
+	switch th {
+	case "light":
+		return renderPalette{
+			bg:     color.RGBA{R: 245, G: 247, B: 249, A: 255},
+			cardBg: color.RGBA{R: 255, G: 255, B: 255, A: 255},
+			border: color.RGBA{R: 198, G: 206, B: 216, A: 255},
+			fg:     color.RGBA{R: 17, G: 24, B: 39, A: 255},
+			muted:  color.RGBA{R: 91, G: 102, B: 119, A: 255},
+			accent: color.RGBA{R: 22, G: 121, B: 76, A: 255},
+		}
+	case "paper":
+		return renderPalette{
+			bg:     color.RGBA{R: 244, G: 239, B: 228, A: 255},
+			cardBg: color.RGBA{R: 251, G: 248, B: 241, A: 255},
+			border: color.RGBA{R: 184, G: 174, B: 156, A: 255},
+			fg:     color.RGBA{R: 30, G: 27, B: 22, A: 255},
+			muted:  color.RGBA{R: 110, G: 101, B: 86, A: 255},
+			accent: color.RGBA{R: 31, G: 107, B: 72, A: 255},
+		}
+	case "sage":
+		return renderPalette{
+			bg:     color.RGBA{R: 236, G: 242, B: 236, A: 255},
+			cardBg: color.RGBA{R: 248, G: 251, B: 248, A: 255},
+			border: color.RGBA{R: 172, G: 192, B: 178, A: 255},
+			fg:     color.RGBA{R: 21, G: 36, B: 28, A: 255},
+			muted:  color.RGBA{R: 86, G: 110, B: 96, A: 255},
+			accent: color.RGBA{R: 45, G: 106, B: 79, A: 255},
+		}
+	case "slate":
+		return renderPalette{
+			bg:     color.RGBA{R: 13, G: 17, B: 23, A: 255},
+			cardBg: color.RGBA{R: 22, G: 27, B: 34, A: 255},
+			border: color.RGBA{R: 56, G: 66, B: 80, A: 255},
+			fg:     color.RGBA{R: 230, G: 237, B: 243, A: 255},
+			muted:  color.RGBA{R: 139, G: 148, B: 158, A: 255},
+			accent: color.RGBA{R: 88, G: 166, B: 255, A: 255},
+		}
+	case "dusk":
+		return renderPalette{
+			bg:     color.RGBA{R: 21, G: 17, B: 14, A: 255},
+			cardBg: color.RGBA{R: 32, G: 26, B: 22, A: 255},
+			border: color.RGBA{R: 76, G: 62, B: 50, A: 255},
+			fg:     color.RGBA{R: 245, G: 235, B: 225, A: 255},
+			muted:  color.RGBA{R: 168, G: 150, B: 134, A: 255},
+			accent: color.RGBA{R: 232, G: 156, B: 84, A: 255},
+		}
+	default:
+		return renderPalette{
+			bg:     color.RGBA{R: 11, G: 14, B: 13, A: 255},
+			cardBg: color.RGBA{R: 19, G: 24, B: 22, A: 255},
+			border: color.RGBA{R: 50, G: 64, B: 58, A: 255},
+			fg:     color.RGBA{R: 238, G: 243, B: 240, A: 255},
+			muted:  color.RGBA{R: 142, G: 160, B: 152, A: 255},
+			accent: color.RGBA{R: 82, G: 199, B: 136, A: 255},
+		}
+	}
+}
+
 // ditherFloydSteinberg quantizes src to pal using Floyd-Steinberg error diffusion.
 func ditherFloydSteinberg(src *image.RGBA, pal color.Palette) *image.Paletted {
 	b := src.Bounds()
@@ -56,6 +175,14 @@ func ditherFloydSteinberg(src *image.RGBA, pal color.Palette) *image.Paletted {
 		for x := 0; x < w; x++ {
 			c := src.RGBAAt(b.Min.X+x, b.Min.Y+y)
 			idx := (y*w + x) * 3
+			// Snap warm archival paper mat pixels (#f5efe2 from Inky Plates) to pure white
+			// so dithering never stamps speckle boxes around transparent plate margins.
+			if c.R >= 240 && c.G >= 233 && c.B >= 218 && int(c.R)-int(c.B) <= 26 && int(c.G) >= int(c.B) {
+				buf[idx] = 255
+				buf[idx+1] = 255
+				buf[idx+2] = 255
+				continue
+			}
 			buf[idx] = float64(c.R)
 			buf[idx+1] = float64(c.G)
 			buf[idx+2] = float64(c.B)

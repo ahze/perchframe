@@ -49,7 +49,9 @@ type Server struct {
 	frames        map[string]FrameProfile
 	frameNow      map[string]FrameNow
 	einkLastPoll  map[string]time.Time
+	einkLastWrite map[string]time.Time
 	einkSlideIdx  map[string]int
+	einkHeroIdx   map[string]int
 	einkSlideAt   map[string]time.Time
 	location      birdnet.Location
 	lifeListCount map[string]int // lower common_name -> all-time count
@@ -91,37 +93,48 @@ func NewServer(cfg config.Config, bn *birdnet.Client, ms *media.Store, wc *weath
 		frames:        make(map[string]FrameProfile),
 		frameNow:      make(map[string]FrameNow),
 		einkLastPoll:  make(map[string]time.Time),
+		einkLastWrite: make(map[string]time.Time),
 		einkSlideIdx:  make(map[string]int),
+		einkHeroIdx:   make(map[string]int),
 		einkSlideAt:   make(map[string]time.Time),
 		lifeListCount: make(map[string]int),
 		lastNightMode: make(map[string]bool),
 		clients:       make(map[*sseClient]struct{}),
 		settings: UISettings{
-			SetupCompleted:  false,
-			Title:           cfg.Title,
-			BirdNETURL:      cfg.BirdNETURL,
-			Go2RTCURL:       cfg.Go2RTCURL,
-			WallPanelURL:    cfg.WallPanelURL,
-			Theme:           "dark",
-			MediaStyle:      media.StylePhoto,
-			RotateSec:       20,
-			NightMode:       "sun",
-			NightStart:      21,
-			NightEnd:        6,
-			Chime:           false,
-			FrigateURL:      cfg.FrigateURL,
-			FrigateCameras:  cfg.FrigateCameras,
-			IngestToken:     cfg.IngestToken,
-			AlertWebhookURL: cfg.AlertWebhookURL,
-			AlertOnLifeBird: true,
-			AlertOnRare:     true,
+			SetupCompleted:   false,
+			Title:            cfg.Title,
+			BirdNETURL:       cfg.BirdNETURL,
+			Go2RTCURL:        cfg.Go2RTCURL,
+			WallPanelURL:     "",
+			Theme:            "dark",
+			MediaStyle:       media.StylePaperBIRB,
+			EnabledMedia:     []media.Style{media.StylePaperBIRB, media.StyleClassic, media.StyleIllustrated, media.StylePhoto},
+			DefaultMediaMode: "random",
+			PropsMode:        "fun",
+			RotateSec:        30,
+			NightMode:        "off",
+			NightStart:       21,
+			NightEnd:         6,
+			Chime:            false,
+			FrigateURL:       cfg.FrigateURL,
+			FrigateCameras:   cfg.FrigateCameras,
+			IngestToken:      cfg.IngestToken,
+			AlertWebhookURL:  cfg.AlertWebhookURL,
+			AlertOnLifeBird:  true,
+			AlertOnRare:      true,
 		},
 	}
 	if raw, err := os.ReadFile(s.settingsPath); err == nil {
 		_ = json.Unmarshal(raw, &s.settings)
-		s.normalizeSettings()
-		s.applyConnectionSettings()
 	}
+	if cfg.EnvBirdNET {
+		s.settings.BirdNETURL = cfg.BirdNETURL
+	}
+	if cfg.EnvGo2RTC {
+		s.settings.Go2RTCURL = cfg.Go2RTCURL
+	}
+	s.normalizeSettings()
+	s.applyConnectionSettings()
 	s.loadFrames()
 	return s
 }
@@ -352,12 +365,18 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/auth/unlock", s.handleAuthUnlock)
 	mux.HandleFunc("/api/auth/lock", s.handleAuthLock)
 	mux.HandleFunc("/api/auth/pin", s.handleAuthPIN)
+	mux.HandleFunc("/flash", s.handleFlashRedirect)
+	mux.HandleFunc("/flash/perchframe-kiosk.apk", s.handleFlashAPK)
 	mux.Handle("/", s.spaHandler())
 	return mux
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "version": "1.0.0"})
+	ver := strings.TrimSpace(s.cfg.Version)
+	if ver == "" {
+		ver = "0.1.0"
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "version": ver})
 }
 
 func (s *Server) handleSpeciesFacts(w http.ResponseWriter, r *http.Request) {
@@ -439,18 +458,31 @@ func (s *Server) spaHandler() http.Handler {
 		if p == "" {
 			p = "index.html"
 		}
-		if f, err := s.uiFS.Open(p); err == nil {
-			_ = f.Close()
-			if strings.HasPrefix(p, "assets/") {
-				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-			} else {
+		if p == "flash/" || p == "flash/index.html" {
+			if raw, err := fs.ReadFile(s.uiFS, "flash/index.html"); err == nil {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
 				w.Header().Set("Cache-Control", "no-store")
+				_, _ = w.Write(raw)
+				return
 			}
-			fileServer.ServeHTTP(w, r)
+			http.NotFound(w, r)
 			return
 		}
-		// Never serve index.html for missing hashed assets
-		if strings.HasPrefix(p, "assets/") {
+		if f, err := s.uiFS.Open(p); err == nil {
+			st, stErr := f.Stat()
+			_ = f.Close()
+			if stErr == nil && !st.IsDir() {
+				if strings.HasPrefix(p, "assets/") {
+					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+				} else {
+					w.Header().Set("Cache-Control", "no-store")
+				}
+				fileServer.ServeHTTP(w, r)
+				return
+			}
+		}
+		// Never serve SPA index.html for missing static assets or /flash/* files
+		if strings.HasPrefix(p, "assets/") || strings.HasPrefix(p, "flash/") {
 			http.NotFound(w, r)
 			return
 		}

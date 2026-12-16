@@ -57,3 +57,83 @@ func TestComposeGrid1600x1200AndLast4Unique(t *testing.T) {
 		t.Fatalf("expected 1600x1200, got %v", img.Bounds())
 	}
 }
+
+func TestEInk1BitSpeckleFreeAndDistinctPalettes(t *testing.T) {
+	layout := &widgets.FrameLayout{
+		Cols:      12,
+		Rows:      8,
+		FramedMat: true,
+		Tiles: []widgets.Tile{
+			{ID: "t1", Type: "yard_tally", X: 0, Y: 7, W: 12, H: 1, Z: 1},
+		},
+	}
+
+	// 1-bit Paper White must render pure #FFFFFF background pixels with zero dither speckle noise.
+	raw1, _, err := ComposeGrid(GridData{
+		Width:  800,
+		Height: 480,
+		Theme:  "paper",
+		Dither: "1bit",
+		Format: "png",
+		Layout: layout,
+	})
+	if err != nil {
+		t.Fatalf("1bit paper ComposeGrid failed: %v", err)
+	}
+	img1, err := png.Decode(bytes.NewReader(raw1))
+	if err != nil {
+		t.Fatalf("png.Decode failed: %v", err)
+	}
+	for y := 60; y < 260; y += 5 {
+		for x := 60; x < 740; x += 5 {
+			r, g, b, _ := img1.At(x, y).RGBA()
+			if r != 0xffff || g != 0xffff || b != 0xffff {
+				t.Fatalf("expected pure speckle-free white at (%d,%d) on 1bit paper, got (%d,%d,%d)", x, y, r, g, b)
+			}
+		}
+	}
+
+	// 1-bit Ink Black must render pure #000000 background pixels with zero snow noise.
+	rawDark, _, err := ComposeGrid(GridData{
+		Width:  800,
+		Height: 480,
+		Theme:  "dark",
+		Dither: "1bit",
+		Format: "png",
+		Layout: layout,
+	})
+	if err != nil {
+		t.Fatalf("1bit dark ComposeGrid failed: %v", err)
+	}
+	imgDark, err := png.Decode(bytes.NewReader(rawDark))
+	if err != nil {
+		t.Fatalf("png.Decode dark failed: %v", err)
+	}
+	for y := 60; y < 260; y += 5 {
+		for x := 60; x < 740; x += 5 {
+			r, g, b, _ := imgDark.At(x, y).RGBA()
+			if r != 0 || g != 0 || b != 0 {
+				t.Fatalf("expected pure snow-free black at (%d,%d) on 1bit dark, got (%d,%d,%d)", x, y, r, g, b)
+			}
+		}
+	}
+
+	// Full-color palettes must produce distinct output across all 6 themes.
+	seen := make(map[string]string)
+	for _, th := range []string{"light", "paper", "sage", "dark", "slate", "dusk"} {
+		raw, _, err := ComposeGrid(GridData{
+			Width:  400,
+			Height: 240,
+			Theme:  th,
+			Layout: layout,
+		})
+		if err != nil {
+			t.Fatalf("full-color theme %q failed: %v", th, err)
+		}
+		key := string(raw)
+		if prev, dup := seen[key]; dup {
+			t.Fatalf("theme %q rendered identical bitmap to theme %q", th, prev)
+		}
+		seen[key] = th
+	}
+}

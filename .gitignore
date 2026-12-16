@@ -4,6 +4,7 @@ data/
 web/node_modules/
 web/dist/*
 !web/dist/.keep
+web/public/flash/perchframe-kiosk.apk
 android/build/
 android/.keystore/
 _site/

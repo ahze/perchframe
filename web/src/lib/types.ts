@@ -52,6 +52,7 @@ export interface UISettings {
   night_wake_not_before?: string;
   night_wake_not_after?: string;
   critter_mode?: CritterMode;
+  has_audio?: boolean;
   chime: boolean;
   frigate_url?: string;
   frigate_cameras?: string;
@@ -132,6 +133,7 @@ export interface FrameNow {
 }
 
 export type FrameDeviceType = '' | 'eink';
+export type EInkPresetId = '' | 'trmnl' | 'inky73s6' | 'inky133s6' | 'inky73' | 'esp32' | 'kindle' | 'custom';
 export type EInkDither = '' | '1bit' | '7color';
 export type EInkFormat = 'png' | 'bmp';
 
@@ -168,6 +170,7 @@ export interface FrameSlide {
   name?: string;
   disabled?: boolean;
   duration_sec?: number;
+  repeat_every?: number;
   media_style?: MediaStyle | '';
   framed_mat: boolean;
   overlay: OverlayConfig;
@@ -178,6 +181,8 @@ export interface FrameLayout {
   cols: number;
   rows: number;
   order?: 'sequence' | 'random';
+  spotlight_slide_id?: string;
+  spotlight_every?: number;
   framed_mat: boolean;
   overlay: OverlayConfig;
   tiles: GridTile[];
@@ -257,6 +262,7 @@ export interface FrameProfile {
   ui_scale?: number;
   wallpanel_url?: string;
   device_type?: FrameDeviceType;
+  eink_preset?: EInkPresetId;
   eink_width?: number;
   eink_height?: number;
   eink_dither?: EInkDither;
@@ -299,6 +305,7 @@ export interface CustomPackInfo {
 }
 
 export interface StateResponse {
+  version?: string;
   title: string;
   updated_at: string;
   date_label: string;

@@ -24,6 +24,7 @@ nav = [
     { "Custom Art Packs" = "custom-art-packs.md" },
     { "Security & Access Control" = "security.md" },
   ] },
+  { "Web Flasher" = "/flash/" },
   { "Live Demo" = "/demo/" },
   { "PaperBIRB" = "https://paperbirb.perchframe.org" },
 ]

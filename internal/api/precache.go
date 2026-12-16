@@ -49,7 +49,30 @@ func (s *Server) handleCachePrecache(w http.ResponseWriter, r *http.Request) {
 	s.precacheMu.Unlock()
 
 	s.mu.RLock()
-	enabled := append([]media.Style(nil), s.settings.EnabledMedia...)
+	seenPacks := make(map[media.Style]bool, 4)
+	var enabled []media.Style
+	addPack := func(st media.Style) {
+		st = media.NormalizeStyle(st)
+		if !seenPacks[st] {
+			seenPacks[st] = true
+			enabled = append(enabled, st)
+		}
+	}
+	if def, ok := s.frames["default"]; ok {
+		for _, st := range def.MediaPriority {
+			addPack(st)
+		}
+	}
+	for _, fp := range s.frames {
+		if fp.SyncFrom == "" && !fp.InheritArtwork {
+			for _, st := range fp.MediaPriority {
+				addPack(st)
+			}
+		}
+	}
+	for _, st := range s.settings.EnabledMedia {
+		addPack(st)
+	}
 	ignored := append([]string(nil), s.settings.IgnoredSpecies...)
 	s.mu.RUnlock()
 	if len(enabled) == 0 {

@@ -26,6 +26,7 @@ import (
 
 // StateResponse is the full payload consumed by the PerchFrame Svelte UI.
 type StateResponse struct {
+	Version             string                            `json:"version,omitempty"`
 	Title               string                            `json:"title"`
 	UpdatedAt           string                            `json:"updated_at"`
 	DateLabel           string                            `json:"date_label"`
@@ -420,6 +421,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		latestDet = &dets[0]
 	}
 	resp := StateResponse{
+		Version:             s.cfg.Version,
 		Title:               settings.Title,
 		UpdatedAt:           now.Format("3:04 PM"),
 		DateLabel:           now.Format("Monday, January 2"),
@@ -607,7 +609,11 @@ func (s *Server) handlePhoto(w http.ResponseWriter, r *http.Request) {
 	if ctype == "image/svg+xml" {
 		w.Header().Set("Content-Security-Policy", "sandbox")
 	}
-	w.Header().Set("Cache-Control", "public, max-age=86400")
+	if len(order) > 0 && resolvedStyle != "" && resolvedStyle != order[0] {
+		w.Header().Set("Cache-Control", "public, max-age=120")
+	} else {
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(raw)
 }
@@ -639,9 +645,24 @@ func (s *Server) handleExportEBird(w http.ResponseWriter, r *http.Request) {
 
 	dets, err := s.birdnet.FetchDetections(ctx, limit, startDate)
 	if err != nil {
-		http.Error(w, "upstream birdnet unavailable", http.StatusBadGateway)
-		return
+		extraOnly := s.ingest.List(time.Time{}, limit)
+		if len(extraOnly) == 0 {
+			http.Error(w, "upstream birdnet unavailable", http.StatusBadGateway)
+			return
+		}
+		dets = extraOnly
+	} else {
+		var ingestSince time.Time
+		if rng == "today" {
+			ingestSince = time.Date(now.Year(), now.Month(), now.Day()-1, 0, 0, 0, 0, now.Location())
+		} else if rng == "7d" {
+			ingestSince = now.AddDate(0, 0, -7)
+		}
+		if extra := s.ingest.List(ingestSince, limit); len(extra) > 0 {
+			dets = mergeDetections(dets, extra)
+		}
 	}
+	normalizeDetectionsTZ(dets, now.Location())
 	type agg struct {
 		common string
 		sci    string
@@ -736,10 +757,11 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 	}
 	format = render.NormalizeFormat(format)
 
-	paperTheme := isLightTheme(frame.Theme)
+	renderTheme := normalizeTheme(frame.Theme)
 	if th := strings.TrimSpace(r.URL.Query().Get("theme")); th != "" {
-		paperTheme = isLightTheme(th)
+		renderTheme = normalizeTheme(th)
 	}
+	paperTheme := isLightTheme(renderTheme)
 
 	s.mu.RLock()
 	ignored := append([]string(nil), s.settings.IgnoredSpecies...)
@@ -763,8 +785,14 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 	todayCalls := 0
 	hourly := make([]int, 24)
 	sourceOnline := false
-	if dets, err := s.birdnet.FetchDetections(ctx, 1000, ""); err == nil {
+	dets, fetchErr := s.birdnet.FetchDetections(ctx, 1000, "")
+	if fetchErr == nil {
 		sourceOnline = true
+	}
+	if extra := s.ingest.List(now.AddDate(0, 0, -7), 100); len(extra) > 0 {
+		dets = mergeDetections(dets, extra)
+	}
+	if len(dets) > 0 {
 		normalizeDetectionsTZ(dets, now.Location())
 		for i := range dets {
 			d := dets[i]
@@ -794,28 +822,6 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if matched == nil {
-		if dets, err := s.birdnet.FetchDetections(ctx, 1000, "7d"); err == nil {
-			normalizeDetectionsTZ(dets, now.Location())
-			for i := range dets {
-				d := dets[i]
-				if isIgnoredSpecies(ignored, d.CommonName) {
-					continue
-				}
-				if critterMode == "hide" && isCritterSpecies(d.CommonName, d.ScientificName) {
-					continue
-				}
-				if matched == nil {
-					matched = &dets[i]
-				}
-				low := strings.ToLower(strings.TrimSpace(d.CommonName))
-				if _, ok := seenSpecies[low]; !ok && len(uniqueDets) < 10 {
-					seenSpecies[low] = len(uniqueDets)
-					uniqueDets = append(uniqueDets, d)
-				}
-			}
-		}
-	}
 
 	wxInfo := weather.Info{}
 	headerRight := now.Format("Mon Jan 2")
@@ -837,7 +843,7 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 	var traitLines []string
 	factNote := ""
 	cacheRev := media.CacheRevision()
-	etagKey := fmt.Sprintf("empty|%dx%d|%v|%s|%s|%s|%s", width, height, paperTheme, dither, format, statsLine, cacheRev)
+	etagKey := fmt.Sprintf("empty|%dx%d|%s|%s|%s|%s|%s", width, height, renderTheme, dither, format, statsLine, cacheRev)
 	if matched != nil {
 		captionTitle = matched.CommonName
 		sciName = matched.ScientificName
@@ -865,11 +871,15 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 		if activeStyleKey == "" {
 			activeStyleKey = string(frame.MediaStyle)
 		}
-		etagKey = fmt.Sprintf("%d|%s|%s|%dx%d|%v|%s|%s|%s|%s|%s|%s", matched.ID, matched.CommonName, matched.Timestamp, width, height, paperTheme, dither, format, activeStyleKey, statsLine, headerRight, cacheRev)
+		etagKey = fmt.Sprintf("%d|%s|%s|%dx%d|%s|%s|%s|%s|%s|%s|%s", matched.ID, matched.CommonName, matched.Timestamp, width, height, renderTheme, dither, format, activeStyleKey, statsLine, headerRight, cacheRev)
 	}
+
+	isNight := frame.NightMode != "off" && isFrameNightNow(now, frame, wxInfo)
+	isPreviewReq := r.URL.Query().Get("preview") == "1"
 
 	var activeGridLayout *widgets.FrameLayout
 	layoutSig := ""
+	heroOffset := 0
 	var customOutputs map[string]widgets.RenderedCustom
 	if frame.Layout != nil {
 		slides := frame.Layout.EffectiveGridSlides()
@@ -878,12 +888,29 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 			if qs := strings.TrimSpace(r.URL.Query().Get("slide")); qs != "" {
 				if n, err := strconv.Atoi(qs); err == nil && n >= 0 {
 					slideIdx = n % len(slides)
+					heroOffset = n
 				}
-			} else if len(slides) > 1 {
-				slideIdx = s.nextEInkSlide(rawFrameID, len(slides), r.URL.Query().Get("preview") != "1")
+				if qh := strings.TrimSpace(r.URL.Query().Get("hero")); qh != "" {
+					if hn, herr := strconv.Atoi(qh); herr == nil && hn >= 0 {
+						heroOffset = hn
+					}
+				}
+			} else {
+				slideIdx, heroOffset = s.nextEInkSlideState(frame.ID, len(slides), frame.Layout.Order == "random", !isPreviewReq && !isNight)
 			}
 			activeGridLayout = frame.Layout.GridSlideLayout(slideIdx)
-			layoutSig = fmt.Sprintf("s%d-%s", slideIdx, activeGridLayout.LayoutSig())
+			if len(uniqueDets) > 1 && isSingleAutoHeroSlide(activeGridLayout) {
+				rot := heroOffset % len(uniqueDets)
+				if rot > 0 {
+					rotated := make([]birdnet.Detection, len(uniqueDets))
+					copy(rotated, uniqueDets[rot:])
+					copy(rotated[len(uniqueDets)-rot:], uniqueDets[:rot])
+					uniqueDets = rotated
+					matched = &uniqueDets[0]
+					captionTitle = matched.CommonName
+				}
+			}
+			layoutSig = fmt.Sprintf("s%d-h%d-%s", slideIdx, heroOffset, activeGridLayout.LayoutSig())
 			if activeGridLayout.HasClockTile() {
 				layoutSig += "-" + now.Format("15:04")
 			}
@@ -898,18 +925,25 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 	}
 	etagKey += "|" + layoutSig
 
-	if rawFrameID != "" && r.URL.Query().Get("preview") != "1" {
-		s.recordEInkPoll(rawFrameID, captionTitle, string(frame.MediaStyle))
+	activePollStyle := frame.ActiveMediaStyle
+	if activePollStyle == "" {
+		activePollStyle = frame.MediaStyle
 	}
 
 	sum := sha256.Sum256([]byte(etagKey))
 	etag := `"pf-` + hex.EncodeToString(sum[:8]) + `"`
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if inm := strings.TrimSpace(r.Header.Get("If-None-Match")); inm != "" && (inm == etag || inm == "W/"+etag) {
+		if rawFrameID != "" && !isPreviewReq {
+			s.recordEInkPoll(rawFrameID, captionTitle, string(activePollStyle))
+		}
 		w.Header().Set("ETag", etag)
-		w.Header().Set("Cache-Control", "public, max-age=60")
+		w.Header().Set("Cache-Control", "no-cache")
 		w.WriteHeader(http.StatusNotModified)
 		return
+	}
+	if rawFrameID != "" && !isPreviewReq {
+		s.recordEInkPoll(rawFrameID, captionTitle, string(activePollStyle))
 	}
 
 	order := []media.Style{}
@@ -962,17 +996,7 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if i == 0 {
-				facts := s.media.GetSpeciesFacts(ctx, d.CommonName, d.ScientificName)
-				if facts.Habitat != "" {
-					gb.Traits = append(gb.Traits, "HABITAT: "+facts.Habitat)
-				}
-				if facts.Diet != "" {
-					gb.Traits = append(gb.Traits, "DIET: "+facts.Diet)
-				}
-				if facts.Size != "" {
-					gb.Traits = append(gb.Traits, "SIZE: "+facts.Size)
-				}
-				gb.Note = facts.Note
+				gb.Traits, gb.Note = s.populateGridBirdFacts(ctx, d.CommonName, d.ScientificName)
 			}
 			gridBirds = append(gridBirds, gb)
 		}
@@ -984,6 +1008,7 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 		outBytes, contentType, err := render.ComposeGrid(render.GridData{
 			Width:         width,
 			Height:        height,
+			Theme:         renderTheme,
 			PaperTheme:    paperTheme,
 			Dither:        dither,
 			Format:        format,
@@ -1009,11 +1034,7 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("ETag", etag)
-		if frame.Layout != nil && len(frame.Layout.EffectiveGridSlides()) > 1 && strings.TrimSpace(r.URL.Query().Get("slide")) == "" {
-			w.Header().Set("Cache-Control", "no-cache")
-		} else {
-			w.Header().Set("Cache-Control", "public, max-age=60")
-		}
+		w.Header().Set("Cache-Control", "no-cache")
 		w.Header().Set("Content-Type", contentType)
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(outBytes)
@@ -1043,6 +1064,7 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 	outBytes, contentType, err := render.ComposeSnapshotOptions(imgBytes, render.Options{
 		Width:          width,
 		Height:         height,
+		Theme:          renderTheme,
 		PaperTheme:     paperTheme,
 		Title:          captionTitle,
 		Subtitle:       captionSub,
@@ -1065,7 +1087,7 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 	} else {
 		w.Header().Set("ETag", etag)
-		w.Header().Set("Cache-Control", "public, max-age=60")
+		w.Header().Set("Cache-Control", "no-cache")
 	}
 	w.Header().Set("Content-Type", contentType)
 	w.WriteHeader(http.StatusOK)
@@ -1138,11 +1160,63 @@ func (s *Server) handleDetectionAction(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// nextEInkSlide returns the active slide index for an E-Ink frame and optionally advances it
-// per device poll (with a 10s debounce so rapid retries do not skip slides).
-func (s *Server) nextEInkSlide(frameID string, numSlides int, advance bool) int {
-	if numSlides <= 1 {
-		return 0
+func isSingleAutoHeroSlide(l *widgets.FrameLayout) bool {
+	if l == nil {
+		return false
+	}
+	heroes := 0
+	autoSlot := false
+	for _, t := range l.Tiles {
+		if t.Type == "bird_hero" {
+			heroes++
+			rawSlot := "auto"
+			if t.Config != nil {
+				if sv, ok := t.Config["slot"].(string); ok && strings.TrimSpace(sv) != "" {
+					rawSlot = strings.TrimSpace(sv)
+				}
+			}
+			if strings.EqualFold(rawSlot, "auto") {
+				autoSlot = true
+			}
+		}
+	}
+	return heroes == 1 && autoSlot
+}
+
+func (s *Server) populateGridBirdFacts(ctx context.Context, commonName, sciName string) (traits []string, note string) {
+	facts := s.media.GetSpeciesFacts(ctx, commonName, sciName)
+	if facts.Habitat != "" {
+		traits = append(traits, "HABITAT: "+facts.Habitat)
+	}
+	if facts.Diet != "" {
+		traits = append(traits, "DIET: "+facts.Diet)
+	}
+	if facts.Size != "" {
+		traits = append(traits, "SIZE: "+facts.Size)
+	}
+	if len(traits) == 0 {
+		if facts.Family != "" {
+			traits = append(traits, "FAMILY: "+facts.Family)
+		}
+		if facts.Season != "" {
+			traits = append(traits, "SEASON: "+facts.Season)
+		}
+		if facts.Conservation != "" {
+			traits = append(traits, "STATUS: "+facts.Conservation)
+		}
+	}
+	note = facts.Note
+	if note == "" {
+		note = s.media.GetCachedBlurb(commonName, sciName)
+	}
+	return traits, note
+}
+
+// nextEInkSlideState returns the active slide index and visitor-deck index for an E-Ink frame,
+// advancing per device poll with a 3s duplicate-retry debounce.
+func (s *Server) nextEInkSlideState(frameID string, numSlides int, randomOrder bool, advance bool) (slideIdx, heroIdx int) {
+	if numSlides <= 0 {
+		return 0, 0
 	}
 	if frameID == "" {
 		frameID = "default"
@@ -1150,17 +1224,27 @@ func (s *Server) nextEInkSlide(frameID string, numSlides int, advance bool) int 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	idx := s.einkSlideIdx[frameID] % numSlides
+	hIdx := s.einkHeroIdx[frameID]
 	if advance {
 		now := time.Now()
 		if last, ok := s.einkSlideAt[frameID]; !ok || now.Sub(last) >= 3*time.Second {
 			if ok {
-				idx = (idx + 1) % numSlides
+				hIdx++
+				if numSlides > 1 {
+					if randomOrder {
+						step := 1 + int(now.UnixNano()%int64(numSlides-1))
+						idx = (idx + step) % numSlides
+					} else {
+						idx = (idx + 1) % numSlides
+					}
+				}
 			}
 			s.einkSlideIdx[frameID] = idx
+			s.einkHeroIdx[frameID] = hIdx
 			s.einkSlideAt[frameID] = now
 		}
 	}
-	return idx
+	return idx, hIdx
 }
 
 // handleRenderPreview renders a draft FrameLayout slide directly as PNG for the Frame Builder Studio.
@@ -1186,10 +1270,25 @@ func (s *Server) handleRenderPreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	norm := widgets.NormalizeLayout(req.Layout)
+	var placeholderCustom map[string]widgets.RenderedCustom
 	activeSlide := norm.SlideLayout(req.SlideIdx)
 	if activeSlide == nil || len(activeSlide.Tiles) == 0 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "slide has no tiles"})
-		return
+		msg := "Add a widget to preview on E-Ink"
+		slides := norm.EffectiveSlides()
+		if req.SlideIdx >= 0 && req.SlideIdx < len(slides) && !slides[req.SlideIdx].IsCustomSlide() {
+			msg = "Interactive live view - skipped on E-Ink hardware"
+		}
+		activeSlide = &widgets.FrameLayout{
+			Cols:    widgets.DefaultCols,
+			Rows:    widgets.DefaultRows,
+			Overlay: widgets.OverlayConfig{Enabled: true, ShowTitle: true},
+			Tiles: []widgets.Tile{
+				{ID: "empty_hint", Type: "_preview_notice", X: 1, Y: 2, W: 10, H: 4, Surface: "card", ShowHeader: true},
+			},
+		}
+		placeholderCustom = map[string]widgets.RenderedCustom{
+			"empty_hint": {Kicker: "E-INK PREVIEW", Value: "NO E-INK TILES", Subtitle: msg},
+		}
 	}
 	width := req.Width
 	height := req.Height
@@ -1199,7 +1298,8 @@ func (s *Server) handleRenderPreview(w http.ResponseWriter, r *http.Request) {
 	if height < 200 || height > 2400 {
 		height = 480
 	}
-	paperTheme := isLightTheme(req.Theme)
+	renderTheme := normalizeTheme(req.Theme)
+	paperTheme := isLightTheme(renderTheme)
 	dither := req.Dither
 	if dither == "" {
 		dither = "none"
@@ -1224,8 +1324,14 @@ func (s *Server) handleRenderPreview(w http.ResponseWriter, r *http.Request) {
 	hourly := make([]int, 24)
 	sourceOnline := false
 
-	if dets, err := s.birdnet.FetchDetections(ctx, 1000, ""); err == nil {
+	dets, fetchErr := s.birdnet.FetchDetections(ctx, 1000, "")
+	if fetchErr == nil {
 		sourceOnline = true
+	}
+	if extra := s.ingest.List(now.AddDate(0, 0, -7), 100); len(extra) > 0 {
+		dets = mergeDetections(dets, extra)
+	}
+	if len(dets) > 0 {
 		normalizeDetectionsTZ(dets, now.Location())
 		for i := range dets {
 			d := dets[i]
@@ -1292,24 +1398,14 @@ func (s *Server) handleRenderPreview(w http.ResponseWriter, r *http.Request) {
 			Source:         d.Source,
 			Count:          speciesTodayCount[low],
 		}
-		if i < 6 {
+		if i < 10 {
 			slug := media.Slug(d.CommonName)
 			if raw, _, _, ierr := s.media.GetImageByOrderSized(ctx, slug, d.CommonName, d.ScientificName, order, 1024); ierr == nil {
 				gb.ImageBytes = raw
 			}
 		}
 		if i == 0 {
-			facts := s.media.GetSpeciesFacts(ctx, d.CommonName, d.ScientificName)
-			if facts.Habitat != "" {
-				gb.Traits = append(gb.Traits, "HABITAT: "+facts.Habitat)
-			}
-			if facts.Diet != "" {
-				gb.Traits = append(gb.Traits, "DIET: "+facts.Diet)
-			}
-			if facts.Size != "" {
-				gb.Traits = append(gb.Traits, "SIZE: "+facts.Size)
-			}
-			gb.Note = facts.Note
+			gb.Traits, gb.Note = s.populateGridBirdFacts(ctx, d.CommonName, d.ScientificName)
 		}
 		gridBirds = append(gridBirds, gb)
 	}
@@ -1323,11 +1419,15 @@ func (s *Server) handleRenderPreview(w http.ResponseWriter, r *http.Request) {
 		wxSun = strings.TrimSpace("SUN " + wxInfo.Sunrise + " - " + wxInfo.Sunset)
 	}
 	tempC := int(math.Round(float64(wxInfo.TempF-32) * 5.0 / 9.0))
-	customOutputs := s.evalLayoutCustomWidgets(ctx, activeSlide, yardTitle, loc, matched, wxInfo, len(todaySpecies), todayCalls)
+	customOutputs := placeholderCustom
+	if customOutputs == nil {
+		customOutputs = s.evalLayoutCustomWidgets(ctx, activeSlide, yardTitle, loc, matched, wxInfo, len(todaySpecies), todayCalls)
+	}
 
 	outBytes, contentType, err := render.ComposeGrid(render.GridData{
 		Width:         width,
 		Height:        height,
+		Theme:         renderTheme,
 		PaperTheme:    paperTheme,
 		Dither:        dither,
 		Format:        "png",

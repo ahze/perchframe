@@ -30,6 +30,22 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Build Android Kiosk APK
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -z "${ANDROID_KEYSTORE_B64}" ]; then
+            echo "ERROR: ANDROID_KEYSTORE_B64 secret is missing; refusing to sign release APK with a throwaway keystore." >&2
+            exit 1
+          fi
+          mkdir -p .keystore
+          echo "${ANDROID_KEYSTORE_B64}" | base64 -d > .keystore/perchframe.keystore
+          bash build-apk.sh
+          mkdir -p ../dist ../web/public/flash
+          cp build/perchframe-kiosk.apk ../dist/perchframe-kiosk.apk
+          cp build/perchframe-kiosk.apk ../web/public/flash/perchframe-kiosk.apk
+
       - name: Build Svelte UI
         working-directory: web
         run: npm ci && npm run check && npm run build
@@ -51,20 +67,6 @@ jobs:
               go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" \
               -o "dist/perchframed-${os}-${arch}" ./cmd/perchframed
           done
-
-      - name: Build Android Kiosk APK
-        working-directory: android
-        env:
-          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
-        run: |
-          if [ -z "${ANDROID_KEYSTORE_B64}" ]; then
-            echo "ERROR: ANDROID_KEYSTORE_B64 secret is missing; refusing to sign release APK with a throwaway keystore." >&2
-            exit 1
-          fi
-          mkdir -p .keystore
-          echo "${ANDROID_KEYSTORE_B64}" | base64 -d > .keystore/perchframe.keystore
-          bash build-apk.sh
-          cp build/perchframe-kiosk.apk ../dist/perchframe-kiosk.apk
 
       - name: Generate SHA256SUMS
         working-directory: dist

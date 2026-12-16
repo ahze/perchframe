@@ -21,6 +21,8 @@ type Config struct {
 	FrigateCameras  string
 	IngestToken     string
 	AlertWebhookURL string
+	Version         string
+	ShowVersion     bool
 }
 
 // Load parses environment variables and CLI flags.
@@ -59,6 +61,7 @@ func Load() Config {
 	flag.StringVar(&cfg.FrigateCameras, "frigate-cameras", cfg.FrigateCameras, "Optional comma-separated Frigate camera filter")
 	flag.StringVar(&cfg.IngestToken, "ingest-token", cfg.IngestToken, "Optional bearer token for POST /api/ingest")
 	flag.StringVar(&cfg.AlertWebhookURL, "alert-webhook-url", cfg.AlertWebhookURL, "Optional ntfy, Discord, or Home Assistant webhook URL for notable birds")
+	flag.BoolVar(&cfg.ShowVersion, "version", false, "Print version and exit")
 	flag.Parse()
 
 	cfg.BirdNETURL = strings.TrimRight(cfg.BirdNETURL, "/")

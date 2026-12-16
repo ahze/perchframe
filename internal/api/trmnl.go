@@ -10,6 +10,7 @@ import (
 
 	"github.com/ahze/perchframe/internal/media"
 	"github.com/ahze/perchframe/internal/weather"
+	"github.com/ahze/perchframe/internal/widgets"
 )
 
 // trmnlFrameID derives a stable PerchFrame frame ID and friendly ID from TRMNL's MAC ID header.
@@ -31,38 +32,60 @@ func trmnlFrameID(mac string) (frameID, friendly string) {
 	return "trmnl", "PF-TRMNL"
 }
 
+func isSafeHostHeader(h string) bool {
+	if h == "" || len(h) > 253 {
+		return false
+	}
+	for _, r := range h {
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '-' || r == '_' || r == ':' || r == '[' || r == ']') {
+			return false
+		}
+	}
+	return true
+}
+
 func requestBaseURL(r *http.Request) string {
 	scheme := "http"
 	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
 		scheme = "https"
 	}
-	host := r.Host
-	if host == "" {
+	host := strings.TrimSpace(r.Host)
+	if !isSafeHostHeader(host) {
 		host = "127.0.0.1:8082"
 	}
 	return scheme + "://" + host
 }
 
-func (s *Server) ensureTRMNLFrame(frameID string, width, height int) FrameProfile {
+func (s *Server) ensureTRMNLFrame(frameID string, width, height int, allowCreate bool) FrameProfile {
 	id := sanitizeFrameID(frameID)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if fp, ok := s.frames[id]; ok {
-		changed := false
-		if width >= 200 && width <= 1600 && fp.EInkWidth == 0 {
-			fp.EInkWidth = width
-			changed = true
+		if fp.DeviceType == "eink" {
+			changed := false
+			if fp.EInkPreset == "" {
+				fp.EInkPreset = "trmnl"
+				changed = true
+			}
+			if width >= 200 && width <= 1600 && fp.EInkWidth == 0 {
+				fp.EInkWidth = width
+				changed = true
+			}
+			if height >= 200 && height <= 1600 && fp.EInkHeight == 0 {
+				fp.EInkHeight = height
+				changed = true
+			}
+			if changed {
+				fp = normalizeFrame(fp)
+				s.frames[id] = fp
+				s.saveFrameFile(fp)
+			}
 		}
-		if height >= 200 && height <= 1600 && fp.EInkHeight == 0 {
-			fp.EInkHeight = height
-			changed = true
-		}
-		if changed {
-			fp = normalizeFrame(fp)
-			s.frames[id] = fp
-			s.saveFrameFile(fp)
-		}
-		return s.resolveEffectiveFrameLocked(fp)
+		eff := s.resolveEffectiveFrameLocked(fp)
+		_, activeStyle, rotMin := effectiveMediaOrder(eff, s.nowInLocation(s.location))
+		eff.ActiveMediaStyle = activeStyle
+		eff.MediaRotateInMin = rotMin
+		return eff
 	}
 	if width < 200 || width > 1600 {
 		width = 800
@@ -75,10 +98,12 @@ func (s *Server) ensureTRMNLFrame(frameID string, width, height int) FrameProfil
 		ID:             id,
 		Name:           strings.ToUpper(strings.ReplaceAll(id, "-", " ")),
 		DeviceType:     "eink",
+		EInkPreset:     "trmnl",
 		EInkWidth:      width,
 		EInkHeight:     height,
 		EInkDither:     "1bit",
 		EInkFormat:     "bmp",
+		Layout:         widgets.DefaultEInkLayout(),
 		Theme:          "paper",
 		InheritArtwork: true,
 		MediaStyle:     media.StylePaperBIRB,
@@ -86,9 +111,15 @@ func (s *Server) ensureTRMNLFrame(frameID string, width, height int) FrameProfil
 		HasAudio:       &no,
 		Chime:          false,
 	})
-	s.frames[id] = fp
-	s.saveFrameFile(fp)
-	return s.resolveEffectiveFrameLocked(fp)
+	if allowCreate && len(s.frames) < 50 {
+		s.frames[id] = fp
+		s.saveFrameFile(fp)
+	}
+	eff := s.resolveEffectiveFrameLocked(fp)
+	_, activeStyle, rotMin := effectiveMediaOrder(eff, s.nowInLocation(s.location))
+	eff.ActiveMediaStyle = activeStyle
+	eff.MediaRotateInMin = rotMin
+	return eff
 }
 
 // handleTRMNLSetup implements the TRMNL BYOS /api/setup auto-provisioning endpoint.
@@ -104,7 +135,8 @@ func (s *Server) handleTRMNLSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	wPx, _ := strconv.Atoi(r.Header.Get("Width"))
 	hPx, _ := strconv.Atoi(r.Header.Get("Height"))
-	fp := s.ensureTRMNLFrame(frameID, wPx, hPx)
+	allowCreate := strings.TrimSpace(mac) != "" || !s.auth.Enabled() || s.auth.IsAdminRequest(r)
+	fp := s.ensureTRMNLFrame(frameID, wPx, hPx, allowCreate)
 
 	ext := "bmp"
 	if fp.EInkFormat == "png" {
@@ -137,16 +169,24 @@ func (s *Server) handleTRMNLDisplay(w http.ResponseWriter, r *http.Request) {
 	}
 	wPx, _ := strconv.Atoi(r.Header.Get("Width"))
 	hPx, _ := strconv.Atoi(r.Header.Get("Height"))
-	fp := s.ensureTRMNLFrame(frameID, wPx, hPx)
+	allowCreate := !s.auth.Enabled() || s.auth.IsAdminRequest(r)
+	fp := s.ensureTRMNLFrame(frameID, wPx, hPx, allowCreate)
 
 	// Determine latest visible bird so filename changes only when content changes.
 	s.mu.RLock()
 	ignored := append([]string(nil), s.settings.IgnoredSpecies...)
+	loc := s.location
 	s.mu.RUnlock()
+	now := s.nowInLocation(loc)
 
 	latestKey := "empty"
 	latestBird := ""
-	if dets, err := s.birdnet.FetchDetections(r.Context(), 250, ""); err == nil {
+	dets, _ := s.birdnet.FetchDetections(r.Context(), 250, "")
+	if extra := s.ingest.List(now.AddDate(0, 0, -7), 100); len(extra) > 0 {
+		dets = mergeDetections(dets, extra)
+	}
+	if len(dets) > 0 {
+		normalizeDetectionsTZ(dets, now.Location())
 		for i := range dets {
 			d := dets[i]
 			if isIgnoredSpecies(ignored, d.CommonName) {
@@ -161,7 +201,11 @@ func (s *Server) handleTRMNLDisplay(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	s.recordEInkPoll(fp.ID, latestBird, string(fp.MediaStyle))
+	activeStyle := fp.ActiveMediaStyle
+	if activeStyle == "" {
+		activeStyle = fp.MediaStyle
+	}
+	s.recordEInkPoll(fp.ID, latestBird, string(activeStyle))
 	battV, _ := strconv.ParseFloat(strings.TrimSpace(r.Header.Get("Battery-Voltage")), 64)
 	rssi, _ := strconv.Atoi(strings.TrimSpace(r.Header.Get("RSSI")))
 	fw := strings.TrimSpace(r.Header.Get("FW-Version"))
@@ -171,15 +215,14 @@ func (s *Server) handleTRMNLDisplay(w http.ResponseWriter, r *http.Request) {
 	if refreshRate < 60 || refreshRate > 86400 {
 		refreshRate = 900
 	}
+	isNight := false
 	if fp.NightMode != "off" {
-		s.mu.RLock()
-		loc := s.location
-		s.mu.RUnlock()
 		var sunW weather.Info
 		if frameUsesSun(fp) && (loc.Latitude != 0 || loc.Longitude != 0) {
 			sunW = s.weather.Get(r.Context(), loc.Latitude, loc.Longitude)
 		}
-		if isFrameNightNow(s.nowInLocation(loc), fp, sunW) {
+		if isFrameNightNow(now, fp, sunW) {
+			isNight = true
 			if refreshRate < 3600 {
 				refreshRate = 3600
 			}
@@ -191,26 +234,22 @@ func (s *Server) handleTRMNLDisplay(w http.ResponseWriter, r *http.Request) {
 		ext = "png"
 	}
 	slideIdx := 0
+	heroIdx := 0
 	layoutPart := ""
 	slideParam := ""
 	if fp.Layout != nil {
 		slides := fp.Layout.EffectiveGridSlides()
 		if len(slides) > 0 {
-			if len(slides) > 1 {
-				slideIdx = s.nextEInkSlide(fp.ID, len(slides), true)
-			}
+			slideIdx, heroIdx = s.nextEInkSlideState(fp.ID, len(slides), fp.Layout.Order == "random", !isNight)
 			activeSlide := fp.Layout.GridSlideLayout(slideIdx)
-			layoutPart = fmt.Sprintf("|s%d|%s", slideIdx, activeSlide.LayoutSig())
+			layoutPart = fmt.Sprintf("|s%d|h%d|%s", slideIdx, heroIdx, activeSlide.LayoutSig())
 			if activeSlide.HasClockTile() {
-				s.mu.RLock()
-				loc := s.location
-				s.mu.RUnlock()
-				layoutPart += "|" + s.nowInLocation(loc).Format("15:04")
+				layoutPart += "|" + now.Format("15:04")
 			}
-			slideParam = fmt.Sprintf("&slide=%d", slideIdx)
+			slideParam = fmt.Sprintf("&slide=%d&hero=%d", slideIdx, heroIdx)
 		}
 	}
-	sig := fmt.Sprintf("%s|%dx%d|%s|%s|%s|%s%s", latestKey, fp.EInkWidth, fp.EInkHeight, fp.Theme, fp.EInkDither, ext, media.CacheRevision(), layoutPart)
+	sig := fmt.Sprintf("%s|%dx%d|%s|%s|%s|%s|%v|%s%s", latestKey, fp.EInkWidth, fp.EInkHeight, fp.Theme, fp.EInkDither, ext, activeStyle, fp.MediaPriority, media.CacheRevision(), layoutPart)
 	sum := sha256.Sum256([]byte(sig))
 	ver := hex.EncodeToString(sum[:6])
 

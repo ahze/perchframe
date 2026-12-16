@@ -29,7 +29,18 @@ adb wait-for-device
 adb devices
 
 echo "Installing PerchFrame Kiosk (${APK})..."
-adb install -r "${APK}"
+if ! INSTALL_OUT=$(adb install -r "${APK}" 2>&1); then
+  if printf '%s' "${INSTALL_OUT}" | grep -q "INSTALL_FAILED_UPDATE_INCOMPATIBLE"; then
+    echo "Replacing previous dev-signed APK with release-signed PerchFrame Kiosk..."
+    adb uninstall org.perchframe.kiosk >/dev/null 2>&1 || true
+    adb install -r "${APK}"
+  else
+    printf '%s\n' "${INSTALL_OUT}" >&2
+    exit 1
+  fi
+else
+  printf '%s\n' "${INSTALL_OUT}"
+fi
 
 echo "Granting backlight control & configuring kiosk display settings..."
 adb shell "
@@ -37,6 +48,9 @@ appops set org.perchframe.kiosk WRITE_SETTINGS allow
 appops set --uid org.perchframe.kiosk WRITE_SETTINGS allow
 appops set org.perchframe.kiosk SYSTEM_ALERT_WINDOW allow
 appops set org.perchframe.kiosk REQUEST_INSTALL_PACKAGES allow
+appops set org.perchframe.kiosk RUN_IN_BACKGROUND allow 2>/dev/null || true
+appops set org.perchframe.kiosk RUN_ANY_IN_BACKGROUND allow 2>/dev/null || true
+dumpsys deviceidle whitelist +org.perchframe.kiosk 2>/dev/null || true
 settings put global stay_on_while_plugged_in 7
 settings put system screen_off_timeout 2147483647
 settings put system screen_brightness_mode 0

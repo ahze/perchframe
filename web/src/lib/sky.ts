@@ -1,4 +1,137 @@
-import type { DisplayView, MediaMode, MediaStyle, StateResponse, WeatherInfo } from './types';
+import type { DisplayView, FrameLayout, FrameSlide, MediaMode, MediaStyle, StateResponse, WeatherInfo } from './types';
+
+export interface ReelPlaybackStep {
+  slide: FrameSlide;
+  baseIndex: number;
+  isRepeat: boolean;
+  stepKey: string;
+}
+
+export interface ReelReturnTarget {
+  slide: FrameSlide;
+  baseIndex: number;
+}
+
+export function effectiveSlideRepeatEvery(
+  slide: FrameSlide,
+  layout?: Pick<FrameLayout, 'spotlight_slide_id' | 'spotlight_every'> | null
+): number {
+  let ev = slide.repeat_every ?? 0;
+  if (ev <= 0 && layout?.spotlight_slide_id && (layout.spotlight_every ?? 0) > 0 && slide.id === layout.spotlight_slide_id) {
+    ev = layout.spotlight_every ?? 0;
+  }
+  if (ev <= 0) return 0;
+  return Math.min(5, Math.floor(ev));
+}
+
+export function slideHasAutoBirdHero(slide: FrameSlide): boolean {
+  if (slide.kind && slide.kind !== 'custom') return false;
+  const heroes = (slide.tiles ?? []).filter((t) => t.type === 'bird_hero');
+  if (heroes.length !== 1) return false;
+  const slot = String(heroes[0].config?.slot ?? 'auto').trim().toLowerCase();
+  return slot === '' || slot === 'auto';
+}
+
+export function formatRepeatBadge(every: number): string {
+  if (every <= 0) return '';
+  if (every === 1) return 'Every slide';
+  return `Every ${every} slides`;
+}
+
+/**
+ * Computes which repeating slides return after each enabled slide index (0..n-1),
+ * supporting per-slide repeat_every on ANY number of slides without ever placing
+ * the same slide twice in a row or immediately before its own wrap-around turn.
+ */
+export function computeReelReturns(
+  enabledSlides: FrameSlide[],
+  layout?: Pick<FrameLayout, 'spotlight_slide_id' | 'spotlight_every'> | null
+): Map<number, ReelReturnTarget[]> {
+  const map = new Map<number, ReelReturnTarget[]>();
+  const n = enabledSlides.length;
+  if (n < 3) return map;
+
+  const scheduledAfter: number[][] = Array.from({ length: n }, () => []);
+  let hasAny = false;
+  for (let every = 1; every <= 5; every++) {
+    for (let r = 0; r < n; r++) {
+      if (effectiveSlideRepeatEvery(enabledSlides[r], layout) !== every) continue;
+      for (let k = 1; k <= n - 2; k++) {
+        if (k % every === 0) {
+          const idx = (r + k) % n;
+          scheduledAfter[idx].push(r);
+          hasAny = true;
+        }
+      }
+    }
+  }
+  if (!hasAny) return map;
+
+  for (let i = 0; i < n; i++) {
+    const cands = scheduledAfter[i];
+    if (cands.length === 0) continue;
+    let lastId = enabledSlides[i].id;
+    const kept: number[] = [];
+    for (const r of cands) {
+      if (enabledSlides[r].id !== lastId) {
+        kept.push(r);
+        lastId = enabledSlides[r].id;
+      }
+    }
+    const nextBaseId = enabledSlides[(i + 1) % n].id;
+    while (kept.length > 0 && enabledSlides[kept[kept.length - 1]].id === nextBaseId) {
+      kept.pop();
+    }
+    if (kept.length > 0) {
+      map.set(
+        i,
+        kept.map((r) => ({ slide: enabledSlides[r], baseIndex: r }))
+      );
+    }
+  }
+  return map;
+}
+
+/**
+ * Expands an enabled slide list with per-slide repeat_every interleaving
+ * in the user's exact slide order without back-to-back or wrap-around duplicates.
+ */
+export function expandReelPlayback(
+  enabledSlides: FrameSlide[],
+  layout?: Pick<FrameLayout, 'spotlight_slide_id' | 'spotlight_every'> | null
+): ReelPlaybackStep[] {
+  const returnsAfter = computeReelReturns(enabledSlides, layout);
+  if (returnsAfter.size === 0) {
+    return enabledSlides.map((slide, baseIndex) => ({
+      slide,
+      baseIndex,
+      isRepeat: false,
+      stepKey: `${slide.id}@${baseIndex}`
+    }));
+  }
+  const out: ReelPlaybackStep[] = [];
+  for (let i = 0; i < enabledSlides.length; i++) {
+    const slide = enabledSlides[i];
+    out.push({
+      slide,
+      baseIndex: i,
+      isRepeat: false,
+      stepKey: `${slide.id}@${i}`
+    });
+    const reps = returnsAfter.get(i);
+    if (reps) {
+      reps.forEach((rep, ri) => {
+        out.push({
+          slide: rep.slide,
+          baseIndex: rep.baseIndex,
+          isRepeat: true,
+          stepKey: `${rep.slide.id}@rep${i}_${ri}`
+        });
+      });
+    }
+  }
+  return out;
+}
 
 export const ALL_MEDIA_STYLES: MediaStyle[] = ['paperbirb', 'classic', 'illustrated', 'photo'];
 
@@ -9,31 +142,15 @@ export interface ResolvedViewArt {
 }
 
 /**
- * Resolves the effective artwork packs and mode for one display view using the 3-layer hierarchy:
- * 1. Global Yard Art Library (`settings.enabled_media` & `settings.default_media_mode`)
- * 2. Per-Frame (`frame.inherit_artwork` or `frame.media_priority` & `frame.media_mode`)
- * 3. Per-Section Matrix (`frame.view_artwork[view]`, with Shadowbox defaulting to PaperBIRB Tree)
+ * Resolves the effective artwork packs and mode for one display view:
+ * 1. Default Frame (`frames.default`) or per-room override (`frame.media_priority` & `frame.media_mode`, already resolved on `data.frame`)
+ * 2. Shadowbox defaults to the cut-paper Oak Tree whenever `paperbirb` is enabled
  */
 export function resolveViewArtwork(data: StateResponse, view: DisplayView): ResolvedViewArt {
-  const globalPacks: MediaStyle[] =
-    data.settings?.enabled_media && data.settings.enabled_media.length > 0
-      ? data.settings.enabled_media
-      : ALL_MEDIA_STYLES;
-  const globalSet = new Set<MediaStyle>(globalPacks);
-
   const frame = data.frame;
-  const frameMode: MediaMode = frame.inherit_artwork
-    ? (data.settings?.default_media_mode ?? 'priority')
-    : (frame.media_mode ?? 'priority');
-
-  let framePacks: MediaStyle[];
-  if (frame.inherit_artwork) {
-    framePacks = [...globalPacks];
-  } else {
-    const raw = frame.media_priority?.length ? frame.media_priority : [frame.media_style];
-    const filtered = raw.filter((s) => globalSet.has(s));
-    framePacks = filtered.length > 0 ? filtered : [...globalPacks];
-  }
+  const frameMode: MediaMode = frame.media_mode ?? 'priority';
+  const raw = frame.media_priority?.length ? frame.media_priority : [frame.media_style || 'paperbirb'];
+  const framePacks: MediaStyle[] = raw.length > 0 ? [...raw] : [...ALL_MEDIA_STYLES];
 
   const frameSet = new Set<MediaStyle>(framePacks);
   const packs: MediaStyle[] =
@@ -42,11 +159,11 @@ export function resolveViewArtwork(data: StateResponse, view: DisplayView): Reso
 
   let primary: MediaStyle = packs[0] ?? 'paperbirb';
   if (mode === 'rotate' && packs.length > 1) {
-    const hrs = Math.max(1, (frame.inherit_artwork ? data.settings?.default_media_rotate_hours : frame.media_rotate_hours) || 4);
+    const hrs = Math.max(1, frame.media_rotate_hours || 4);
     const bucket = Math.floor(Date.now() / (hrs * 3600_000));
     const off = frame.media_rotate_offset ?? 0;
     primary = packs[(bucket + off) % packs.length];
-  } else if (mode === 'priority' && !frame.inherit_artwork && data.active_media_style && packs.includes(data.active_media_style)) {
+  } else if (mode === 'priority' && data.active_media_style && packs.includes(data.active_media_style)) {
     primary = data.active_media_style;
   }
 

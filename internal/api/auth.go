@@ -186,12 +186,103 @@ func redactKioskURL(raw string) string {
 }
 
 func redactSettingsForPublic(st UISettings) UISettings {
-	st.IngestToken = ""
+	if st.IngestToken != "" {
+		st.IngestToken = "configured"
+	}
 	if st.AlertWebhookURL != "" {
 		st.AlertWebhookURL = "configured"
 	}
 	st.WallPanelURL = redactKioskURL(st.WallPanelURL)
 	return st
+}
+
+func restoreKioskURLPassword(existingRaw, incomingRaw string) string {
+	inc := strings.TrimSpace(incomingRaw)
+	if inc == "" {
+		return ""
+	}
+	incU, err := url.Parse(inc)
+	if err != nil {
+		return inc
+	}
+	incQ := incU.Query()
+	if incQ.Get("password") != "••••" {
+		return inc
+	}
+	exU, err := url.Parse(strings.TrimSpace(existingRaw))
+	if err != nil {
+		return inc
+	}
+	if exPass := exU.Query().Get("password"); exPass != "" && exPass != "••••" {
+		incQ.Set("password", exPass)
+		incU.RawQuery = incQ.Encode()
+		return incU.String()
+	}
+	return inc
+}
+
+func restoreTilesSecrets(existing, incoming []widgets.Tile, secretKeys map[string]map[string]bool) []widgets.Tile {
+	if len(incoming) == 0 || len(existing) == 0 || len(secretKeys) == 0 {
+		return incoming
+	}
+	exByID := make(map[string]widgets.Tile, len(existing))
+	for _, et := range existing {
+		if et.ID != "" {
+			exByID[et.ID] = et
+		}
+	}
+	out := make([]widgets.Tile, len(incoming))
+	for i, t := range incoming {
+		secrets := secretKeys[t.Type]
+		if len(secrets) > 0 {
+			if et, ok := exByID[t.ID]; ok && et.Type == t.Type && len(et.Config) > 0 {
+				var merged map[string]any
+				for k := range secrets {
+					incVal, hasInc := t.Config[k]
+					incStr, _ := incVal.(string)
+					if (!hasInc || incStr == "" || incStr == "••••" || incStr == "configured") && et.Config[k] != nil {
+						if merged == nil {
+							merged = make(map[string]any, len(t.Config)+len(secrets))
+							for ck, cv := range t.Config {
+								merged[ck] = cv
+							}
+						}
+						merged[k] = et.Config[k]
+					}
+				}
+				if merged != nil {
+					t.Config = merged
+				}
+			}
+		}
+		out[i] = t
+	}
+	return out
+}
+
+func restoreLayoutSecrets(existing, incoming *widgets.FrameLayout, secretKeys map[string]map[string]bool) *widgets.FrameLayout {
+	if existing == nil || incoming == nil || len(secretKeys) == 0 {
+		return incoming
+	}
+	lc := *incoming
+	lc.Tiles = restoreTilesSecrets(existing.Tiles, lc.Tiles, secretKeys)
+	if len(lc.Slides) > 0 && len(existing.Slides) > 0 {
+		exSlides := make(map[string]widgets.Slide, len(existing.Slides))
+		for _, es := range existing.Slides {
+			if es.ID != "" {
+				exSlides[es.ID] = es
+			}
+		}
+		slides := make([]widgets.Slide, len(lc.Slides))
+		for i, sl := range lc.Slides {
+			if es, ok := exSlides[sl.ID]; ok {
+				sl.Tiles = restoreTilesSecrets(es.Tiles, sl.Tiles, secretKeys)
+			}
+			slides[i] = sl
+		}
+		lc.Slides = slides
+	}
+	return &lc
 }
 
 func redactTilesForPublic(in []widgets.Tile, secretKeys map[string]map[string]bool) []widgets.Tile {

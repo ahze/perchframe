@@ -1,17 +1,25 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import { fade } from 'svelte/transition';
-  import type { SpeciesSummary, StateResponse } from '../lib/types';
+  import type { MediaStyle, SpeciesSummary, StateResponse } from '../lib/types';
   import { photoUrlForStyle, resolveViewArtwork, skyPhase, thumbUrl } from '../lib/sky';
   import { loadPaperCatalog, speciesScale, type PaperCatalog, type PaperPropDef } from '../lib/paperbirb';
   import PaperBird from '../lib/components/PaperBird.svelte';
 
   interface Props {
     state: StateResponse;
+    styleOverride?: MediaStyle;
+    frameTheme?: string;
+    inReel?: boolean;
+    dockHidden?: boolean;
     onOpenModal: (sp: SpeciesSummary) => void;
   }
 
-  let { state: data, onOpenModal }: Props = $props();
+  let { state: data, styleOverride, frameTheme, inReel = false, dockHidden = false, onOpenModal }: Props = $props();
+  let effectiveFrameTheme = $derived(frameTheme || data.frame?.theme || 'dark');
+  let isLightPalette = $derived(
+    effectiveFrameTheme === 'light' || effectiveFrameTheme === 'paper' || effectiveFrameTheme === 'sage'
+  );
 
   const STAGE_W = 1280;
   const TIER_STEP = 235;
@@ -25,7 +33,7 @@
   }
 
   let resolvedArt = $derived(resolveViewArtwork(data, 'shadowbox'));
-  let activeStyle = $derived(resolvedArt.primary);
+  let activeStyle = $derived(styleOverride ?? resolvedArt.primary);
   let isPaperTree = $derived(activeStyle === 'paperbirb');
   let treeViewW = $state(0);
   let treeViewH = $state(0);
@@ -114,6 +122,26 @@
   let pageTimer: ReturnType<typeof setInterval> | null = null;
   let rafId: number | null = null;
 
+  function syncTreeViewport() {
+    if (!treeScrollEl || typeof window === 'undefined') return;
+    const cs = window.getComputedStyle(treeScrollEl);
+    const w = parseFloat(cs.width);
+    const h = parseFloat(cs.height);
+    if (Number.isFinite(w) && w > 0) treeViewW = w;
+    if (Number.isFinite(h) && h > 0) treeViewH = h;
+  }
+
+  $effect(() => {
+    const el = treeScrollEl;
+    const _scale = data.frame?.ui_scale;
+    void _scale;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    syncTreeViewport();
+    const ro = new ResizeObserver(() => syncTreeViewport());
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
+
   function markTreeTouch() {
     lastTreeTouch = Date.now();
   }
@@ -143,7 +171,7 @@
     const tick = (now: number) => {
       const dt = Math.min(100, now - lastFrameTs);
       lastFrameTs = now;
-      if (isPaperTree && treeScrollEl && Date.now() - lastTreeTouch >= 15000) {
+      if (isPaperTree && tierCount > 2 && treeScrollEl && Date.now() - lastTreeTouch >= 15000) {
         const maxScroll = treeScrollEl.scrollHeight - treeScrollEl.clientHeight;
         if (maxScroll > 20) {
           const panMs = Math.max(8, data.frame.rotate_sec || 20) * 1000;
@@ -294,42 +322,43 @@
   }
 
   function paperUrl(sp: SpeciesSummary): string {
-    const base = sp.photo_url.replace(/([?&])(style|order)=[^&]*/g, '$1').replace(/[?&]+$/, '').replace(/\?&/, '?');
-    return `${base}${base.includes('?') ? '&' : '?'}style=paperbirb`;
+    return photoUrlForStyle(sp.photo_url, 'paperbirb');
   }
 </script>
 
 <svelte:window onkeydown={handleWindowKeyDown} />
 
-<section class={`shadowbox sky-${sky} mode-${activeStyle}`}>
-  {#if !isPaperTree}
-    <header class="sb-top">
-      <div>
-        <h1>{data.title}</h1>
-        <p>
-          {#if data.is_yesterday_fallback}
-            {data.species.length} recent species (from yesterday)
-          {:else}
-            {data.species_today} species today
-          {/if}
-          {#if totalPages > 1}
-            · showing {safePage * pageSize + 1}–{Math.min((safePage + 1) * pageSize, data.species.length)} of {data.species.length}
-          {/if}
-          · tap any bird {data.frame.has_audio !== false ? 'to listen' : 'for details'}
-        </p>
-      </div>
-      <div class="sb-right">
-        {#if totalPages > 1}
-          <div class="pager">
-            <button type="button" onclick={() => stepPage(-1)} aria-label="Previous flock">‹</button>
-            <span>{safePage + 1} / {totalPages}</span>
-            <button type="button" onclick={() => stepPage(1)} aria-label="Next flock">›</button>
-          </div>
+<section class={`shadowbox sky-${sky} mode-${activeStyle}`} class:light-palette={isLightPalette}>
+  <header class="sb-top" class:tree-pinned={isPaperTree}>
+    <div>
+      <h1>{data.title}</h1>
+      <p>
+        {#if data.is_yesterday_fallback}
+          {data.species.length} recent species (from yesterday)
+        {:else}
+          {data.species_today} species today
         {/if}
-        <div class="sb-date">{data.date_label}</div>
-      </div>
-    </header>
-  {/if}
+        {#if isPaperTree}
+          {#if tierCount > 2}
+            · scroll tree
+          {/if}
+        {:else if totalPages > 1}
+          · showing {safePage * pageSize + 1}–{Math.min((safePage + 1) * pageSize, data.species.length)} of {data.species.length}
+        {/if}
+        · tap any bird {data.frame.has_audio !== false ? 'to listen' : 'for details'}
+      </p>
+    </div>
+    <div class="sb-right">
+      {#if !isPaperTree && totalPages > 1}
+        <div class="pager">
+          <button type="button" onclick={() => stepPage(-1)} aria-label="Previous flock">‹</button>
+          <span>{safePage + 1} / {totalPages}</span>
+          <button type="button" onclick={() => stepPage(1)} aria-label="Next flock">›</button>
+        </div>
+      {/if}
+      <div class="sb-date">{data.date_label}</div>
+    </div>
+  </header>
 
   {#if activeStyle === 'paperbirb'}
     <!-- PAPERBIRB MODE: Tall Growing Cut-Paper Oak Tree (vertical scroll) -->
@@ -339,11 +368,10 @@
 
     <div
       class="tree-scroll"
+      class:single-screen={isPaperTree && tierCount <= 2}
       role="region"
       aria-label="Scrollable bird tree"
       bind:this={treeScrollEl}
-      bind:clientWidth={treeViewW}
-      bind:clientHeight={treeViewH}
       onpointerdown={markTreeTouch}
       onpointermove={handleTreePointerMove}
       onpointerup={handleTreePointerUp}
@@ -356,25 +384,6 @@
         style:width={treeViewW > 0 ? `${stageWidthPx}px` : undefined}
         style:aspect-ratio={`${STAGE_W} / ${treeH}`}
       >
-        <header class="sb-top">
-          <div>
-            <h1>{data.title}</h1>
-            <p>
-              {#if data.is_yesterday_fallback}
-                {data.species.length} recent species (from yesterday)
-              {:else}
-                {data.species_today} species today
-              {/if}
-              {#if tierCount > 2}
-                · scroll tree
-              {/if}
-              · tap any bird {data.frame.has_audio !== false ? 'to listen' : 'for details'}
-            </p>
-          </div>
-          <div class="sb-right">
-            <div class="sb-date">{data.date_label}</div>
-          </div>
-        </header>
         <svg class="tree-svg" viewBox={`0 0 ${STAGE_W} ${treeH}`} preserveAspectRatio="none" aria-hidden="true">
           <defs>
             <filter id="sb-tree-drop" x="-10%" y="-5%" width="120%" height="112%">
@@ -671,7 +680,7 @@
     background: radial-gradient(circle at 50% 45%, #232a26 0%, #101413 80%);
   }
 
-  :global(body.theme-paper) .shadowbox.mode-classic {
+  .shadowbox.light-palette.mode-classic {
     background: radial-gradient(circle at 50% 45%, #f6f1e4 0%, #e5dcc8 82%);
   }
 
@@ -679,7 +688,7 @@
     background: radial-gradient(circle at 50% 45%, #222625 0%, #101314 80%);
   }
 
-  :global(body.theme-paper) .shadowbox.mode-illustrated {
+  .shadowbox.light-palette.mode-illustrated {
     background: radial-gradient(circle at 50% 45%, #f5efe2 0%, #e6ddcb 82%);
   }
 
@@ -699,6 +708,10 @@
     overflow-x: hidden;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
+  }
+
+  .tree-scroll.single-screen {
+    overflow: hidden;
   }
 
   .tree-scroll::-webkit-scrollbar {
@@ -931,43 +944,43 @@
     }
   }
 
-  :global(body.theme-paper) .sb-bg {
+  .shadowbox.light-palette .sb-bg {
     fill: #f0e8da;
   }
-  :global(body.theme-paper) .shadowbox.sky-dawn .sb-bg {
+  .shadowbox.light-palette.sky-dawn .sb-bg {
     fill: #f5e2d9;
   }
-  :global(body.theme-paper) .shadowbox.sky-golden .sb-bg {
+  .shadowbox.light-palette.sky-golden .sb-bg {
     fill: #f3e0c2;
   }
-  :global(body.theme-paper) .shadowbox.sky-twilight .sb-bg {
+  .shadowbox.light-palette.sky-twilight .sb-bg {
     fill: #d4d9e8;
   }
-  :global(body.theme-paper) .sb-hill-back {
+  .shadowbox.light-palette .sb-hill-back {
     fill: #e7decb;
   }
-  :global(body.theme-paper) .sb-hill {
+  .shadowbox.light-palette .sb-hill {
     fill: #dcd1bc;
   }
-  :global(body.theme-paper) .sb-canopy-back {
+  .shadowbox.light-palette .sb-canopy-back {
     fill: #cdd6c4;
   }
-  :global(body.theme-paper) .sb-canopy-front {
+  .shadowbox.light-palette .sb-canopy-front {
     fill: #becab3;
   }
-  :global(body.theme-paper) .sb-trunk {
+  .shadowbox.light-palette .sb-trunk {
     fill: #7d6552;
   }
-  :global(body.theme-paper) .sb-trunk-hl {
+  .shadowbox.light-palette .sb-trunk-hl {
     fill: #917660;
   }
-  :global(body.theme-paper) .sb-branch-back {
+  .shadowbox.light-palette .sb-branch-back {
     fill: #8c735f;
   }
-  :global(body.theme-paper) .sb-branch-front {
+  .shadowbox.light-palette .sb-branch-front {
     fill: #78604d;
   }
-  :global(body.theme-paper) .sb-leaf {
+  .shadowbox.light-palette .sb-leaf {
     fill: #5b8a66;
   }
 
@@ -981,6 +994,23 @@
     justify-content: space-between;
     align-items: baseline;
     gap: 12px;
+    pointer-events: none;
+  }
+
+  .sb-top.tree-pinned {
+    top: 0;
+    left: 0;
+    right: 0;
+    padding: 18px 28px 26px;
+    background: linear-gradient(to bottom, color-mix(in srgb, var(--bg) 78%, transparent) 0%, transparent 100%);
+  }
+
+  :global(body.native-kiosk) .sb-top:not(.tree-pinned) {
+    left: 44px;
+  }
+
+  :global(body.native-kiosk) .sb-top.tree-pinned {
+    padding-left: 44px;
   }
 
   .sb-right {
@@ -990,6 +1020,7 @@
   }
 
   .pager {
+    pointer-events: auto;
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -1219,9 +1250,12 @@
     color: var(--text);
   }
 
-  @media (max-width: 760px) {
+  @media (max-width: 600px) {
     .shadowbox {
-      display: block;
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      justify-content: flex-start;
       overflow-y: auto;
     }
 
@@ -1230,25 +1264,42 @@
       top: auto;
       left: auto;
       right: auto;
+      width: 100%;
+      box-sizing: border-box;
       padding: 16px 16px 8px;
       flex-direction: column;
       gap: 4px;
+      flex-shrink: 0;
+    }
+
+    .tree-scroll {
+      position: relative;
+      inset: auto;
+      width: 100%;
+      overflow: visible;
+      flex: 1;
     }
 
     .tree-stage {
-      width: 100%;
-      height: auto;
+      width: 100% !important;
+      height: auto !important;
+      aspect-ratio: auto !important;
     }
 
-    .tree-svg {
-      display: none;
+    .tree-svg,
+    .sb-scenery,
+    .acorn-btn,
+    .acorn-cursor {
+      display: none !important;
     }
 
     .perches,
     .wall-grid {
       position: relative;
       inset: auto;
+      width: 100%;
       height: auto;
+      box-sizing: border-box;
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 12px;
@@ -1260,6 +1311,7 @@
       width: 100% !important;
       left: auto !important;
       top: auto !important;
+      box-sizing: border-box;
       background: var(--glass);
       border: 1px solid var(--glass-border);
       border-radius: 18px;
@@ -1267,7 +1319,8 @@
     }
 
     .pill {
-      margin-top: 4px;
+      margin-top: 6px;
+      font-size: 12px;
       max-width: 100%;
     }
   }

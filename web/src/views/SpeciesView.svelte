@@ -1,19 +1,64 @@
 <script lang="ts">
-  import type { RangeMode, SpeciesSummary, StateResponse } from '../lib/types';
+  import { onDestroy, onMount } from 'svelte';
+  import type { MediaStyle, RangeMode, SpeciesSummary, StateResponse } from '../lib/types';
   import { photoUrlForStyle, resolveViewArtwork, thumbUrl } from '../lib/sky';
   import PaperBird from '../lib/components/PaperBird.svelte';
 
   interface Props {
     state: StateResponse;
+    styleOverride?: MediaStyle;
+    inReel?: boolean;
+    dockHidden?: boolean;
     range: RangeMode;
     onRangeChange: (r: RangeMode) => void;
     onOpenModal: (sp: SpeciesSummary) => void;
   }
 
-  let { state: data, range, onRangeChange, onOpenModal }: Props = $props();
+  let { state: data, styleOverride, inReel = false, dockHidden = false, range, onRangeChange, onOpenModal }: Props = $props();
+
+  const REEL_PAGE_SIZE = 6;
+  let reelPage = $state(0);
+  let reelPageCount = $derived(Math.max(1, Math.ceil(data.species.length / REEL_PAGE_SIZE)));
+  let safeReelPage = $derived(reelPage % reelPageCount);
+  let visibleSpecies = $derived(
+    inReel ? data.species.slice(safeReelPage * REEL_PAGE_SIZE, (safeReelPage + 1) * REEL_PAGE_SIZE) : data.species
+  );
+
+  let reelTimer: ReturnType<typeof setInterval> | null = null;
+  onMount(() => {
+    reelTimer = setInterval(() => {
+      if (inReel && reelPageCount > 1) {
+        reelPage = (reelPage + 1) % reelPageCount;
+      }
+    }, 10000);
+  });
+  onDestroy(() => {
+    if (reelTimer) clearInterval(reelTimer);
+  });
 
   let resolvedArt = $derived(resolveViewArtwork(data, 'species'));
-  let activeStyle = $derived(resolvedArt.primary);
+  let randomStyle = $state<MediaStyle | null>(null);
+  let lastArtKey = '';
+  $effect(() => {
+    const pool = resolvedArt.packs;
+    const key = `${resolvedArt.mode}|${pool.join(',')}`;
+    if (key !== lastArtKey) {
+      lastArtKey = key;
+      if (resolvedArt.mode === 'random' && pool.length > 0) {
+        const candidates = pool.length > 1 && randomStyle ? pool.filter((s) => s !== randomStyle) : pool;
+        randomStyle = candidates[Math.floor(Math.random() * candidates.length)];
+      } else {
+        randomStyle = null;
+      }
+    }
+  });
+  let activeStyle = $derived(
+    styleOverride
+      ? styleOverride
+      : resolvedArt.mode === 'random' && randomStyle && resolvedArt.packs.includes(randomStyle)
+        ? randomStyle
+        : resolvedArt.primary
+  );
   function speciesPhoto(raw: string): string {
     return photoUrlForStyle(raw, activeStyle, resolvedArt.packs);
   }
@@ -25,26 +70,32 @@
   );
 </script>
 
-<section class="species-view">
+<section class="species-view" class:in-reel={inReel} class:dock-hidden={dockHidden}>
   <header class="header">
     <div>
       <h1>{titleLabel}</h1>
       <p>{data.species.length} unique species · tap any bird to listen, verify, or read field notes</p>
     </div>
     <div class="hdr-right">
-      <a class="action-btn" href={`/api/export/ebird.csv?range=${range}`} download>
-        Export eBird CSV
-      </a>
-      <div class="seg">
-        <button class:active={range === 'today'} onclick={() => onRangeChange('today')}>Today</button>
-        <button class:active={range === '7d'} onclick={() => onRangeChange('7d')}>7 Days</button>
-        <button class:active={range === 'all'} onclick={() => onRangeChange('all')}>Life List</button>
-      </div>
+      {#if inReel}
+        {#if reelPageCount > 1}
+          <span class="reel-page-pill">Page {safeReelPage + 1} / {reelPageCount}</span>
+        {/if}
+      {:else}
+        <a class="action-btn" href={`/api/export/ebird.csv?range=${range}`} download>
+          Export eBird CSV
+        </a>
+        <div class="seg">
+          <button class:active={range === 'today'} onclick={() => onRangeChange('today')}>Today</button>
+          <button class:active={range === '7d'} onclick={() => onRangeChange('7d')}>7 Days</button>
+          <button class:active={range === 'all'} onclick={() => onRangeChange('all')}>Life List</button>
+        </div>
+      {/if}
     </div>
   </header>
 
   <div class="grid">
-    {#each data.species as sp (sp.common_name)}
+    {#each visibleSpecies as sp (sp.common_name)}
       <div
         class="card"
         role="button"
@@ -52,7 +103,7 @@
         onclick={() => onOpenModal(sp)}
         onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && onOpenModal(sp)}
       >
-        <div class="img-stage" class:art={isContainedArt} class:plate={activeStyle === 'illustrated'}>
+        <div class="img-stage" class:art={isContainedArt} class:plate={activeStyle === 'illustrated' || activeStyle === 'classic'}>
           {#if activeStyle === 'paperbirb'}
             <PaperBird
               src={thumbUrl(speciesPhoto(sp.photo_url), 480)}
@@ -72,7 +123,7 @@
           {:else if sp.is_rare}
             <div class="rare-pill">✦ Uncommon</div>
           {:else if sp.is_critter && data.frame.critter_mode !== 'show'}
-            <div class="critter-pill">🐾 Critter</div>
+            <div class="critter-pill">✦ Critter</div>
           {/if}
         </div>
         <div class="body">
@@ -105,6 +156,25 @@
     display: flex;
     flex-direction: column;
     gap: 16px;
+    transition: padding-bottom 0.3s ease;
+  }
+
+  .species-view.dock-hidden {
+    padding-bottom: 22px;
+  }
+
+  :global(body.native-kiosk) .species-view .header {
+    padding-left: 20px;
+  }
+
+  .reel-page-pill {
+    padding: 5px 12px;
+    border-radius: 999px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--muted);
   }
 
   .header {
@@ -302,5 +372,58 @@
     font-size: 13px;
     color: var(--muted);
     margin-top: 4px;
+  }
+  .species-view.in-reel .grid {
+    overflow: hidden;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: minmax(0, 1fr);
+    align-content: stretch;
+    padding-bottom: 4px;
+  }
+
+  .species-view.in-reel .card {
+    height: 100%;
+    min-height: 0;
+  }
+
+  .species-view.in-reel .img-stage {
+    flex: 1;
+    min-height: 0;
+    height: auto;
+  }
+
+  @media (max-width: 720px) {
+    .species-view.in-reel .grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-rows: repeat(3, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-height: 720px) {
+    .species-view {
+      padding: 14px 18px 66px;
+      gap: 10px;
+    }
+    .species-view.dock-hidden {
+      padding-bottom: 16px;
+    }
+    h1 {
+      font-size: clamp(20px, 3vw, 25px);
+    }
+    p {
+      font-size: 12.5px;
+      margin-top: 2px;
+    }
+    .grid {
+      gap: 11px;
+      padding: 2px 2px 8px;
+    }
+    .img-stage {
+      height: 112px;
+    }
+    .body {
+      padding: 8px 12px 10px;
+    }
   }
 </style>

@@ -14,6 +14,7 @@ import (
 type Options struct {
 	Width          int
 	Height         int
+	Theme          string
 	PaperTheme     bool
 	Title          string
 	Subtitle       string
@@ -63,16 +64,8 @@ func ComposeSnapshotOptions(imgBytes []byte, opts Options) ([]byte, string, erro
 	format := NormalizeFormat(opts.Format)
 
 	canvas := image.NewRGBA(image.Rect(0, 0, width, height))
-	bg := color.RGBA{R: 18, G: 22, B: 23, A: 255}
-	border := color.RGBA{R: 52, G: 66, B: 62, A: 255}
-	fg := color.RGBA{R: 236, G: 242, B: 238, A: 255}
-	muted := color.RGBA{R: 158, G: 174, B: 166, A: 255}
-	if paperTheme {
-		bg = color.RGBA{R: 244, G: 239, B: 230, A: 255}
-		border = color.RGBA{R: 180, G: 170, B: 152, A: 255}
-		fg = color.RGBA{R: 28, G: 32, B: 30, A: 255}
-		muted = color.RGBA{R: 98, G: 94, B: 84, A: 255}
-	}
+	pal := resolveRenderPalette(opts.Theme, paperTheme, dither)
+	bg, border, fg, muted, accent := pal.bg, pal.border, pal.fg, pal.muted, pal.accent
 	draw.Draw(canvas, canvas.Bounds(), &image.Uniform{C: bg}, image.Point{}, draw.Src)
 
 	// Draw subtle museum mat border
@@ -179,8 +172,8 @@ func ComposeSnapshotOptions(imgBytes []byte, opts Options) ([]byte, string, erro
 		// Accent rule under title block
 		if curY < bodyBot-24 {
 			for x := colX; x < min(colMaxX, colX+110); x++ {
-				canvas.SetRGBA(x, curY, border)
-				canvas.SetRGBA(x, curY+1, border)
+				canvas.SetRGBA(x, curY, accent)
+				canvas.SetRGBA(x, curY+1, accent)
 			}
 			curY += 12
 		}

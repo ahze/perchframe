@@ -107,5 +107,7 @@ export function applyYardThemeToBody(active: boolean, id: YardThemeId): void {
     delete document.body.dataset.yardTheme;
     return;
   }
-  document.body.dataset.yardTheme = resolveYardTheme(id);
+  const resolved = resolveYardTheme(id);
+  document.body.dataset.yardTheme = resolved;
+  document.body.classList.toggle('theme-paper', isLightThemeMode(resolved));
 }

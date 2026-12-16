@@ -539,13 +539,14 @@ func blendPixel(img *image.RGBA, x, y int, src color.RGBA) {
 	if outA <= 0 {
 		return
 	}
-	r := (float64(src.R)*sa + float64(dst.R)*da*(1-sa)) / outA
-	g := (float64(src.G)*sa + float64(dst.G)*da*(1-sa)) / outA
-	b := (float64(src.B)*sa + float64(dst.B)*da*(1-sa)) / outA
+	// dst channels in *image.RGBA are already premultiplied; src from parseSVGColor is straight RGB.
+	pmR := float64(src.R)*sa + float64(dst.R)*(1-sa)
+	pmG := float64(src.G)*sa + float64(dst.G)*(1-sa)
+	pmB := float64(src.B)*sa + float64(dst.B)*(1-sa)
 	img.SetRGBA(x, y, color.RGBA{
-		R: uint8(clampF(r)),
-		G: uint8(clampF(g)),
-		B: uint8(clampF(b)),
+		R: uint8(clampF(pmR)),
+		G: uint8(clampF(pmG)),
+		B: uint8(clampF(pmB)),
 		A: uint8(clampF(outA * 255)),
 	})
 }

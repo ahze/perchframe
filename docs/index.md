@@ -10,17 +10,17 @@ hide:
 
 <p class="pf-lead">
   Open-source, single-binary bird display for <strong>BirdNET-Go</strong>, <strong>BirdNET-Pi</strong>,
-  <strong>BirdWeather</strong>, and <strong>Frigate</strong> — with a <code>21 KB</code> Android Kiosk APK and four curated art packs.
+  <strong>BirdWeather</strong>, and <strong>Frigate</strong> — with a <code>94 KB</code> Android Kiosk APK and four curated art packs.
 </p>
 
 <div class="pf-ctas" markdown>
 [Try Live Demo](/demo/){ .md-button .md-button--primary }
 [Start-to-Finish Setup](getting-started.md){ .md-button }
-[Flash a $30 Frame](displays/android-frames.md){ .md-button }
+[Flash a $30 Frame](/flash/){ .md-button }
 </div>
 
 <div class="frame-bezel">
-  <img src="screenshots/gallery.png" alt="PerchFrame Gallery view displaying an American Crow field plate with live weather, sunrise/sunset, and call playback" />
+  <img src="screenshots/gallery.png" alt="PerchFrame Gallery view displaying a Fish Crow PaperBIRB visitor with live weather, sunrise/sunset, and call playback" />
 </div>
 
 </div>
@@ -32,7 +32,7 @@ Every screen in your home gets a calm, museum-grade view of your backyard visito
 <div class="shot-grid">
   <figure class="shot-card">
     <img src="screenshots/gallery-light.png" alt="PerchFrame Light Theme Gallery on a guest-locked photo frame" />
-    <figcaption><strong>Light &amp; Dark Gallery + Guest Lock</strong> — Warm parchment or dark charcoal backdrops, live weather, and one-tap call playback.</figcaption>
+    <figcaption><strong>6 Curated Palettes + Frame Studio</strong> — Clean Light, Museum Paper, Botanical Sage, Forest Dark, Midnight Slate, and Warm Dusk, plus a 12×8 Keynote-style Frame Builder Studio.</figcaption>
   </figure>
   <figure class="shot-card">
     <img src="screenshots/journal.png" alt="PerchFrame Field Log Journal with recorded call playback and verify controls" />
@@ -88,9 +88,9 @@ Every screen in your home gets a calm, museum-grade view of your backyard visito
 
     ---
 
-    Ships with a `21 KB` MIT-licensed Android Kiosk APK: mDNS auto-discovery, brightness & volume sliders, floating Settings return pill, and Wi-Fi OTA updates.
+    Ships with a `94 KB` MIT-licensed Android Kiosk APK and a 1-click WebUSB browser flasher: mDNS auto-discovery, brightness & volume sliders, floating Settings return pill, and Wi-Fi OTA updates.
 
-    [Android Frame Guide](displays/android-frames.md)
+    [Web Flasher](/flash/) · [Android Frame Guide](displays/android-frames.md)
 
 -   :material-television: **TVs & Wall Monitors**
 
@@ -104,7 +104,7 @@ Every screen in your home gets a calm, museum-grade view of your backyard visito
 
     ---
 
-    Built-in static PNG snapshot endpoint renders high-contrast plates with zero browser overhead.
+    Native TRMNL BYOS server, 1-click Raspberry Pi Inky Impression installer, and pure-Go 12×8 PNG/BMP renderer with ETag caching.
 
     [E-Ink Guide](displays/eink-and-trmnl.md)
 
@@ -120,10 +120,10 @@ Every screen in your home gets a calm, museum-grade view of your backyard visito
 
 ## Quick Start
 
-Multi-OS container images (**Linux + FreeBSD**) are published through [Daemonless](https://daemonless.io):
+Multi-OS container images (**Linux + FreeBSD**) are published through [Daemonless](https://daemonless.io) (use `--network host` on Linux for automatic mDNS Android Kiosk discovery, or `-p 8082:8082` on bridged hosts):
 
 ```sh
-podman run -d --name perchframe -p 8082:8082 \
+podman run -d --name perchframe --restart unless-stopped --network host \
   -v perchframe-data:/data \
   -e PERCHFRAME_BIRDNET_URL=http://192.168.1.10:8080 \
   ghcr.io/daemonless/perchframe:latest

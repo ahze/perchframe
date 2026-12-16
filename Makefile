@@ -1,12 +1,14 @@
 .PHONY: all ui build test check clean
 
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+
 all: build
 
 ui:
 	cd web && npm ci && npm run build
 
 build: ui
-	go build -trimpath -o perchframed ./cmd/perchframed
+	go build -trimpath -ldflags="-X main.version=$(VERSION)" -o perchframed ./cmd/perchframed
 
 test:
 	go test -race ./...

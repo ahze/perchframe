@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "docs/**"
+      - "android/**"
       - "zensical.toml"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
@@ -26,10 +27,30 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Build signed Android Kiosk APK for WebUSB Flasher
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ -n "${ANDROID_KEYSTORE_B64}" ]; then
+            mkdir -p .keystore
+            echo "${ANDROID_KEYSTORE_B64}" | base64 -d > .keystore/perchframe.keystore
+          elif [ "${REPO}" = "ahze/perchframe" ]; then
+            echo "ERROR: ANDROID_KEYSTORE_B64 secret is missing on ahze/perchframe; refusing to publish WebUSB APK with a throwaway signature." >&2
+            exit 1
+          fi
+          bash build-apk.sh
       - name: Install Zensical
         run: pip install zensical
       - name: Build perchframe.org site
-        run: zensical build
+        run: |
+          zensical build
+          cp android/build/perchframe-kiosk.apk _site/flash/perchframe-kiosk.apk
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Upload Pages artifact
