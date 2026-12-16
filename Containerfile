@@ -1,5 +1,6 @@
 # Multi-stage FreeBSD-native OCI Containerfile for PerchFrame
 ARG BASE_VERSION=15
+ARG VERSION=dev
 
 FROM ghcr.io/daemonless/base:${BASE_VERSION} AS builder
 
@@ -14,9 +15,10 @@ WORKDIR /src
 COPY web/package.json web/package-lock.json ./web/
 RUN cd web && npm ci
 
+ARG VERSION=dev
 COPY . .
 RUN cd web && npm run build
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/perchframed ./cmd/perchframed
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/perchframed ./cmd/perchframed
 
 FROM ghcr.io/daemonless/base:${BASE_VERSION}
 

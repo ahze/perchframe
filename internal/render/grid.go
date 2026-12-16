@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"image"
-	"image/color"
 	"image/draw"
 	"image/png"
 	"sort"
@@ -31,6 +30,7 @@ type GridBird struct {
 type GridData struct {
 	Width         int
 	Height        int
+	Theme         string
 	PaperTheme    bool
 	Dither        string
 	Format        string
@@ -65,26 +65,14 @@ func ComposeGrid(gd GridData) ([]byte, string, error) {
 	format := NormalizeFormat(gd.Format)
 
 	canvas := image.NewRGBA(image.Rect(0, 0, width, height))
-	bg := color.RGBA{R: 16, G: 21, B: 19, A: 255}
-	cardBg := color.RGBA{R: 25, G: 33, B: 30, A: 255}
-	border := color.RGBA{R: 54, G: 70, B: 64, A: 255}
-	fg := color.RGBA{R: 236, G: 242, B: 238, A: 255}
-	muted := color.RGBA{R: 148, G: 166, B: 158, A: 255}
-	accent := color.RGBA{R: 74, G: 222, B: 128, A: 255}
-	if gd.PaperTheme {
-		bg = color.RGBA{R: 244, G: 239, B: 230, A: 255}
-		cardBg = color.RGBA{R: 237, G: 231, B: 219, A: 255}
-		border = color.RGBA{R: 180, G: 170, B: 152, A: 255}
-		fg = color.RGBA{R: 26, G: 30, B: 28, A: 255}
-		muted = color.RGBA{R: 102, G: 96, B: 85, A: 255}
-		accent = color.RGBA{R: 29, G: 111, B: 66, A: 255}
-	}
+	pal := resolveRenderPalette(gd.Theme, gd.PaperTheme, dither)
+	bg, cardBg, border, fg, muted, accent := pal.bg, pal.cardBg, pal.border, pal.fg, pal.muted, pal.accent
 	draw.Draw(canvas, canvas.Bounds(), &image.Uniform{C: bg}, image.Point{}, draw.Src)
 
 	layout := widgets.NormalizeLayout(gd.Layout)
 	if layout == nil {
 		return ComposeSnapshotOptions(nil, Options{
-			Width: width, Height: height, PaperTheme: gd.PaperTheme,
+			Width: width, Height: height, Theme: gd.Theme, PaperTheme: gd.PaperTheme,
 			Title: gd.YardTitle, Dither: dither, Format: format,
 		})
 	}
@@ -211,54 +199,107 @@ func ComposeGrid(gd GridData) ([]byte, string, error) {
 			b, ok := pickBirdForTile(gd.Birds, t, heroSlotByID[t.ID])
 			if !ok {
 				if len(gd.Birds) == 0 && heroSlotByID[t.ID] == 0 {
-					drawWrappedText(canvas, ix0, iy0+(iy1-iy0)/2, "WAITING FOR BIRDS", baseScale, muted, ix1, 2, 4)
+					msg := "WAITING FOR BIRDS"
+					mw := measureText(msg, baseScale)
+					mx := ix0 + max(0, ((ix1-ix0)-mw)/2)
+					drawText(canvas, mx, iy0+(iy1-iy0)/2, msg, baseScale, muted, ix1)
 				}
 				continue
 			}
+			boxW := ix1 - ix0
 			showName := cfgBool(t.Config, "show_name", true)
 			showSci := cfgBool(t.Config, "show_sci", true)
 			showBadge := cfgBool(t.Config, "show_badge", true)
+
+			ns := titleScale
+			if boxW < 220 && ns > 1 {
+				ns = max(1, ns-1)
+			}
+			for ns > 1 && measureText(b.CommonName, ns) > boxW {
+				ns--
+			}
+
+			sciText := ""
+			if showSci && b.ScientificName != "" {
+				sciText = strings.TrimSpace(b.ScientificName)
+			}
+			var metaParts []string
+			if showBadge {
+				if b.Confidence > 0 {
+					metaParts = append(metaParts, fmt.Sprintf("%d%%", b.Confidence))
+				}
+				if b.Time != "" {
+					// Trim seconds (HH:MM:SS -> HH:MM) in tight multi-column layouts so timestamps stay legible
+					tm := b.Time
+					if boxW < 280 && len(tm) == 8 && tm[2] == ':' && tm[5] == ':' {
+						tm = tm[:5]
+					}
+					metaParts = append(metaParts, tm)
+				}
+			}
+			metaText := strings.Join(metaParts, " - ")
+
+			var subLines []string
+			if sciText != "" && metaText != "" {
+				combined := sciText + " - " + metaText
+				if measureText(combined, baseScale) <= boxW {
+					subLines = []string{combined}
+				} else {
+					subLines = []string{sciText, metaText}
+				}
+			} else if sciText != "" {
+				subLines = []string{sciText}
+			} else if metaText != "" {
+				subLines = []string{metaText}
+			}
+
 			footH := 0
 			if showName {
-				footH += 7*titleScale + 6
+				footH += 7*ns + 6
 			}
-			if showSci || showBadge {
-				footH += 7*baseScale + 4
+			if len(subLines) > 0 {
+				footH += len(subLines)*(7*baseScale+4) + 2
 			}
-			artBot := iy1 - footH
-			if artBot > iy0+20 && len(b.ImageBytes) > 0 {
+
+			availArtH := (iy1 - footH) - iy0
+			cy := iy1 - footH + 4
+			if availArtH > 20 && len(b.ImageBytes) > 0 {
 				if src := decodeArt(b.ImageBytes); src != nil {
-					blitFit(canvas, src, ix0, iy0, ix1-ix0, artBot-iy0)
+					sb := src.Bounds()
+					sw, sh := sb.Dx(), sb.Dy()
+					if sw > 0 && sh > 0 {
+						sc := min(float64(boxW)/float64(sw), float64(availArtH)/float64(sh))
+						dw := max(1, int(float64(sw)*sc))
+						dh := max(1, int(float64(sh)*sc))
+						totalGroupH := dh + 10*baseScale + footH
+						if iy1-iy0 > totalGroupH+28*baseScale {
+							// Keep artwork and caption grouped vertically on tall portrait / high-res tiles
+							topY := iy0 + ((iy1-iy0)-totalGroupH)/2
+							ox := ix0 + (boxW-dw)/2
+							blitBilinear(canvas, src, ox, topY, dw, dh)
+							cy = topY + dh + 10*baseScale
+						} else {
+							blitFit(canvas, src, ix0, iy0, boxW, availArtH)
+						}
+					}
 				}
 			}
-			cy := artBot + 4
 			if showName && cy < iy1 {
-				ns := titleScale
-				if ix1-ix0 < 220 && ns > 1 {
-					ns = max(1, ns-1)
-				}
-				tw := measureText(b.CommonName, ns)
-				tx := ix0 + max(0, ((ix1-ix0)-tw)/2)
-				drawText(canvas, tx, cy, b.CommonName, ns, fg, ix1)
+				fittedName := fitText(b.CommonName, ns, boxW)
+				tw := measureText(fittedName, ns)
+				tx := ix0 + max(0, (boxW-tw)/2)
+				drawText(canvas, tx, cy, fittedName, ns, fg, ix1)
 				cy += 7*ns + 5
 			}
-			if (showSci || showBadge) && cy < iy1 {
-				var parts []string
-				if showSci && b.ScientificName != "" {
-					parts = append(parts, b.ScientificName)
+			for _, sub := range subLines {
+				if cy >= iy1 {
+					break
 				}
-				if showBadge {
-					if b.Confidence > 0 {
-						parts = append(parts, fmt.Sprintf("%d%%", b.Confidence))
-					}
-					if b.Time != "" {
-						parts = append(parts, b.Time)
-					}
-				}
-				sub := strings.Join(parts, " - ")
-				sw := measureText(sub, baseScale)
-				sx := ix0 + max(0, ((ix1-ix0)-sw)/2)
-				drawText(canvas, sx, cy, sub, baseScale, muted, ix1)
+				fittedSub := fitText(sub, baseScale, boxW)
+				sw := measureText(fittedSub, baseScale)
+				sx := ix0 + max(0, (boxW-sw)/2)
+				drawText(canvas, sx, cy, fittedSub, baseScale, muted, ix1)
+				cy += 7*baseScale + 4
 			}
 
 		case "bird_strip":
@@ -287,7 +328,11 @@ func ComposeGrid(gd GridData) ([]byte, string, error) {
 			showTime := cfgBool(t.Config, "show_time", true)
 			n := min(count, len(slice))
 			if n == 0 {
-				drawText(canvas, ix0, cy, "NO BIRDS YET", baseScale, muted, ix1)
+				emptyStripMsg := "NO BIRDS YET"
+				if len(gd.Birds) > 0 {
+					emptyStripMsg = "NO OTHER BIRDS YET"
+				}
+				drawText(canvas, ix0, cy, emptyStripMsg, baseScale, muted, ix1)
 				continue
 			}
 			slotW := (ix1 - ix0) / n
@@ -340,6 +385,7 @@ func ComposeGrid(gd GridData) ([]byte, string, error) {
 		case "field_guide":
 			cy := drawHeader("FIELD GUIDE")
 			if len(gd.Birds) == 0 {
+				drawText(canvas, ix0, cy, "WAITING FOR BIRDS", baseScale, muted, ix1)
 				continue
 			}
 			b := gd.Birds[0]
@@ -359,6 +405,10 @@ func ComposeGrid(gd GridData) ([]byte, string, error) {
 
 		case "recent_log":
 			cy := drawHeader("LAST SEEN")
+			if len(gd.Birds) == 0 {
+				drawText(canvas, ix0, cy, "WAITING FOR BIRDS", baseScale, muted, ix1)
+				continue
+			}
 			limit := cfgInt(t.Config, "limit", 5)
 			showTime := cfgBool(t.Config, "show_time", true)
 			rowH := 7*baseScale + 6*baseScale
@@ -406,23 +456,26 @@ func ComposeGrid(gd GridData) ([]byte, string, error) {
 				}
 			}
 			n := len(counts)
-			barGap := max(2, 2*baseScale)
-			barW := max(2, (ix1-ix0-barGap*(n-1))/n)
+			availW := max(n, ix1-ix0)
+			barGap := max(1, min(2*baseScale, availW/max(1, n*3)))
+			if availW < n*2 {
+				barGap = 0
+			}
+			barW := max(1, (availW-barGap*(n-1))/n)
 			for i, v := range counts {
 				bx0 := ix0 + i*(barW+barGap)
 				bx1 := min(ix1, bx0+barW)
 				if bx1 <= bx0 {
 					break
 				}
-				bh := max(2, int(float64(chartH)*float64(v)/float64(maxVal)))
 				if v == 0 {
-					bh = 2
+					// Subtle 1px baseline tick so active low-count hours stand out clearly even on 1-bit B&W
+					midX := bx0 + (bx1-bx0)/2
+					canvas.SetRGBA(midX, chartBot-1, border)
+					continue
 				}
-				barCol := accent
-				if v == 0 {
-					barCol = border
-				}
-				draw.Draw(canvas, image.Rect(bx0, chartBot-bh, bx1, chartBot), &image.Uniform{C: barCol}, image.Point{}, draw.Src)
+				bh := max(max(4, 3*baseScale), int(float64(chartH)*float64(v)/float64(maxVal)))
+				draw.Draw(canvas, image.Rect(bx0, chartBot-bh, bx1, chartBot), &image.Uniform{C: accent}, image.Point{}, draw.Src)
 			}
 			if showLabels {
 				drawText(canvas, ix0, chartBot+3, "12A", baseScale, muted, ix1)
@@ -443,7 +496,17 @@ func ComposeGrid(gd GridData) ([]byte, string, error) {
 					rLim = ix1 - bw - 12
 				}
 			}
-			drawText(canvas, ix0, cy, line, baseScale, accent, rLim)
+			tx := ix0
+			tallyCol := accent
+			if dither == "7color" && bg.R == 255 && bg.G == 255 && bg.B == 255 {
+				// Pure ACeP green/red on white can wash out on 1px strokes; draw an accent dot + crisp black ink
+				dotSz := max(5, 5*baseScale)
+				dotY := cy + max(0, (7*baseScale-dotSz)/2)
+				draw.Draw(canvas, image.Rect(ix0, dotY, ix0+dotSz, dotY+dotSz), &image.Uniform{C: accent}, image.Point{}, draw.Src)
+				tx = ix0 + dotSz + 6*baseScale
+				tallyCol = fg
+			}
+			drawText(canvas, tx, cy, line, baseScale, tallyCol, rLim)
 
 		case "yard_title":
 			ttl := strings.TrimSpace(gd.YardTitle)

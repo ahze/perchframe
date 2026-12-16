@@ -13,11 +13,16 @@ load_rc_config $name
 : ${perchframe_enable:="NO"}
 : ${perchframe_user:="birdnet"}
 : ${perchframe_listen:=":8082"}
-: ${perchframe_birdnet_url:="http://127.0.0.1:8080"}
-: ${perchframe_go2rtc_url:="http://127.0.0.1:1984"}
+: ${perchframe_birdnet_url:=""}
+: ${perchframe_go2rtc_url:=""}
 : ${perchframe_data_dir:="/var/db/perchframe"}
 : ${perchframe_title:="Backyard Birds"}
 : ${perchframe_wallpanel_url:=""}
+: ${perchframe_admin_pin:=""}
+: ${perchframe_frigate_url:=""}
+: ${perchframe_frigate_cameras:=""}
+: ${perchframe_ingest_token:=""}
+: ${perchframe_alert_webhook_url:=""}
 
 pidfile="/var/run/${name}/${name}.pid"
 command="/usr/sbin/daemon"
@@ -28,11 +33,17 @@ start_precmd="${name}_prestart"
 perchframe_prestart() {
 	install -d -o "${perchframe_user}" -m 0755 "/var/run/${name}" "${perchframe_data_dir}"
 	export PERCHFRAME_LISTEN="${perchframe_listen}"
-	export PERCHFRAME_BIRDNET_URL="${perchframe_birdnet_url}"
-	export PERCHFRAME_GO2RTC_URL="${perchframe_go2rtc_url}"
 	export PERCHFRAME_DATA_DIR="${perchframe_data_dir}"
 	export PERCHFRAME_TITLE="${perchframe_title}"
-	export PERCHFRAME_WALLPANEL_URL="${perchframe_wallpanel_url}"
+	[ -n "${perchframe_birdnet_url}" ] && export PERCHFRAME_BIRDNET_URL="${perchframe_birdnet_url}"
+	[ -n "${perchframe_go2rtc_url}" ] && export PERCHFRAME_GO2RTC_URL="${perchframe_go2rtc_url}"
+	[ -n "${perchframe_wallpanel_url}" ] && export PERCHFRAME_WALLPANEL_URL="${perchframe_wallpanel_url}"
+	[ -n "${perchframe_admin_pin}" ] && export PERCHFRAME_ADMIN_PIN="${perchframe_admin_pin}"
+	[ -n "${perchframe_frigate_url}" ] && export PERCHFRAME_FRIGATE_URL="${perchframe_frigate_url}"
+	[ -n "${perchframe_frigate_cameras}" ] && export PERCHFRAME_FRIGATE_CAMERAS="${perchframe_frigate_cameras}"
+	[ -n "${perchframe_ingest_token}" ] && export PERCHFRAME_INGEST_TOKEN="${perchframe_ingest_token}"
+	[ -n "${perchframe_alert_webhook_url}" ] && export PERCHFRAME_ALERT_WEBHOOK_URL="${perchframe_alert_webhook_url}"
+	return 0
 }
 
 run_rc_command "$1"

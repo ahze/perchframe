@@ -92,3 +92,75 @@ func TestTRMNLSetupAndDisplay(t *testing.T) {
 		t.Fatalf("expected trmnl-eeff frame in list")
 	}
 }
+
+func TestEInkPresetSetupScriptAndNoCacheRender(t *testing.T) {
+	dir := t.TempDir()
+	ms, err := media.NewStore(dir)
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	srv := NewServer(
+		config.Config{DataDir: dir, BirdNETURL: "http://127.0.0.1:1"},
+		birdnet.NewClient("http://127.0.0.1:1", ""),
+		ms,
+		weather.NewClient(),
+		wallpanel.NewClient(""),
+		nil,
+	)
+	h := srv.Handler()
+
+	// Save an Inky 7.3" frame with 30m setup.sh schedule, then verify preset + setup.sh cron
+	body := `{"id":"hallway-inky","name":"Hallway Inky","device_type":"eink","eink_preset":"inky73","eink_width":800,"eink_height":480,"eink_dither":"7color","eink_format":"png","eink_refresh_sec":1800,"theme":"paper"}`
+	creq := httptest.NewRequest(http.MethodPost, "http://saturn.lan:8082/api/frames", strings.NewReader(body))
+	creq.Header.Set("Content-Type", "application/json")
+	creq.Header.Set("Origin", "http://saturn.lan:8082")
+	crec := httptest.NewRecorder()
+	h.ServeHTTP(crec, creq)
+	if crec.Code != http.StatusOK {
+		t.Fatalf("POST /api/frames status=%d body=%s", crec.Code, crec.Body.String())
+	}
+	var saved FrameProfile
+	if err := json.Unmarshal(crec.Body.Bytes(), &saved); err != nil {
+		t.Fatalf("unmarshal saved frame: %v", err)
+	}
+	if saved.EInkPreset != "inky73" || saved.EInkRefreshSec != 1800 {
+		t.Fatalf("unexpected saved preset/refresh: %+v", saved)
+	}
+
+	sreq := httptest.NewRequest(http.MethodGet, "http://saturn.lan:8082/api/frames/hallway-inky/setup.sh", nil)
+	srec := httptest.NewRecorder()
+	h.ServeHTTP(srec, sreq)
+	if srec.Code != http.StatusOK {
+		t.Fatalf("GET setup.sh status=%d", srec.Code)
+	}
+	if !strings.Contains(srec.Body.String(), "*/30 * * * *") || !strings.Contains(srec.Body.String(), "every 30m!") {
+		t.Fatalf("expected 30m cron in setup.sh, got:\n%s", srec.Body.String())
+	}
+
+	// Verify explicit Every Pull (-1) is preserved and /api/render.png returns Cache-Control: no-cache
+	ubody := `{"id":"hallway-inky","name":"Hallway Inky","device_type":"eink","eink_preset":"inky73","eink_width":800,"eink_height":480,"eink_dither":"7color","eink_format":"png","eink_refresh_sec":-1,"theme":"paper"}`
+	ureq := httptest.NewRequest(http.MethodPost, "http://saturn.lan:8082/api/frames", strings.NewReader(ubody))
+	ureq.Header.Set("Content-Type", "application/json")
+	ureq.Header.Set("Origin", "http://saturn.lan:8082")
+	urec := httptest.NewRecorder()
+	h.ServeHTTP(urec, ureq)
+	if urec.Code != http.StatusOK {
+		t.Fatalf("POST /api/frames status=%d body=%s", urec.Code, urec.Body.String())
+	}
+	if err := json.Unmarshal(urec.Body.Bytes(), &saved); err != nil {
+		t.Fatalf("unmarshal updated frame: %v", err)
+	}
+	if saved.EInkRefreshSec != -1 {
+		t.Fatalf("expected EInkRefreshSec=-1 (Every Pull), got %d", saved.EInkRefreshSec)
+	}
+
+	rreq := httptest.NewRequest(http.MethodGet, "http://saturn.lan:8082/api/render.png?frame=hallway-inky", nil)
+	rrec := httptest.NewRecorder()
+	h.ServeHTTP(rrec, rreq)
+	if rrec.Code != http.StatusOK {
+		t.Fatalf("GET /api/render.png status=%d", rrec.Code)
+	}
+	if cc := rrec.Header().Get("Cache-Control"); cc != "no-cache" {
+		t.Fatalf("expected Cache-Control=no-cache, got %q", cc)
+	}
+}

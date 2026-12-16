@@ -130,6 +130,59 @@ func TestNormalizeMultiSlideReel(t *testing.T) {
 	}
 }
 
+func TestDefaultLiveLayoutAndPerSlideRepeat(t *testing.T) {
+	def := DefaultLiveLayout()
+	if def.Slides[0].Name != "Gallery" || def.Slides[0].RepeatEvery != 1 {
+		t.Fatalf("expected default slide s1 Gallery RepeatEvery=1, got name=%q every=%d", def.Slides[0].Name, def.Slides[0].RepeatEvery)
+	}
+	for i := 1; i < len(def.Slides); i++ {
+		if def.Slides[i].RepeatEvery != 0 {
+			t.Fatalf("expected default slide %d (%s) RepeatEvery=0, got %d", i, def.Slides[i].Name, def.Slides[i].RepeatEvery)
+		}
+	}
+	if def.SpotlightSlideID != "" || def.SpotlightEvery != 0 {
+		t.Fatalf("expected legacy spotlight fields cleared after normalization, got id=%q every=%d", def.SpotlightSlideID, def.SpotlightEvery)
+	}
+
+	// Legacy SpotlightSlideID / SpotlightEvery must migrate cleanly onto Slide.RepeatEvery.
+	migrated := NormalizeLayout(&FrameLayout{
+		SpotlightSlideID: "s2",
+		SpotlightEvery:   2,
+		Slides: []Slide{
+			{ID: "s1", Tiles: []Tile{{ID: "t1", Type: "bird_hero", W: 12, H: 8}}},
+			{ID: "s2", Kind: "shadowbox", Name: "Shadowbox"},
+			{ID: "s3", Tiles: []Tile{{ID: "t3", Type: "weather", W: 4, H: 2}}},
+			{ID: "s4", Kind: "species", Name: "Species"},
+		},
+	})
+	if migrated.Slides[1].RepeatEvery != 2 || migrated.SpotlightSlideID != "" {
+		t.Fatalf("expected legacy spotlight migrated onto s2 RepeatEvery=2, got %+v", migrated.Slides[1])
+	}
+
+	// Per-slide custom art pack pin ("pack:<slug>") and multi-slide RepeatEvery must work cleanly.
+	customPinned := NormalizeLayout(&FrameLayout{
+		Slides: []Slide{
+			{ID: "s1", RepeatEvery: 1, MediaStyle: "pack:vintage-audubon", Tiles: []Tile{{ID: "t1", Type: "bird_hero", W: 12, H: 8}}},
+			{ID: "s2", Tiles: []Tile{{ID: "t2", Type: "clock", W: 4, H: 2}}},
+			{ID: "s3", RepeatEvery: 2, Tiles: []Tile{{ID: "t3", Type: "weather", W: 4, H: 2}}},
+			{ID: "s4", Tiles: []Tile{{ID: "t4", Type: "yard_tally", W: 12, H: 1}}},
+		},
+	})
+	if customPinned.Slides[0].MediaStyle != "pack:vintage-audubon" {
+		t.Fatalf("expected pack:vintage-audubon preserved, got %q", customPinned.Slides[0].MediaStyle)
+	}
+	gridSteps := customPinned.EffectiveGridSlides()
+	if len(gridSteps) < 6 {
+		t.Fatalf("expected expanded multi-repeat grid steps, got len=%d", len(gridSteps))
+	}
+	for i := range gridSteps {
+		next := gridSteps[(i+1)%len(gridSteps)]
+		if gridSteps[i].ID == next.ID {
+			t.Fatalf("adjacent duplicate slide %q at step %d -> %d in %+v", gridSteps[i].ID, i, (i+1)%len(gridSteps), gridSteps)
+		}
+	}
+}
+
 func TestPublicListStripsHeadersAndSecretKeys(t *testing.T) {
 	manifestSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

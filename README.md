@@ -8,20 +8,32 @@ Website: [perchframe.org](https://perchframe.org)
 
 ## Features
 
-- **4 Switchable Art Packs** — Mix, prioritize, or auto-rotate across:
-  - **PaperBIRB** ([`ahze/PaperBIRB`](https://github.com/ahze/PaperBIRB)) — Layered cut-paper bird illustrations with composable **Natural & Weather** and **Fun & Seasonal** props.
+- **4 Switchable Art Packs + Custom Packs (`pack.json`)** — Mix, prioritize, randomize, auto-rotate, or pin per slide across:
+  - **PaperBIRB** ([`ahze/PaperBIRB`](https://github.com/ahze/PaperBIRB)) — Layered cut-paper bird illustrations with composable **Natural & Weather** and **Fun & Seasonal** props (plus an interactive oak tree squirrel & acorn easter egg in Shadowbox).
   - **Classic Cuts** ([`arnegiacomo/fugleramme`](https://github.com/arnegiacomo/fugleramme)) — Vintage 1800s ornithological cutouts with daily alternate poses.
   - **Inky Plates** ([`veteranbv/inky-bird`](https://github.com/veteranbv/inky-bird)) — Illustrated field-guide plates, automatically downscaled and cached.
   - **HD Photos** — Wildlife photography via iNaturalist and Wikipedia (plus live feeder camera snapshots from Frigate NVR).
-- **4 Views** — **Gallery** (hero art with dawn-to-dusk sky and TV Art Mode mat border), **Shadowbox** (cut-paper oak tree, specimen collage, framed print wall, or photo wall), **Field Journal** (live detection log with audio playback and verification), and **Species** (life list, uncommon visitor badges, and eBird CSV export).
-- **Multi-Frame Command Center (`Yard`)** — Organized into **Overview**, **Frames**, and **Integrations** tabs with per-frame themes, UI scale (`85%`–`130%`), Sunset–Sunrise night schedules with `±` offsets, and QR code pairing.
-- **PerchFrame Android Kiosk App (`android/`)** — Tiny ~21 KB MIT-licensed Android WebView kiosk APK (`org.perchframe.kiosk`) with `_perchframe._tcp` mDNS auto-discovery, zero-touch device registration, native hardware **Brightness, Volume, and Screen Off/On** over SSE, and a 5-tap top-left **Frame Settings** rescue menu.
+- **Unified Frame Reel & 12×8 Frame Builder Studio** — Combine built-in interactive views (**Shadowbox**, **Field Journal**, **Species**) with custom 12×8 widget slides (**Gallery**, **Field Guide**, **Last 4 Birds**, **Dashboard**, or declarative `widget.json` plugins) in an Apple Keynote-style Studio with per-slide **Artwork**, **Hold Duration**, and **Frequency** repeat intervals (`Once per loop` / `After every slide` / `Every 2–3 slides`), `Card | Glass | Clear` surfaces, and swipe/arrow navigation.
+- **6 Curated Color Palettes** — **Clean Light**, **Museum Paper**, **Botanical Sage**, **Forest Dark**, **Midnight Slate**, and **Warm Dusk** — selectable independently per browser in `Yard` (plus `Auto / System`) and per wall display.
+- **Multi-Frame Command Center (`Yard`)** — Family-friendly **Today** & **Badges** tabs (always open, with 1-tap Share Postcard) paired with optional Caretaker-locked **Frames** & **Settings** tabs, **Follow Default** room syncing (syncs Reel & Artwork while keeping room Theme, UI Scale, Audio, Critters, and Night Schedule independent and remembered), and **Smart Night Schedules** (independent solar or fixed Dim/Wake rules with `not before` / `not after` bounds and a Starry Night Clock).
+- **PerchFrame Android Kiosk App (`android/`) & WebUSB Flasher** — Tiny ~94 KB MIT-licensed Android WebView kiosk APK (`org.perchframe.kiosk`) with 1-click browser flashing over WebUSB ([`perchframe.org/flash/`](https://perchframe.org/flash/)), `_perchframe._tcp` mDNS auto-discovery, zero-touch device registration, native hardware **Brightness, Volume, and Screen Off/On** over SSE, dark offline/404 auto-recovery, floating Settings return pill, and Wi-Fi OTA updates.
 - **Smart Home & Alerts** — Frigate NVR bird event poller, `POST /api/ingest` generic webhook, `GET /api/summary` for Home Assistant REST sensors, and Life-Bird / Uncommon Visitor alerts via `ntfy`, Discord, or webhooks.
-- **E-Ink & Static Display Support** — Built-in `GET /api/render.png?w=800&h=480&theme=paper|dark` compositor for TRMNL, Inky, Kindle, and ESP32 panels.
-- **Guest-Safe Access Control** — LAN-open by default, with optional per-frame **Display Lock** and salted **Admin PIN** (`HttpOnly` HMAC cookie + secret redaction).
-- **Single Static Binary** — Pure Go backend with embedded Svelte 5 UI; zero runtime dependencies.
+- **First-Class E-Ink & TRMNL BYOS Support** — Pure-Go PNG/BMP grid renderer (`/api/render.png` & `/api/render.bmp` with `1-bit` / `7-color` dithering, `Cache-Control: no-cache` + `ETag` `304 Not Modified`, and visitor rotation across pulls), native **TRMNL BYOS** endpoints (`/api/setup` & `/api/display` with battery/RSSI telemetry and overnight sleep), and a 1-click **Raspberry Pi + Inky Impression** cron installer (`/api/frames/<id>/setup.sh`).
+- **Guest-Safe Access Control** — LAN-open by default, with optional per-frame **Display Lock** and salted **Caretaker Passcode** (`HttpOnly` HMAC cookie + automatic webhook/widget secret redaction).
+- **Single Static Binary** — Pure Go backend with embedded Svelte 5 UI (`perchframed -version`); zero runtime dependencies.
 
 ## Quick Start
+
+### Prebuilt Static Binary (Linux & FreeBSD)
+
+Download the latest single static binary (`linux-amd64`, `linux-arm64`, `freebsd-amd64`, `freebsd-arm64`) from [GitHub Releases](https://github.com/ahze/perchframe/releases):
+
+```sh
+chmod +x perchframed
+./perchframed
+```
+
+Open `http://localhost:8082` in your browser to walk through the 60-second setup wizard (or pick **Demo Yard** to try PerchFrame with zero hardware).
 
 ### From Source
 
@@ -32,22 +44,22 @@ make build
 ./perchframed -birdnet-url http://127.0.0.1:8080
 ```
 
-Open `http://localhost:8082` in your browser (or pick **Demo Yard** in the setup wizard to try PerchFrame with zero hardware).
+### Container (Docker / Podman)
 
-### Container
+On Linux hosts, `--network host` lets PerchFrame advertise `_perchframe._tcp` mDNS on your LAN for zero-touch Android Kiosk discovery (use `-p 8082:8082` instead on macOS, Windows, or isolated bridge networks):
 
 ```sh
-podman build -t perchframe .
 podman run -d --name perchframe \
-  -p 8082:8082 \
+  --restart unless-stopped \
+  --network host \
   -v perchframe-data:/data \
-  -e PERCHFRAME_BIRDNET_URL=http://birdnet-go:8080 \
-  perchframe
+  -e PERCHFRAME_BIRDNET_URL=http://192.168.1.10:8080 \
+  ghcr.io/daemonless/perchframe:latest
 ```
 
 ### Android Frame Kiosk App (`android/`)
 
-Build and flash `perchframe-kiosk.apk` onto any USB-connected Android photo frame (Onn 10.1" Frameo, Fire, Lenovo) in one step:
+Flash any USB-connected Android photo frame (Onn 10.1" Frameo, Fire, Lenovo) in one click right from Chrome, Edge, or Brave at **[perchframe.org/flash/](https://perchframe.org/flash/)** (WebUSB — no terminal or `adb` required), or build and flash via CLI:
 
 ```sh
 cd android
@@ -71,15 +83,17 @@ PerchFrame can be configured via CLI flags, the web UI, or environment variables
 | Environment Variable | Flag | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `PERCHFRAME_LISTEN` | `-listen` | `:8082` | HTTP listen address |
-| `PERCHFRAME_BIRDNET_URL` | `-birdnet-url` | `http://127.0.0.1:8080` | BirdNET-Go, `birdnetpi://`, or `birdweather://<station\|demo>` |
-| `PERCHFRAME_DATA_DIR` | `-data-dir` | `/data` (if present) or `./data` | Cache, frames, and settings directory |
-| `PERCHFRAME_TITLE` | `-title` | `Backyard Birds` | Display title |
-| `PERCHFRAME_ADMIN_PIN` | `-edit-pin` | _(empty)_ | Optional Admin passcode guarding settings and controls |
+| `PERCHFRAME_BIRDNET_URL` | `-birdnet-url` | `http://127.0.0.1:8080` | BirdNET-Go, `birdnetpi://`, `birdnetpi+https://`, or `birdweather://<station\|demo>` |
+| `PERCHFRAME_GO2RTC_URL` | `-go2rtc-url` | _(empty)_ | Optional go2rtc base URL for live mic status (auto-reads BirdNET-Go sources if empty) |
+| `PERCHFRAME_DATA_DIR` | `-data-dir` | `/data` (if present) or `./data` | Cache, frames, custom packs/widgets, and settings directory |
+| `PERCHFRAME_TITLE` | `-title` | `Backyard Birds` | Default display title |
+| `PERCHFRAME_ADMIN_PIN` | `-edit-pin` | _(empty)_ | Optional Caretaker passcode (`PERCHFRAME_EDIT_PIN` also accepted) |
 | `PERCHFRAME_FRIGATE_URL` | `-frigate-url` | _(empty)_ | Optional Frigate NVR URL for bird events & snapshots |
 | `PERCHFRAME_FRIGATE_CAMERAS` | `-frigate-cameras` | _(empty)_ | Optional comma-separated Frigate camera filter |
-| `PERCHFRAME_INGEST_TOKEN` | `-ingest-token` | _(empty)_ | Optional Bearer token for `POST /api/ingest` |
-| `PERCHFRAME_ALERT_WEBHOOK_URL` | `-alert-webhook-url` | _(empty)_ | Optional `ntfy`, Discord, or Home Assistant alert webhook |
-| `PERCHFRAME_WALLPANEL_URL` | `-wallpanel-url` | _(empty)_ | Optional WallPanel / Fully Kiosk URL for default frame |
+| `PERCHFRAME_INGEST_TOKEN` | `-ingest-token` | _(empty)_ | Optional Bearer / `X-PerchFrame-Token` secret for `POST /api/ingest` |
+| `PERCHFRAME_ALERT_WEBHOOK_URL` | `-alert-webhook-url` | _(empty)_ | Optional `ntfy` (`https://` or `ntfy://`), Discord, or Home Assistant alert webhook |
+| `PERCHFRAME_WALLPANEL_URL` | `-wallpanel-url` | _(empty)_ | Optional WallPanel / Fully Kiosk REST URL for default frame |
+| _(flag only)_ | `-version` | `false` | Print `perchframed <version>` and exit |
 
 ## Development
 

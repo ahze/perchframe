@@ -21,6 +21,13 @@ var font5x7 = map[rune][7]uint8{
 	'&':  {0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D},
 	'_':  {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F},
 	'%':  {0x18, 0x19, 0x02, 0x04, 0x08, 0x13, 0x03},
+	'"':  {0x0A, 0x0A, 0x04, 0x00, 0x00, 0x00, 0x00},
+	'+':  {0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00},
+	'!':  {0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04},
+	'?':  {0x0E, 0x11, 0x01, 0x06, 0x04, 0x00, 0x04},
+	'#':  {0x0A, 0x0A, 0x1F, 0x0A, 0x1F, 0x0A, 0x0A},
+	'=':  {0x00, 0x00, 0x1F, 0x00, 0x1F, 0x00, 0x00},
+	'*':  {0x00, 0x15, 0x0E, 0x1F, 0x0E, 0x15, 0x00},
 	'0':  {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E},
 	'1':  {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E},
 	'2':  {0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F},
@@ -72,7 +79,51 @@ func normalizeBitmapText(s string) string {
 		"\u201c", "\"",
 		"\u201d", "\"",
 	)
-	return strings.ToUpper(r.Replace(s))
+	up := strings.ToUpper(r.Replace(s))
+	return strings.Map(func(c rune) rune {
+		switch c {
+		case 'Á', 'À', 'Â', 'Ä', 'Ã', 'Å':
+			return 'A'
+		case 'Ç':
+			return 'C'
+		case 'É', 'È', 'Ê', 'Ë':
+			return 'E'
+		case 'Í', 'Ì', 'Î', 'Ï':
+			return 'I'
+		case 'Ñ':
+			return 'N'
+		case 'Ó', 'Ò', 'Ô', 'Ö', 'Õ', 'Ø':
+			return 'O'
+		case 'Ú', 'Ù', 'Û', 'Ü':
+			return 'U'
+		case 'Ý', 'Ÿ':
+			return 'Y'
+		default:
+			return c
+		}
+	}, up)
+}
+
+func fitText(s string, scale, maxW int) string {
+	if s == "" || scale <= 0 || maxW <= 0 {
+		return ""
+	}
+	norm := normalizeBitmapText(s)
+	if measureText(norm, scale) <= maxW {
+		return norm
+	}
+	runes := []rune(norm)
+	for len(runes) > 1 && measureText(string(runes)+"..", scale) > maxW {
+		runes = runes[:len(runes)-1]
+	}
+	cleaned := strings.TrimRight(string(runes), " -.,:")
+	if cleaned == "" {
+		return string(runes)
+	}
+	if measureText(cleaned+"..", scale) <= maxW {
+		return cleaned + ".."
+	}
+	return cleaned
 }
 
 func measureText(s string, scale int) int {
@@ -87,9 +138,14 @@ func drawText(img *image.RGBA, x, y int, s string, scale int, c color.RGBA, maxX
 	if scale < 1 {
 		scale = 1
 	}
+	maxW := maxX - x
+	if maxW <= 0 {
+		return
+	}
+	fitted := fitText(s, scale, maxW)
 	b := img.Bounds()
 	cx := x
-	for _, r := range normalizeBitmapText(s) {
+	for _, r := range fitted {
 		if cx+5*scale > maxX {
 			break
 		}

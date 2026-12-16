@@ -29,8 +29,17 @@ type UISettings struct {
 	NightMode               string        `json:"night_mode,omitempty"`     // "sun" | "custom" | "off"
 	NightStart              int           `json:"night_start"`              // 0-23 local hour (default 21)
 	NightEnd                int           `json:"night_end"`                // 0-23 local hour (default 6)
-	CritterMode             string        `json:"critter_mode,omitempty"`   // "hide" | "badge" | "show"
-	Chime                   bool          `json:"chime"`                    // Subtle audio chime on live arrival
+	SunsetOffsetMin         int           `json:"sunset_offset_min,omitempty"`
+	SunriseOffsetMin        int           `json:"sunrise_offset_min,omitempty"`
+	NightDimKind            string        `json:"night_dim_kind,omitempty"`
+	NightWakeKind           string        `json:"night_wake_kind,omitempty"`
+	NightDimNotBefore       string        `json:"night_dim_not_before,omitempty"`
+	NightDimNotAfter        string        `json:"night_dim_not_after,omitempty"`
+	NightWakeNotBefore      string        `json:"night_wake_not_before,omitempty"`
+	NightWakeNotAfter       string        `json:"night_wake_not_after,omitempty"`
+	CritterMode             string        `json:"critter_mode,omitempty"` // "hide" | "badge" | "show"
+	HasAudio                *bool         `json:"has_audio,omitempty"`
+	Chime                   bool          `json:"chime"` // Subtle audio chime on live arrival
 	FrigateURL              string        `json:"frigate_url,omitempty"`
 	FrigateCameras          string        `json:"frigate_cameras,omitempty"`
 	IngestToken             string        `json:"ingest_token,omitempty"`
@@ -84,8 +93,8 @@ func (s *Server) normalizeSettings() {
 	if s.settings.DefaultMediaRotateHours < 1 || s.settings.DefaultMediaRotateHours > 24 {
 		s.settings.DefaultMediaRotateHours = 4
 	}
-	if s.settings.RotateSec < 8 || s.settings.RotateSec > 120 {
-		s.settings.RotateSec = 20
+	if s.settings.RotateSec < 5 || s.settings.RotateSec > 3600 {
+		s.settings.RotateSec = 30
 	}
 	switch s.settings.NightMode {
 	case "off", "sun", "custom":
@@ -101,6 +110,29 @@ func (s *Server) normalizeSettings() {
 	}
 	if s.settings.NightEnd < 0 || s.settings.NightEnd > 23 {
 		s.settings.NightEnd = 6
+	}
+	if s.settings.SunsetOffsetMin < -180 || s.settings.SunsetOffsetMin > 240 {
+		s.settings.SunsetOffsetMin = 0
+	}
+	if s.settings.SunriseOffsetMin < -180 || s.settings.SunriseOffsetMin > 240 {
+		s.settings.SunriseOffsetMin = 0
+	}
+	if s.settings.NightDimKind != "sun" && s.settings.NightDimKind != "fixed" {
+		s.settings.NightDimKind = ""
+	}
+	if s.settings.NightWakeKind != "sun" && s.settings.NightWakeKind != "fixed" {
+		s.settings.NightWakeKind = ""
+	}
+	s.settings.NightDimNotBefore = normalizeHHMM(s.settings.NightDimNotBefore)
+	s.settings.NightDimNotAfter = normalizeHHMM(s.settings.NightDimNotAfter)
+	s.settings.NightWakeNotBefore = normalizeHHMM(s.settings.NightWakeNotBefore)
+	s.settings.NightWakeNotAfter = normalizeHHMM(s.settings.NightWakeNotAfter)
+	if s.settings.HasAudio == nil {
+		t := true
+		s.settings.HasAudio = &t
+	}
+	if !*s.settings.HasAudio {
+		s.settings.Chime = false
 	}
 	switch s.settings.CritterMode {
 	case "hide", "badge", "show":
@@ -173,6 +205,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	wasSetupCompleted := s.settings.SetupCompleted
+	hadExplicitEnabledMedia := len(next.EnabledMedia) > 0
 	urlChanged := strings.TrimRight(strings.TrimSpace(next.BirdNETURL), "/") != s.settings.BirdNETURL
 	// Never clobber secrets if a client posts back a redacted placeholder.
 	if next.AlertWebhookURL == "configured" {
@@ -181,6 +214,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	if next.IngestToken == "configured" {
 		next.IngestToken = s.settings.IngestToken
 	}
+	next.WallPanelURL = ""
 	s.settings = next
 	s.normalizeSettings()
 	s.applyConnectionSettings()
@@ -190,23 +224,50 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		s.lifeListCount = make(map[string]int)
 		s.lifeListReady = false
 	}
-	// Keep default frame synced when server settings are saved via SetupWizard
+	// Keep default frame synced when server settings are saved via SetupWizard or API
 	def := s.frames["default"]
 	def.Theme = saved.Theme
-	if def.InheritArtwork {
+	if !hadExplicitEnabledMedia && !wasSetupCompleted && saved.MediaStyle != "" {
+		ordered := []media.Style{saved.MediaStyle}
+		for _, st := range saved.EnabledMedia {
+			if st != saved.MediaStyle {
+				ordered = append(ordered, st)
+			}
+		}
+		def.MediaPriority = ordered
 		def.MediaStyle = saved.MediaStyle
+		s.settings.EnabledMedia = ordered
+		saved = s.settings
+	} else if len(saved.EnabledMedia) > 0 {
 		def.MediaPriority = append([]media.Style(nil), saved.EnabledMedia...)
-	} else if !wasSetupCompleted && def.MediaStyle != saved.MediaStyle {
-		def.MediaStyle = saved.MediaStyle
-		def.MediaPriority = nil
+		def.MediaStyle = def.MediaPriority[0]
+	}
+	if saved.DefaultMediaMode != "" {
+		def.MediaMode = saved.DefaultMediaMode
+	}
+	if saved.DefaultMediaRotateHours >= 1 && saved.DefaultMediaRotateHours <= 24 {
+		def.MediaRotateHours = saved.DefaultMediaRotateHours
 	}
 	def.RotateSec = saved.RotateSec
+	def.PropsMode = saved.PropsMode
 	def.NightMode = saved.NightMode
 	def.NightStart = saved.NightStart
 	def.NightEnd = saved.NightEnd
+	def.SunsetOffsetMin = saved.SunsetOffsetMin
+	def.SunriseOffsetMin = saved.SunriseOffsetMin
+	def.NightDimKind = saved.NightDimKind
+	def.NightWakeKind = saved.NightWakeKind
+	def.NightDimNotBefore = saved.NightDimNotBefore
+	def.NightDimNotAfter = saved.NightDimNotAfter
+	def.NightWakeNotBefore = saved.NightWakeNotBefore
+	def.NightWakeNotAfter = saved.NightWakeNotAfter
 	def.CritterMode = saved.CritterMode
+	if saved.HasAudio != nil {
+		ha := *saved.HasAudio
+		def.HasAudio = &ha
+	}
 	def.Chime = saved.Chime
-	def.WallPanelURL = strings.TrimRight(strings.TrimSpace(saved.WallPanelURL), "/")
+	def.WallPanelURL = ""
 	s.frames["default"] = normalizeFrame(def)
 	s.saveFrameFile(s.frames["default"])
 	delete(s.lastNightMode, "default")
@@ -224,9 +285,10 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to persist settings: " + saveErr.Error()})
 		return
 	}
-	s.broadcast("settings", saved)
+	secretKeys := s.widgets.SecretConfigKeys()
+	s.broadcast("settings", redactSettingsForPublic(saved))
 	for _, eff := range effFrames {
-		s.broadcastTo(eff.ID, "frame_updated", eff)
+		s.broadcastTo(eff.ID, "frame_updated", redactFrameForPublic(eff, secretKeys))
 	}
 	writeJSON(w, http.StatusOK, saved)
 }

@@ -34,7 +34,9 @@
     <div class="crescent" aria-hidden="true">☾</div>
     <div class="clock">{clockText}</div>
     <div class="date">{dateText}</div>
-    <div class="note">Sleep well · Last visitor: {lastBird} · Tap anywhere to wake</div>
+    <div class="note">
+      Sleep well · {lastBird ? `Last visitor: ${lastBird}` : 'Listening for the dawn chorus'} · Tap anywhere to wake
+    </div>
   </button>
 {/if}
 
@@ -83,16 +85,17 @@
 
   .clock {
     font-size: clamp(64px, 16vw, 148px);
-    font-weight: 200;
+    font-weight: 300;
+    font-variant-numeric: tabular-nums;
     letter-spacing: -0.04em;
-    color: rgba(243, 240, 232, 0.44);
+    color: rgba(243, 240, 232, 0.46);
     line-height: 1;
   }
 
   .date {
     font-family: var(--serif);
     font-size: clamp(18px, 3.2vw, 24px);
-    color: rgba(243, 240, 232, 0.28);
+    color: rgba(243, 240, 232, 0.34);
     margin-top: 12px;
   }
 
@@ -101,7 +104,7 @@
     padding: 0 20px;
     text-align: center;
     font-size: 14px;
-    color: rgba(82, 199, 136, 0.36);
+    color: rgba(134, 214, 170, 0.5);
     letter-spacing: 0.04em;
   }
 

@@ -1,11 +1,14 @@
 <script lang="ts">
-  import type { Detection, SpeciesFacts, SpeciesSummary, StateResponse } from '../lib/types';
+  import type { Detection, MediaStyle, SpeciesFacts, SpeciesSummary, StateResponse } from '../lib/types';
   import { fetchSpeciesFacts } from '../lib/api';
   import { photoUrlForStyle, resolveViewArtwork, thumbUrl } from '../lib/sky';
   import PaperBird from '../lib/components/PaperBird.svelte';
 
   interface Props {
     state: StateResponse;
+    styleOverride?: MediaStyle;
+    inReel?: boolean;
+    dockHidden?: boolean;
     playingUrl: string;
     isPlaying: boolean;
     audioProgress: number;
@@ -13,7 +16,7 @@
     onOpenModal: (sp: SpeciesSummary) => void;
   }
 
-  let { state: data, playingUrl, isPlaying, audioProgress, onPlay, onOpenModal }: Props = $props();
+  let { state: data, styleOverride, inReel = false, dockHidden = false, playingUrl, isPlaying, audioProgress, onPlay, onOpenModal }: Props = $props();
 
   let selectedId = $state<number | null>(null);
 
@@ -45,7 +48,28 @@
     };
   });
   let resolvedArt = $derived(resolveViewArtwork(data, 'journal'));
-  let activeStyle = $derived(resolvedArt.primary);
+  let randomStyle = $state<MediaStyle | null>(null);
+  let lastArtKey = '';
+  $effect(() => {
+    const pool = resolvedArt.packs;
+    const key = `${resolvedArt.mode}|${pool.join(',')}`;
+    if (key !== lastArtKey) {
+      lastArtKey = key;
+      if (resolvedArt.mode === 'random' && pool.length > 0) {
+        const candidates = pool.length > 1 && randomStyle ? pool.filter((s) => s !== randomStyle) : pool;
+        randomStyle = candidates[Math.floor(Math.random() * candidates.length)];
+      } else {
+        randomStyle = null;
+      }
+    }
+  });
+  let activeStyle = $derived(
+    styleOverride
+      ? styleOverride
+      : resolvedArt.mode === 'random' && randomStyle && resolvedArt.packs.includes(randomStyle)
+        ? randomStyle
+        : resolvedArt.primary
+  );
   function journalPhoto(raw: string): string {
     return photoUrlForStyle(raw, activeStyle, resolvedArt.packs);
   }
@@ -72,10 +96,10 @@
   });
 </script>
 
-<section class="journal">
+<section class="journal" class:in-reel={inReel} class:dock-hidden={dockHidden}>
   <div class="hero-card">
     {#if selected}
-      <div class="photo-wrap" class:art={isContainedArt} class:plate={activeStyle === 'illustrated'} role="button" tabindex="0" onclick={() => matchedSpecies && onOpenModal(matchedSpecies)} onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && matchedSpecies && onOpenModal(matchedSpecies)}>
+      <div class="photo-wrap" class:art={isContainedArt} class:plate={activeStyle === 'illustrated' || activeStyle === 'classic'} role="button" tabindex="0" onclick={() => matchedSpecies && onOpenModal(matchedSpecies)} onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && matchedSpecies && onOpenModal(matchedSpecies)}>
         {#if activeStyle === 'paperbirb'}
           <PaperBird
             src={journalPhoto(selected.photo_url)}
@@ -139,13 +163,13 @@
       <span>{data.detections_today} calls today</span>
     </div>
     <div class="feed-list">
-      {#each data.detections.slice(0, 35) as det (det.id)}
+      {#each data.detections.slice(0, inReel ? 6 : 35) as det (det.id)}
         <button
           class="feed-row"
           class:selected={selected?.id === det.id}
           onclick={() => (selectedId = det.id)}
         >
-          <img class="thumb" class:contain={isContainedArt} src={thumbUrl(journalPhoto(det.photo_url), 480)} alt={det.common_name} loading="lazy" />
+          <img class="thumb" class:contain={isContainedArt} class:plate={activeStyle === 'illustrated' || activeStyle === 'classic'} src={thumbUrl(journalPhoto(det.photo_url), 480)} alt={det.common_name} loading="lazy" />
           <div class="info">
             <div class="name">{det.common_name}</div>
             <div class="sub">{det.source}</div>
@@ -171,6 +195,15 @@
     grid-template-columns: 1.32fr 1fr;
     gap: 22px;
     background: var(--bg);
+    transition: padding-bottom 0.3s ease;
+  }
+
+  .journal.dock-hidden {
+    padding-bottom: 22px;
+  }
+
+  :global(body.native-kiosk) .journal {
+    padding-left: 34px;
   }
 
   .hero-card,
@@ -181,12 +214,13 @@
     overflow: hidden;
     display: flex;
     flex-direction: column;
+    min-height: 0;
   }
 
   .photo-wrap {
     position: relative;
-    flex: 1;
-    min-height: 170px;
+    flex: 1 1 0;
+    min-height: 110px;
     background: var(--surface-2);
     cursor: pointer;
     overflow: hidden;
@@ -200,20 +234,20 @@
     background: #f5efe2;
   }
 
-  @media (max-width: 900px) {
-    .journal {
+  @media (max-width: 700px) {
+    .journal:not(.in-reel) {
       grid-template-columns: 1fr;
       overflow-y: auto;
       padding: 14px 14px 86px;
       gap: 14px;
     }
 
-    .hero-card,
-    .feed-card {
+    .journal:not(.in-reel) .hero-card,
+    .journal:not(.in-reel) .feed-card {
       overflow: visible;
     }
 
-    .photo-wrap {
+    .journal:not(.in-reel) .photo-wrap {
       min-height: 220px;
       height: 240px;
       flex: none;
@@ -260,6 +294,7 @@
   }
 
   .hero-body {
+    flex-shrink: 0;
     padding: 18px 22px 20px;
     display: flex;
     flex-direction: column;
@@ -456,6 +491,12 @@
     background: var(--surface-2);
   }
 
+  .thumb.plate {
+    background: #f5efe2;
+    padding: 3px;
+    box-sizing: border-box;
+  }
+
   .info {
     flex: 1;
     min-width: 0;
@@ -498,5 +539,77 @@
     font-family: var(--serif);
     font-style: italic;
     font-size: 20px;
+  }
+  .journal.in-reel .feed-list {
+    overflow: hidden;
+  }
+
+  @media (max-height: 720px) {
+    .journal {
+      padding: 14px 18px 66px;
+      gap: 14px;
+    }
+    .journal.dock-hidden {
+      padding-bottom: 16px;
+    }
+    .photo-wrap {
+      min-height: 92px;
+    }
+    .photo-wrap.art {
+      padding: 10px;
+    }
+    .hero-body {
+      padding: 12px 16px 14px;
+      gap: 6px;
+    }
+    h1 {
+      font-size: 24px;
+    }
+    .sci {
+      font-size: 13.5px;
+    }
+    .blurb {
+      font-size: 12.5px;
+      line-height: 1.38;
+      -webkit-line-clamp: 2;
+      line-clamp: 2;
+    }
+    .fact-pills {
+      margin-bottom: 2px;
+      max-height: 27px;
+      overflow: hidden;
+    }
+    .fact-pill {
+      font-size: 11px;
+      padding: 3px 8px;
+    }
+    .audio-bar {
+      padding: 7px 11px;
+      gap: 10px;
+    }
+    .audio-btn {
+      width: 32px;
+      height: 32px;
+      font-size: 13px;
+    }
+    .panel-hdr {
+      padding: 12px 16px 9px;
+    }
+    .feed-list {
+      padding: 8px 10px 10px;
+      gap: 5px;
+    }
+    .feed-row {
+      padding: 7px 10px;
+      gap: 10px;
+    }
+    .thumb {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+    }
+    .name {
+      font-size: 15px;
+    }
   }
 </style>

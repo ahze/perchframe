@@ -4,12 +4,13 @@ PerchFrame works cleanly on living-room TVs, Raspberry Pi monitors, and mini-PC 
 
 ## Recommended Frame Settings
 
-Create a dedicated frame profile under **Yard → Frames → + Add Frame** (e.g., *Living Room TV*) and enable:
+Create a dedicated frame profile under **Yard → Frames → + Add Frame → Live Screen** (e.g., *Living Room TV*) and configure:
 
-- **TV Art Mode (Museum Mat):** `Framed Mat` — adds a subtle gallery mat border and shadow around Gallery view so it looks like framed wall art.
-- **Non-Touch Kiosk (Hide Dock):** `Hide` — hides the bottom navigation bar for a clean frameless canvas (a subtle `•••` button stays available if you ever plug in a mouse).
+- **UI Scale:** `115%` or `130%` — enlarges captions, weather pills, and field notes for across-the-room reading.
+- **TV Art Mode (Museum Mat):** `Framed Mat` — adds a gallery mat border and subtle shadow around the display so it looks like framed wall art.
+- **Non-Touch Kiosk (Hide Dock):** `Hide` — hides the bottom navigation bar for a clean frameless canvas (a subtle corner reveal button stays available if you plug in a mouse or remote).
 - **Display Lock (Guest Safe):** `Locked` — hides Yard settings on the TV.
-- **Night Schedule:** `Sunset–Sunrise` — switches to the ultra-dim night clock automatically after dusk.
+- **Night Schedule:** `Scheduled` (`Sunset–Sunrise` with optional `not before` / `not after` bounds) — dims to the Starry Night Clock automatically after dusk.
 
 ## Chromium Kiosk Command (Linux / Raspberry Pi)
 
@@ -18,4 +19,4 @@ chromium --kiosk --noerrdialogs --disable-infobars --autoplay-policy=no-user-ges
   "http://perchframe.lan:8082/?frame=living-room-tv"
 ```
 
-Pair the TV once, then control its active view, art pack rotation, and night mode remotely from your phone under **Yard → Overview**.
+Pair the TV once, then control its active view, Wake/Night state, Reel slides, and artwork rotation remotely from your phone under **Yard → Today** and **Yard → Frames**.

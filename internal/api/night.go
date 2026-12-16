@@ -69,22 +69,26 @@ func resolveNightWindow(fp FrameProfile, w weather.Info) (dimMin, wakeMin int, a
 	if dimKind == "sun" {
 		if w.Available {
 			if ss, ok := parseClockMinutes(w.Sunset); ok {
-				raw := ss + fp.SunsetOffsetMin
-				if minM, ok := parseHHMM(fp.NightDimNotBefore); ok {
-					if minM < 360 {
-						minM += 1440
-					}
-					if raw < minM {
-						raw = minM
-					}
+				if ss < 360 {
+					ss += 1440
 				}
-				if maxM, ok := parseHHMM(fp.NightDimNotAfter); ok {
-					if maxM < 360 {
-						maxM += 1440
-					}
-					if raw > maxM {
-						raw = maxM
-					}
+				raw := ss + fp.SunsetOffsetMin
+				minM, hasMin := parseHHMM(fp.NightDimNotBefore)
+				if hasMin && minM < 360 {
+					minM += 1440
+				}
+				maxM, hasMax := parseHHMM(fp.NightDimNotAfter)
+				if hasMax && maxM < 360 {
+					maxM += 1440
+				}
+				if hasMin && hasMax && minM > maxM {
+					minM, maxM = maxM, minM
+				}
+				if hasMin && raw < minM {
+					raw = minM
+				}
+				if hasMax && raw > maxM {
+					raw = maxM
 				}
 				dimMin = ((raw % 1440) + 1440) % 1440
 			} else {
@@ -101,10 +105,15 @@ func resolveNightWindow(fp FrameProfile, w weather.Info) (dimMin, wakeMin int, a
 		if w.Available {
 			if sr, ok := parseClockMinutes(w.Sunrise); ok {
 				raw := sr + fp.SunriseOffsetMin
-				if minM, ok := parseHHMM(fp.NightWakeNotBefore); ok && raw < minM {
+				minM, hasMin := parseHHMM(fp.NightWakeNotBefore)
+				maxM, hasMax := parseHHMM(fp.NightWakeNotAfter)
+				if hasMin && hasMax && minM > maxM {
+					minM, maxM = maxM, minM
+				}
+				if hasMin && raw < minM {
 					raw = minM
 				}
-				if maxM, ok := parseHHMM(fp.NightWakeNotAfter); ok && raw > maxM {
+				if hasMax && raw > maxM {
 					raw = maxM
 				}
 				wakeMin = ((raw % 1440) + 1440) % 1440

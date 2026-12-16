@@ -1,0 +1,648 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PerchFrame — Web Flasher (Android Photo Frames)</title>
+  <link rel="icon" type="image/svg+xml" href="/icon-dark.svg" />
+  <style>
+    :root {
+      --bg: #0f1412;
+      --surface: #171f1b;
+      --surface-2: #202b25;
+      --border: rgba(255, 255, 255, 0.11);
+      --text: #eef3ef;
+      --muted: #97a89f;
+      --accent: #52c788;
+      --accent-ink: #07130c;
+      --warn-bg: rgba(245, 158, 11, 0.13);
+      --warn-border: rgba(245, 158, 11, 0.42);
+      --warn-text: #fcd34d;
+      --err-bg: rgba(248, 113, 113, 0.14);
+      --err-border: rgba(248, 113, 113, 0.45);
+      --err-text: #fca5a5;
+    }
+
+    body.light {
+      --bg: #f3efe5;
+      --surface: #fbf8f1;
+      --surface-2: #ebe4d5;
+      --border: rgba(20, 32, 25, 0.13);
+      --text: #1b241e;
+      --muted: #5a6a60;
+      --accent: #1d7a47;
+      --accent-ink: #ffffff;
+      --warn-bg: rgba(217, 119, 6, 0.11);
+      --warn-border: rgba(217, 119, 6, 0.35);
+      --warn-text: #92400e;
+      --err-bg: rgba(220, 38, 38, 0.1);
+      --err-border: rgba(220, 38, 38, 0.35);
+      --err-text: #991b1b;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      line-height: 1.5;
+    }
+
+    .topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 12px 22px;
+      background: rgba(0, 0, 0, 0.3);
+      border-bottom: 1px solid var(--border);
+      font-size: 13px;
+    }
+    body.light .topbar { background: rgba(255, 255, 255, 0.65); }
+    .topbar a { color: var(--accent); text-decoration: none; font-weight: 600; }
+    .topbar a:hover { text-decoration: underline; }
+    .topbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+    .pill-btn {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      border-radius: 999px;
+      padding: 6px 13px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .pill-btn:hover { border-color: var(--accent); }
+
+    .wrap {
+      max-width: 820px;
+      margin: 0 auto;
+      padding: 32px 20px 72px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .hero-kicker {
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--accent);
+    }
+
+    h1 {
+      margin: 6px 0 8px;
+      font-size: 32px;
+      line-height: 1.15;
+      letter-spacing: -0.02em;
+    }
+
+    .lead {
+      margin: 0;
+      color: var(--muted);
+      font-size: 15px;
+    }
+
+    .banner {
+      padding: 14px 16px;
+      border-radius: 14px;
+      font-size: 13.5px;
+      font-weight: 500;
+      display: none;
+    }
+    .banner.warn {
+      display: block;
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-border);
+      color: var(--warn-text);
+    }
+    .banner.err {
+      display: block;
+      background: var(--err-bg);
+      border: 1px solid var(--err-border);
+      color: var(--err-text);
+    }
+    .https-cta {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      margin-top: 10px;
+      padding: 9px 16px;
+      border-radius: 10px;
+      background: var(--accent);
+      color: var(--accent-ink);
+      font-weight: 800;
+      font-size: 13.5px;
+      text-decoration: none;
+    }
+    .https-cta:hover { opacity: 0.92; }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 20px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .card-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .step-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 16px;
+      font-weight: 700;
+    }
+
+    .step-num {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      background: color-mix(in srgb, var(--accent) 18%, var(--surface-2));
+      border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+      color: var(--accent);
+      font-size: 13px;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .prep-list {
+      margin: 0;
+      padding-left: 20px;
+      color: var(--muted);
+      font-size: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .prep-list strong { color: var(--text); }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1.4fr 1fr;
+      gap: 14px;
+    }
+    @media (max-width: 640px) {
+      .grid-2 { grid-template-columns: 1fr; }
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .field label {
+      font-size: 13px;
+      font-weight: 700;
+    }
+    .field input[type="text"],
+    .field input[type="url"] {
+      padding: 10px 13px;
+      border-radius: 11px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 14px;
+      font-family: inherit;
+    }
+    .hint {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .apk-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 10px 13px;
+      border-radius: 12px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      font-size: 13px;
+    }
+    .apk-row code {
+      color: var(--accent);
+      font-weight: 700;
+    }
+    .file-lbl {
+      color: var(--accent);
+      font-weight: 700;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .file-lbl:hover { text-decoration: underline; }
+    .file-lbl input { display: none; }
+
+    .flash-cta-row {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    .flash-btn {
+      border: 0;
+      border-radius: 13px;
+      padding: 13px 24px;
+      background: var(--accent);
+      color: var(--accent-ink);
+      font-size: 15px;
+      font-weight: 800;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      transition: transform 0.12s ease, opacity 0.15s ease;
+    }
+    .flash-btn:hover:not(:disabled) { transform: translateY(-1px); }
+    .flash-btn:disabled { opacity: 0.48; cursor: not-allowed; }
+
+    .checklist {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 4px;
+    }
+
+    .chk-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 13px;
+      border-radius: 11px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      font-size: 13.5px;
+    }
+    .chk-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 600;
+    }
+    .chk-icon {
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      border: 1.5px solid var(--border);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      font-weight: 800;
+      color: var(--muted);
+      flex-shrink: 0;
+    }
+    .chk-item.active {
+      border-color: var(--accent);
+    }
+    .chk-item.active .chk-icon {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    .chk-item.done .chk-icon {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-ink);
+    }
+    .chk-detail {
+      font-size: 12px;
+      color: var(--muted);
+      text-align: right;
+    }
+
+    .success-box {
+      display: none;
+      padding: 14px 16px;
+      border-radius: 13px;
+      background: color-mix(in srgb, var(--accent) 16%, var(--surface-2));
+      border: 1px solid var(--accent);
+      font-size: 14px;
+    }
+    .success-box.show { display: block; }
+
+    details.log-drawer,
+    details.faq-drawer {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 14px;
+      font-size: 13px;
+    }
+    details summary {
+      cursor: pointer;
+      font-weight: 700;
+      color: var(--muted);
+    }
+    pre.log-out {
+      margin: 10px 0 2px;
+      max-height: 210px;
+      overflow-y: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--text);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .faq-body {
+      margin-top: 10px;
+      color: var(--muted);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .faq-body code {
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: var(--surface);
+      color: var(--text);
+      font-size: 12px;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <a id="backLink" href="/yard/frames">← Back to PerchFrame</a>
+    </div>
+    <div class="topbar-right">
+      <a class="pill-btn" href="./perchframe-kiosk.apk" download="perchframe-kiosk.apk">Download APK (94 KB)</a>
+      <button type="button" class="pill-btn" id="themeBtn">Light / Dark</button>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <div>
+      <div class="hero-kicker">PerchFrame WebUSB Flasher</div>
+      <h1>Flash an Android Photo Frame from Your Browser</h1>
+      <p class="lead">
+        Turn a $30 Android picture frame (Onn 10.1" Frameo, Lenovo, or Fire tablet) into a zero-touch PerchFrame display directly from Chrome, Edge, or Brave — no terminal or <code>adb</code> install needed.
+      </p>
+    </div>
+
+    <div id="compatBanner" class="banner"></div>
+
+    <section class="card">
+      <div class="card-hdr">
+        <div class="step-badge"><span class="step-num">1</span> Enable USB Debugging on the Frame</div>
+        <span class="hint">Takes ~30 seconds once</span>
+      </div>
+      <ol class="prep-list">
+        <li>On the frame, open <strong>Settings → About tablet</strong> and tap <strong>Build number</strong> 7 times until <em>"You are now a developer!"</em> appears.</li>
+        <li>Go back to <strong>Settings → System → Developer options</strong> and turn on <strong>USB debugging</strong>.</li>
+        <li>Connect the frame to this computer with a <strong>data-capable USB-C cable</strong> (charge-only cables will not appear in the USB list).</li>
+      </ol>
+    </section>
+
+    <section class="card">
+      <div class="card-hdr">
+        <div class="step-badge"><span class="step-num">2</span> Optional Frame Options</div>
+        <span class="hint">Auto-discovers over Wi-Fi by default</span>
+      </div>
+      <div class="grid-2">
+        <div class="field">
+          <label for="serverUrl">PerchFrame Server URL (Optional)</label>
+          <input id="serverUrl" type="url" placeholder="Leave blank for Wi-Fi mDNS auto-discovery" />
+          <div class="hint">Only needed if your frame is on an isolated VLAN that blocks mDNS (e.g. <code>http://192.168.1.50:8082</code>).</div>
+        </div>
+        <div class="field">
+          <label for="tzInput">Frame Timezone</label>
+          <input id="tzInput" type="text" placeholder="America/New_York" />
+          <div class="hint">Pre-filled from your browser timezone.</div>
+        </div>
+      </div>
+
+      <div class="apk-row">
+        <div>
+          APK Package: <code id="apkLabel">Official Release (perchframe-kiosk.apk)</code>
+        </div>
+        <label class="file-lbl">
+          <input id="apkFileInput" type="file" accept=".apk" />
+          Use local .apk file…
+        </label>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-hdr">
+        <div class="step-badge"><span class="step-num">3</span> Connect &amp; Flash PerchFrame Kiosk</div>
+      </div>
+
+      <div class="flash-cta-row">
+        <button type="button" id="flashBtn" class="flash-btn">⚡ Connect &amp; Flash Frame</button>
+        <span class="hint" id="ctaHint">Everything runs locally in your browser over WebUSB.</span>
+      </div>
+
+      <div id="errorBox" class="banner"></div>
+      <div id="successBox" class="success-box"></div>
+
+      <div class="checklist" id="checklist">
+        <div class="chk-item" data-step="usb">
+          <div class="chk-left"><span class="chk-icon">1</span> Select USB Frame</div>
+          <span class="chk-detail">Waiting</span>
+        </div>
+        <div class="chk-item" data-step="auth">
+          <div class="chk-left"><span class="chk-icon">2</span> Authorize USB Debugging on Screen</div>
+          <span class="chk-detail">Waiting</span>
+        </div>
+        <div class="chk-item" data-step="install">
+          <div class="chk-left"><span class="chk-icon">3</span> Push &amp; Install PerchFrame Kiosk APK</div>
+          <span class="chk-detail">Waiting</span>
+        </div>
+        <div class="chk-item" data-step="configure">
+          <div class="chk-left"><span class="chk-icon">4</span> Grant Backlight, Overlay &amp; Home Launcher</div>
+          <span class="chk-detail">Waiting</span>
+        </div>
+        <div class="chk-item" data-step="launch">
+          <div class="chk-left"><span class="chk-icon">5</span> Launch PerchFrame</div>
+          <span class="chk-detail">Waiting</span>
+        </div>
+      </div>
+
+      <details class="log-drawer" id="logDrawer">
+        <summary>Output Log</summary>
+        <pre class="log-out" id="logOut">Ready.</pre>
+      </details>
+
+      <details class="faq-drawer">
+        <summary>Troubleshooting (Device not listed or "USB interface busy"?)</summary>
+        <div class="faq-body">
+          <div><strong>"USB ADB interface is busy":</strong> Only one program can claim Android's USB debugging interface at a time. If you have <code>adb</code> or Android Studio running on your computer, run <code>adb kill-server</code> in a terminal and click <strong>Connect &amp; Flash Frame</strong> again.</div>
+          <div><strong>Device doesn't appear in the popup:</strong> Make sure <strong>USB debugging</strong> is enabled in Developer options and try another USB-C cable (many included frame cables are power-only). On Windows, Windows Update installs the standard WinUSB ADB driver automatically; on Linux desktop, ensure <code>android-udev</code> rules are installed.</div>
+          <div><strong>Using Safari or Firefox?</strong> Safari and Firefox do not support WebUSB — open this page in Chrome, Edge, or Brave, or run <code>./setup-frame.sh</code> from the <a href="/displays/android-frames/" style="color:var(--accent)">CLI guide</a>.</div>
+        </div>
+      </details>
+    </section>
+  </main>
+
+  <script type="module">
+    import { flashAndroidFrame, isWebUsbSupported } from "./webadb.js";
+
+    const themeBtn = document.getElementById("themeBtn");
+    const backLink = document.getElementById("backLink");
+    const compatBanner = document.getElementById("compatBanner");
+    if (backLink && /(^|\.)perchframe\.org$/i.test(window.location.hostname)) {
+      backLink.href = "/displays/android-frames/";
+      backLink.textContent = "← Back to Android Frame Guide";
+    }
+    const serverUrlInput = document.getElementById("serverUrl");
+    const tzInput = document.getElementById("tzInput");
+    const apkFileInput = document.getElementById("apkFileInput");
+    const apkLabel = document.getElementById("apkLabel");
+    const flashBtn = document.getElementById("flashBtn");
+    const errorBox = document.getElementById("errorBox");
+    const successBox = document.getElementById("successBox");
+    const logOut = document.getElementById("logOut");
+    const logDrawer = document.getElementById("logDrawer");
+
+    themeBtn.addEventListener("click", () => {
+      document.body.classList.toggle("light");
+    });
+
+    // Pre-fill timezone and optional ?server= query param (passed from Yard -> Frames)
+    try {
+      tzInput.value = Intl.DateTimeFormat().resolvedOptions().timeZone || "America/New_York";
+    } catch {
+      tzInput.value = "America/New_York";
+    }
+    const params = new URLSearchParams(window.location.search);
+    const prefillServer = (params.get("server") || "").trim();
+    if (
+      prefillServer &&
+      /^https?:\/\//i.test(prefillServer) &&
+      !/^https?:\/\/(localhost|127\.|\[::1\])(?::|\/|$)/i.test(prefillServer)
+    ) {
+      serverUrlInput.value = prefillServer;
+    }
+
+    if (!window.isSecureContext) {
+      const localHttpsUrl = `https://${window.location.host}${window.location.pathname}${window.location.search}`;
+      compatBanner.className = "banner warn";
+      compatBanner.innerHTML =
+        `<div><strong>HTTPS Required for WebUSB:</strong> Chrome, Edge, and Brave disable WebUSB on plain <code>http://</code> LAN addresses. PerchFrame serves automatic local HTTPS on this exact same port — click below (and choose <strong>Advanced → Proceed</strong> once on the local self-signed certificate prompt) to unlock WebUSB right here:</div>` +
+        `<div><a class="https-cta" href="${localHttpsUrl}">🔒 Switch to Local HTTPS (${window.location.host}) →</a></div>`;
+      flashBtn.disabled = true;
+    } else if (!isWebUsbSupported()) {
+      compatBanner.className = "banner warn";
+      compatBanner.innerHTML =
+        "<strong>Chrome, Edge, or Brave Required:</strong> Your current browser does not implement WebUSB (<code>navigator.usb</code>). Open this page in Google Chrome, Microsoft Edge, or Brave, or use <code>./setup-frame.sh</code>.";
+      flashBtn.disabled = true;
+    }
+
+    let customApkBytes = null;
+    apkFileInput.addEventListener("change", async () => {
+      const f = apkFileInput.files && apkFileInput.files[0];
+      if (!f) return;
+      const buf = await f.arrayBuffer();
+      customApkBytes = new Uint8Array(buf);
+      apkLabel.textContent = `${f.name} (${(customApkBytes.byteLength / 1024).toFixed(1)} KB)`;
+    });
+
+    function resetSteps() {
+      document.querySelectorAll(".chk-item").forEach((el, idx) => {
+        el.classList.remove("active", "done");
+        el.querySelector(".chk-icon").textContent = String(idx + 1);
+        el.querySelector(".chk-detail").textContent = "Waiting";
+      });
+    }
+
+    function updateStep(id, state, detail) {
+      const el = document.querySelector(`.chk-item[data-step="${id}"]`);
+      if (!el) return;
+      el.classList.remove("active", "done");
+      const icon = el.querySelector(".chk-icon");
+      if (state === "active") {
+        el.classList.add("active");
+        icon.textContent = "…";
+      } else if (state === "done") {
+        el.classList.add("done");
+        icon.textContent = "✓";
+      }
+      if (detail) {
+        el.querySelector(".chk-detail").textContent = detail;
+      }
+    }
+
+    function appendLog(line) {
+      const ts = new Date().toLocaleTimeString();
+      logOut.textContent += `\n[${ts}] ${line}`;
+      logOut.scrollTop = logOut.scrollHeight;
+    }
+
+    async function loadApkBytes() {
+      if (customApkBytes) return customApkBytes;
+      appendLog("Fetching signed perchframe-kiosk.apk...");
+      const res = await fetch("./perchframe-kiosk.apk", { cache: "no-cache" });
+      if (!res.ok) {
+        throw new Error(
+          `Could not download ./perchframe-kiosk.apk (HTTP ${res.status}). Click "Use local .apk file…" above to select perchframe-kiosk.apk manually.`
+        );
+      }
+      const buf = await res.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      if (bytes.byteLength < 4096 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) {
+        throw new Error("Downloaded file is not a valid APK archive. Select a local .apk file above.");
+      }
+      return bytes;
+    }
+
+    flashBtn.addEventListener("click", async () => {
+      errorBox.className = "banner";
+      errorBox.textContent = "";
+      successBox.className = "success-box";
+      successBox.textContent = "";
+      logOut.textContent = "Starting PerchFrame WebUSB Flasher...";
+      resetSteps();
+      flashBtn.disabled = true;
+
+      try {
+        const apkBytes = await loadApkBytes();
+        const result = await flashAndroidFrame({
+          apkBytes,
+          serverUrl: serverUrlInput.value,
+          timezone: tzInput.value,
+          onStep: updateStep,
+          onLog: appendLog
+        });
+        successBox.className = "success-box show";
+        successBox.innerHTML =
+          `<strong>✓ ${result.model} flashed &amp; configured!</strong> Unplug the USB cable — if the frame isn't on Wi-Fi yet, tap <strong>Open Wi-Fi Settings</strong> on the screen, join your Wi-Fi, and tap <strong>← Back to PerchFrame</strong>.`;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        errorBox.className = "banner err";
+        errorBox.textContent = `✕ ${msg}`;
+        appendLog(`ERROR: ${msg}`);
+        logDrawer.open = true;
+      } finally {
+        flashBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

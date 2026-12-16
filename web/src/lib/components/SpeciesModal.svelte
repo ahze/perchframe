@@ -2,12 +2,14 @@
   import { onDestroy } from 'svelte';
   import type { CritterMode, Detection, FrameProfile, MediaStyle, PropsMode, SpeciesFacts, SpeciesSummary, WeatherInfo } from '../types';
   import { detectionAction, fetchSpeciesFacts, sendFrameCommand } from '../api';
+  import { photoUrlForStyle } from '../sky';
   import PaperBird from './PaperBird.svelte';
 
   interface Props {
     species: SpeciesSummary | null;
     detections: Detection[];
     hasPin: boolean;
+    adminUnlocked?: boolean;
     hasAudio?: boolean;
     mediaStyle?: MediaStyle;
     propsMode?: PropsMode;
@@ -18,6 +20,7 @@
     currentFrameId?: string;
     playingUrl: string;
     isPlaying: boolean;
+    audioProgress?: number;
     onPlay: (url: string) => void;
     onClose: () => void;
     onMutated: () => void;
@@ -28,6 +31,7 @@
     species,
     detections,
     hasPin,
+    adminUnlocked = false,
     hasAudio = true,
     mediaStyle = 'photo',
     propsMode = 'fun',
@@ -38,6 +42,7 @@
     currentFrameId = 'default',
     playingUrl,
     isPlaying,
+    audioProgress = 0,
     onPlay,
     onClose,
     onMutated,
@@ -90,20 +95,23 @@
       ctx.fillText(`BACKYARD VISITOR · ${todayLabel}`, canvas.width / 2, 118);
 
       // Bird image
+      const artUrl = photoUrlForStyle(species.photo_url, mediaStyle);
       await new Promise<void>((resolve) => {
         const img = new Image();
         img.crossOrigin = 'anonymous';
         img.onload = () => {
           const maxW = 780;
           const maxH = 720;
-          const ratio = Math.min(maxW / img.width, maxH / img.height);
-          const w = img.width * ratio;
-          const h = img.height * ratio;
+          const iw = img.naturalWidth || img.width || 512;
+          const ih = img.naturalHeight || img.height || 512;
+          const ratio = Math.min(maxW / iw, maxH / ih);
+          const w = iw * ratio;
+          const h = ih * ratio;
           ctx.drawImage(img, (canvas.width - w) / 2, 165 + (maxH - h) / 2, w, h);
           resolve();
         };
         img.onerror = () => resolve();
-        img.src = species.photo_url;
+        img.src = artUrl;
       });
 
       // Species typography
@@ -302,11 +310,11 @@
 {#if species}
   <div class="backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && onClose()}>
     <div class="card" role="dialog" aria-modal="true" aria-labelledby="species-modal-title">
-      <div class="media-pane" class:paper={mediaStyle === 'paperbirb'} class:plate={mediaStyle === 'illustrated'}>
+      <div class="media-pane" class:paper={mediaStyle === 'paperbirb'} class:plate={mediaStyle === 'illustrated' || mediaStyle === 'classic'}>
         {#if mediaStyle === 'paperbirb'}
           <div class="paper-pad">
             <PaperBird
-              src={species.photo_url}
+              src={photoUrlForStyle(species.photo_url, 'paperbirb')}
               alt={species.common_name}
               speciesName={species.common_name}
               {propsMode}
@@ -318,7 +326,7 @@
           <img
             class="photo"
             class:contain={mediaStyle === 'illustrated' || mediaStyle === 'classic'}
-            src={species.photo_url}
+            src={photoUrlForStyle(species.photo_url, mediaStyle)}
             alt={species.common_name}
           />
         {/if}
@@ -339,10 +347,19 @@
             <span class="meta-tag rare">✦ Uncommon Visitor</span>
           {/if}
           {#if species.is_critter && critterMode !== 'show'}
-            <span class="meta-tag critter">🐾 Yard Critter</span>
+            <span class="meta-tag critter">✦ Yard Critter</span>
           {/if}
           <span class="meta-tag emerald">{species.count} {species.count === 1 ? 'visit' : 'visits'}</span>
           <span class="meta-tag surface">Peak {species.max_confidence}%</span>
+          {#if hasAudio && species.audio_url}
+            <button
+              type="button"
+              class="action-btn primary push-frame-btn"
+              onclick={() => species.audio_url && onPlay(species.audio_url)}
+            >
+              {playingUrl === species.audio_url && isPlaying ? '❚❚ Playing…' : '▶ Play Call'}
+            </button>
+          {/if}
           <button type="button" class="action-btn push-frame-btn" disabled={shareBusy} onclick={sharePostcard}>
             {shareBusy ? 'Creating...' : '✉ Share Postcard'}
           </button>
@@ -422,7 +439,7 @@
           </div>
         {/if}
 
-        {#if hasPin}
+        {#if hasPin && !adminUnlocked}
           <div class="pin-row">
             <label for="pinField">Edit PIN:</label>
             <input id="pinField" type="password" inputmode="numeric" maxlength="8" bind:value={pinInput} placeholder="PIN" />
@@ -447,6 +464,8 @@
                     {#if hasAudio}
                       <button
                         class="clip-play"
+                        class:playing={playingUrl === clip.audio_url && isPlaying}
+                        style={playingUrl === clip.audio_url && isPlaying ? `--clip-prog:${Math.round(audioProgress)}%` : undefined}
                         onclick={() => clip.audio_url && onPlay(clip.audio_url)}
                       >
                         <span>{playingUrl === clip.audio_url && isPlaying ? '❚❚' : '▶'}</span>
@@ -877,5 +896,13 @@
     font-weight: 600;
     color: var(--text);
     line-height: 1.3;
+  }
+
+  .clip-play.playing {
+    background: linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--accent) 20%, transparent) var(--clip-prog, 0%),
+      transparent var(--clip-prog, 0%)
+    );
   }
 </style>

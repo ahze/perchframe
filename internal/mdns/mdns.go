@@ -35,6 +35,11 @@ type Advertiser struct {
 
 // NewAdvertiser constructs an mDNS advertiser from a listen address (e.g. ":8082") and display title.
 func NewAdvertiser(listenAddr, title string) *Advertiser {
+	return NewAdvertiserWithVersion(listenAddr, title, "0.1.0")
+}
+
+// NewAdvertiserWithVersion constructs an mDNS advertiser with an explicit daemon version string.
+func NewAdvertiserWithVersion(listenAddr, title, version string) *Advertiser {
 	_, portStr, err := net.SplitHostPort(listenAddr)
 	port := uint16(8082)
 	if err == nil {
@@ -51,11 +56,15 @@ func NewAdvertiser(listenAddr, title string) *Advertiser {
 	if inst == "" {
 		inst = "PerchFrame"
 	}
+	ver := strings.TrimSpace(version)
+	if ver == "" {
+		ver = "0.1.0"
+	}
 	return &Advertiser{
 		instance: inst,
 		host:     hostname + ".local.",
 		port:     port,
-		txt:      []string{"app=perchframe", "version=1.0.0", "title=" + inst},
+		txt:      []string{"app=perchframe", "version=" + ver, "title=" + inst},
 	}
 }
 

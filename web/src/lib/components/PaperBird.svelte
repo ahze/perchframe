@@ -37,9 +37,13 @@
   let catalog = $state<PaperCatalog | null>(null);
 
   onMount(() => {
+    let active = true;
     void loadPaperCatalog().then((c) => {
-      if (c) catalog = c;
+      if (active && c) catalog = c;
     });
+    return () => {
+      active = false;
+    };
   });
 
   function hashSeed(input: string): number {
@@ -372,7 +376,10 @@
     background: radial-gradient(circle at 50% 45%, #232826 0%, #0f1213 78%);
   }
 
-  :global(body.theme-paper) .paper-bird.hero.is-plate {
+  :global(body.theme-paper) .paper-bird.hero.is-plate,
+  :global([data-frame-theme='light']) .paper-bird.hero.is-plate,
+  :global([data-frame-theme='paper']) .paper-bird.hero.is-plate,
+  :global([data-frame-theme='sage']) .paper-bird.hero.is-plate {
     background: radial-gradient(circle at 50% 45%, #f5efe2 0%, #e5dcc9 80%);
   }
 

@@ -94,12 +94,28 @@ export async function saveSettings(next: UISettings): Promise<UISettings> {
 export async function probeBirdNET(
   birdnetUrl: string
 ): Promise<{ ok: boolean; species_count?: number; latitude?: number; longitude?: number; error?: string }> {
-  const res = await fetch('/api/probe', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ birdnet_url: birdnetUrl })
-  });
-  return res.json();
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const res = await fetch('/api/probe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ birdnet_url: birdnetUrl }),
+      signal: ctrl.signal
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      return { ok: false, error: data?.error || `Server returned HTTP ${res.status}` };
+    }
+    return data ?? { ok: false, error: 'Empty response from server' };
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'AbortError') {
+      return { ok: false, error: 'Connection test timed out after 8s — check server address and network routing.' };
+    }
+    return { ok: false, error: e instanceof Error ? e.message : 'Could not reach PerchFrame server.' };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function testAlertWebhook(url?: string): Promise<{ ok?: boolean; error?: string }> {

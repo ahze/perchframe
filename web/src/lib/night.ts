@@ -86,20 +86,20 @@ export function resolveNightWindow(
   let dimMin = (((f.night_start ?? 21) * 60) % 1440 + 1440) % 1440;
   let dimClamped = false;
   if (dimKind === 'sun') {
-    const ss = weather?.available ? parseClockMinutes(weather.sunset) : null;
+    let ss = weather?.available ? parseClockMinutes(weather.sunset) : null;
     if (ss !== null) {
+      if (ss < 360) ss += 1440;
       let raw = ss + (f.sunset_offset_min ?? 0);
       const beforeClamp = raw;
-      const minM = parseClockMinutes(f.night_dim_not_before);
-      if (minM !== null) {
-        const adj = minM < 360 ? minM + 1440 : minM;
-        if (raw < adj) raw = adj;
+      const minRaw = parseClockMinutes(f.night_dim_not_before);
+      const maxRaw = parseClockMinutes(f.night_dim_not_after);
+      let minM = minRaw !== null ? (minRaw < 360 ? minRaw + 1440 : minRaw) : null;
+      let maxM = maxRaw !== null ? (maxRaw < 360 ? maxRaw + 1440 : maxRaw) : null;
+      if (minM !== null && maxM !== null && minM > maxM) {
+        [minM, maxM] = [maxM, minM];
       }
-      const maxM = parseClockMinutes(f.night_dim_not_after);
-      if (maxM !== null) {
-        const adj = maxM < 360 ? maxM + 1440 : maxM;
-        if (raw > adj) raw = adj;
-      }
+      if (minM !== null && raw < minM) raw = minM;
+      if (maxM !== null && raw > maxM) raw = maxM;
       dimClamped = raw !== beforeClamp;
       dimMin = ((raw % 1440) + 1440) % 1440;
     } else {
@@ -114,9 +114,12 @@ export function resolveNightWindow(
     if (sr !== null) {
       let raw = sr + (f.sunrise_offset_min ?? 0);
       const beforeClamp = raw;
-      const minM = parseClockMinutes(f.night_wake_not_before);
+      let minM = parseClockMinutes(f.night_wake_not_before);
+      let maxM = parseClockMinutes(f.night_wake_not_after);
+      if (minM !== null && maxM !== null && minM > maxM) {
+        [minM, maxM] = [maxM, minM];
+      }
       if (minM !== null && raw < minM) raw = minM;
-      const maxM = parseClockMinutes(f.night_wake_not_after);
       if (maxM !== null && raw > maxM) raw = maxM;
       wakeClamped = raw !== beforeClamp;
       wakeMin = ((raw % 1440) + 1440) % 1440;
@@ -134,13 +137,16 @@ export function resolveNightWindow(
 export function isFrameNightNow(
   f: FrameProfile | null | undefined,
   weather?: WeatherInfo,
-  localHour?: number
+  localHour?: number,
+  localMinutesTotal?: number
 ): boolean {
   if (!f) return false;
   const win = resolveNightWindow(f, weather);
   if (!win.active) return false;
-  const h = localHour ?? new Date().getHours();
-  const cur = h * 60 + new Date().getMinutes();
+  const cur =
+    typeof localMinutesTotal === 'number' && Number.isFinite(localMinutesTotal)
+      ? ((Math.floor(localMinutesTotal) % 1440) + 1440) % 1440
+      : (localHour ?? new Date().getHours()) * 60 + new Date().getMinutes();
   return win.dimMin > win.wakeMin
     ? cur >= win.dimMin || cur < win.wakeMin
     : cur >= win.dimMin && cur < win.wakeMin;

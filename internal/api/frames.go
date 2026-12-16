@@ -78,6 +78,7 @@ type FrameProfile struct {
 	UIScale            int                    `json:"ui_scale,omitempty"` // 85 | 100 | 115 | 130
 	WallPanelURL       string                 `json:"wallpanel_url,omitempty"`
 	DeviceType         string                 `json:"device_type,omitempty"` // "" ("interactive") | "eink"
+	EInkPreset         string                 `json:"eink_preset,omitempty"` // "" | "trmnl" | "inky73s6" | "inky133s6" | "inky73" | "esp32" | "kindle" | "custom"
 	EInkWidth          int                    `json:"eink_width,omitempty"`
 	EInkHeight         int                    `json:"eink_height,omitempty"`
 	EInkDither         string                 `json:"eink_dither,omitempty"` // "" | "1bit" | "7color"
@@ -109,22 +110,69 @@ func sanitizeFrameID(raw string) string {
 }
 
 func (s *Server) defaultFrameProfile() FrameProfile {
-	return FrameProfile{
-		ID:           "default",
-		Name:         "Default Frame",
-		DefaultView:  "gallery",
-		Layout:       widgets.DefaultLiveLayout(),
-		Theme:        s.settings.Theme,
-		MediaStyle:   s.settings.MediaStyle,
-		PropsMode:    "fun",
-		RotateSec:    s.settings.RotateSec,
-		NightMode:    s.settings.NightMode,
-		NightStart:   s.settings.NightStart,
-		NightEnd:     s.settings.NightEnd,
-		Chime:        s.settings.Chime,
-		HideDock:     false,
-		WallPanelURL: s.settings.WallPanelURL,
+	var hasAudio *bool
+	if s.settings.HasAudio != nil {
+		ha := *s.settings.HasAudio
+		hasAudio = &ha
 	}
+	return FrameProfile{
+		ID:                 "default",
+		Name:               "Default Frame",
+		DefaultView:        "gallery",
+		Layout:             widgets.DefaultLiveLayout(),
+		Theme:              s.settings.Theme,
+		InheritArtwork:     false,
+		MediaStyle:         s.settings.MediaStyle,
+		MediaMode:          s.settings.DefaultMediaMode,
+		MediaRotateHours:   s.settings.DefaultMediaRotateHours,
+		MediaPriority:      append([]media.Style(nil), s.settings.EnabledMedia...),
+		PropsMode:          s.settings.PropsMode,
+		CritterMode:        s.settings.CritterMode,
+		RotateSec:          s.settings.RotateSec,
+		NightMode:          s.settings.NightMode,
+		NightStart:         s.settings.NightStart,
+		NightEnd:           s.settings.NightEnd,
+		SunsetOffsetMin:    s.settings.SunsetOffsetMin,
+		SunriseOffsetMin:   s.settings.SunriseOffsetMin,
+		NightDimKind:       s.settings.NightDimKind,
+		NightWakeKind:      s.settings.NightWakeKind,
+		NightDimNotBefore:  s.settings.NightDimNotBefore,
+		NightDimNotAfter:   s.settings.NightDimNotAfter,
+		NightWakeNotBefore: s.settings.NightWakeNotBefore,
+		NightWakeNotAfter:  s.settings.NightWakeNotAfter,
+		HasAudio:           hasAudio,
+		Chime:              s.settings.Chime,
+		HideDock:           false,
+		WallPanelURL:       "",
+	}
+}
+
+func (s *Server) syncSettingsFromDefaultFrameLocked(fp FrameProfile) {
+	s.settings.Theme = fp.Theme
+	s.settings.EnabledMedia = append([]media.Style(nil), fp.MediaPriority...)
+	s.settings.MediaStyle = fp.MediaStyle
+	s.settings.DefaultMediaMode = fp.MediaMode
+	s.settings.DefaultMediaRotateHours = fp.MediaRotateHours
+	s.settings.PropsMode = fp.PropsMode
+	s.settings.CritterMode = fp.CritterMode
+	s.settings.RotateSec = fp.RotateSec
+	s.settings.NightMode = fp.NightMode
+	s.settings.NightStart = fp.NightStart
+	s.settings.NightEnd = fp.NightEnd
+	s.settings.SunsetOffsetMin = fp.SunsetOffsetMin
+	s.settings.SunriseOffsetMin = fp.SunriseOffsetMin
+	s.settings.NightDimKind = fp.NightDimKind
+	s.settings.NightWakeKind = fp.NightWakeKind
+	s.settings.NightDimNotBefore = fp.NightDimNotBefore
+	s.settings.NightDimNotAfter = fp.NightDimNotAfter
+	s.settings.NightWakeNotBefore = fp.NightWakeNotBefore
+	s.settings.NightWakeNotAfter = fp.NightWakeNotAfter
+	if fp.HasAudio != nil {
+		ha := *fp.HasAudio
+		s.settings.HasAudio = &ha
+	}
+	s.settings.Chime = fp.Chime
+	s.settings.WallPanelURL = ""
 }
 
 func normalizeTheme(raw string) string {
@@ -145,9 +193,47 @@ func isLightTheme(t string) bool {
 	}
 }
 
+func normalizeEInkPreset(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "trmnl", "inky73s6", "inky133s6", "inky73", "esp32", "kindle", "custom":
+		return strings.ToLower(strings.TrimSpace(raw))
+	default:
+		return ""
+	}
+}
+
+func einkCronSchedule(sec int) (cronExpr, label string) {
+	switch sec {
+	case 1800:
+		return "*/30 * * * *", "30m"
+	case 3600:
+		return "0 * * * *", "1h"
+	case 7200:
+		return "0 */2 * * *", "2h"
+	default:
+		if sec >= 60 {
+			mins := sec / 60
+			if mins < 60 && 60%mins == 0 {
+				return fmt.Sprintf("*/%d * * * *", mins), fmt.Sprintf("%dm", mins)
+			}
+			hrs := mins / 60
+			if hrs == 1 {
+				return "0 * * * *", "1h"
+			}
+			if hrs > 1 && hrs <= 24 {
+				return fmt.Sprintf("0 */%d * * *", hrs), fmt.Sprintf("%dh", hrs)
+			}
+		}
+		return "*/15 * * * *", "15m"
+	}
+}
+
 func normalizeFrame(f FrameProfile) FrameProfile {
 	f.ID = sanitizeFrameID(f.ID)
-	if strings.TrimSpace(f.SyncFrom) != "" {
+	if f.ID == "default" {
+		f.SyncFrom = ""
+		f.InheritArtwork = false
+	} else if strings.TrimSpace(f.SyncFrom) != "" {
 		sf := sanitizeFrameID(f.SyncFrom)
 		if sf == f.ID {
 			f.SyncFrom = ""
@@ -157,7 +243,13 @@ func normalizeFrame(f FrameProfile) FrameProfile {
 	} else {
 		f.SyncFrom = ""
 	}
-	if strings.TrimSpace(f.Name) == "" {
+	f.Name = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, strings.TrimSpace(f.Name))
+	if f.Name == "" {
 		f.Name = strings.ToUpper(f.ID[:1]) + f.ID[1:]
 	}
 	switch f.DefaultView {
@@ -268,8 +360,8 @@ func normalizeFrame(f FrameProfile) FrameProfile {
 	default:
 		f.CritterMode = "badge"
 	}
-	if f.RotateSec < 8 || f.RotateSec > 120 {
-		f.RotateSec = 20
+	if f.RotateSec < 5 || f.RotateSec > 3600 {
+		f.RotateSec = 30
 	}
 	switch f.NightMode {
 	case "off", "sun", "custom":
@@ -317,9 +409,16 @@ func normalizeFrame(f FrameProfile) FrameProfile {
 	if f.Layout != nil {
 		f.Layout = widgets.NormalizeLayout(f.Layout)
 	}
-	f.WallPanelURL = strings.TrimRight(strings.TrimSpace(f.WallPanelURL), "/")
+	if f.ID == "default" {
+		f.WallPanelURL = ""
+		f.SyncFrom = ""
+	} else {
+		f.WallPanelURL = strings.TrimRight(strings.TrimSpace(f.WallPanelURL), "/")
+	}
 	if strings.EqualFold(strings.TrimSpace(f.DeviceType), "eink") {
 		f.DeviceType = "eink"
+		f.SyncFrom = ""
+		f.EInkPreset = normalizeEInkPreset(f.EInkPreset)
 		if f.EInkWidth < 200 || f.EInkWidth > 1600 {
 			f.EInkWidth = 800
 		}
@@ -332,11 +431,15 @@ func normalizeFrame(f FrameProfile) FrameProfile {
 		} else {
 			f.EInkFormat = "png"
 		}
+		if f.EInkRefreshSec != -1 && (f.EInkRefreshSec < 60 || f.EInkRefreshSec > 86400) {
+			f.EInkRefreshSec = 0
+		}
 		f.Chime = false
 		no := false
 		f.HasAudio = &no
 	} else {
 		f.DeviceType = ""
+		f.EInkPreset = ""
 		f.EInkWidth = 0
 		f.EInkHeight = 0
 		f.EInkDither = ""
@@ -362,10 +465,21 @@ func (s *Server) loadFrames() {
 			}
 		}
 	}
-	if _, ok := s.frames["default"]; !ok {
-		def := normalizeFrame(s.defaultFrameProfile())
+	if def, ok := s.frames["default"]; !ok {
+		def = normalizeFrame(s.defaultFrameProfile())
 		s.frames["default"] = def
 		s.saveFrameFile(def)
+	} else {
+		def = normalizeFrame(def)
+		s.frames["default"] = def
+		s.saveFrameFile(def)
+		hadStaleDefaultWP := s.settings.WallPanelURL != ""
+		s.syncSettingsFromDefaultFrameLocked(def)
+		if hadStaleDefaultWP {
+			if raw, err := json.MarshalIndent(s.settings, "", "  "); err == nil {
+				_ = atomicWriteFile(s.settingsPath, raw)
+			}
+		}
 	}
 }
 
@@ -443,6 +557,7 @@ func (s *Server) resolveEffectiveFrameLocked(f FrameProfile) FrameProfile {
 			eff.SyncFrom = f.SyncFrom
 			eff.Theme = f.Theme
 			eff.CritterMode = f.CritterMode
+			eff.RotateSec = f.RotateSec
 			eff.NightMode = f.NightMode
 			eff.NightStart = f.NightStart
 			eff.NightEnd = f.NightEnd
@@ -464,6 +579,7 @@ func (s *Server) resolveEffectiveFrameLocked(f FrameProfile) FrameProfile {
 			eff.LockFrame = f.LockFrame
 			eff.Chime = f.Chime
 			eff.DeviceType = f.DeviceType
+			eff.EInkPreset = f.EInkPreset
 			eff.EInkWidth = f.EInkWidth
 			eff.EInkHeight = f.EInkHeight
 			eff.EInkDither = f.EInkDither
@@ -476,36 +592,57 @@ func (s *Server) resolveEffectiveFrameLocked(f FrameProfile) FrameProfile {
 		}
 	}
 
-	globalPacks := s.settings.EnabledMedia
-	if len(globalPacks) == 0 {
-		globalPacks = []media.Style{media.StylePaperBIRB, media.StyleClassic, media.StyleIllustrated, media.StylePhoto}
-	}
-	if eff.InheritArtwork {
-		eff.MediaMode = s.settings.DefaultMediaMode
-		if eff.MediaMode == "" {
+	if eff.ID != "default" && eff.InheritArtwork {
+		def, hasDef := s.frames["default"]
+		var defPacks []media.Style
+		if hasDef && len(def.MediaPriority) > 0 {
+			defPacks = append([]media.Style(nil), def.MediaPriority...)
+		} else if len(s.settings.EnabledMedia) > 0 {
+			defPacks = append([]media.Style(nil), s.settings.EnabledMedia...)
+		} else {
+			defPacks = []media.Style{media.StylePaperBIRB, media.StyleClassic, media.StyleIllustrated, media.StylePhoto}
+		}
+		if eff.DeviceType == "eink" {
+			einkPacks := make([]media.Style, 0, len(defPacks))
+			for _, st := range defPacks {
+				if st != media.StyleClassic {
+					einkPacks = append(einkPacks, st)
+				}
+			}
+			if len(einkPacks) > 0 {
+				defPacks = einkPacks
+			}
+		}
+		eff.MediaPriority = defPacks
+		eff.MediaStyle = defPacks[0]
+		if hasDef && def.MediaMode != "" {
+			eff.MediaMode = def.MediaMode
+		} else if s.settings.DefaultMediaMode != "" {
+			eff.MediaMode = s.settings.DefaultMediaMode
+		} else {
 			eff.MediaMode = "priority"
 		}
-		eff.MediaPriority = append([]media.Style(nil), globalPacks...)
-		eff.MediaStyle = globalPacks[0]
-		if s.settings.DefaultMediaRotateHours >= 1 && s.settings.DefaultMediaRotateHours <= 24 {
+		if hasDef && def.MediaRotateHours >= 1 && def.MediaRotateHours <= 24 {
+			eff.MediaRotateHours = def.MediaRotateHours
+		} else if s.settings.DefaultMediaRotateHours >= 1 && s.settings.DefaultMediaRotateHours <= 24 {
 			eff.MediaRotateHours = s.settings.DefaultMediaRotateHours
 		}
-	} else {
-		allowed := make(map[media.Style]bool, len(globalPacks))
-		for _, g := range globalPacks {
-			allowed[g] = true
+		if hasDef && def.PropsMode != "" {
+			eff.PropsMode = def.PropsMode
 		}
+	}
+	if eff.DeviceType == "eink" {
 		filtered := make([]media.Style, 0, len(eff.MediaPriority))
 		for _, st := range eff.MediaPriority {
-			if allowed[st] {
+			if st != media.StyleClassic {
 				filtered = append(filtered, st)
 			}
 		}
 		if len(filtered) == 0 {
-			filtered = append([]media.Style(nil), globalPacks...)
+			filtered = []media.Style{media.StylePaperBIRB, media.StyleIllustrated, media.StylePhoto}
 		}
 		eff.MediaPriority = filtered
-		if !allowed[eff.MediaStyle] {
+		if eff.MediaStyle == "" || eff.MediaStyle == media.StyleClassic {
 			eff.MediaStyle = filtered[0]
 		}
 	}
@@ -524,6 +661,9 @@ func (s *Server) getFrame(id string) FrameProfile {
 		}
 	}
 	fp = s.resolveEffectiveFrameLocked(fp)
+	_, activeStyle, rotMin := effectiveMediaOrder(fp, time.Now())
+	fp.ActiveMediaStyle = activeStyle
+	fp.MediaRotateInMin = rotMin
 	s.mu.RUnlock()
 	return fp
 }
@@ -536,7 +676,10 @@ func (s *Server) recordEInkPoll(frameID, birdName, style string) {
 		s.einkLastPoll[id] = now
 		fp.LastPollAt = now.UTC().Format(time.RFC3339)
 		s.frames[id] = fp
-		s.saveFrameFile(fp)
+		if lastW, okW := s.einkLastWrite[id]; !okW || now.Sub(lastW) >= 60*time.Second {
+			s.einkLastWrite[id] = now
+			s.saveFrameFile(fp)
+		}
 		s.frameNow[id] = FrameNow{
 			View:      "eink",
 			Bird:      strings.TrimSpace(birdName),
@@ -654,11 +797,12 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
 
 	frameID := sanitizeFrameID(r.URL.Query().Get("frame"))
 	isNative := r.URL.Query().Get("native") == "1"
 	isPreview := r.URL.Query().Get("preview") == "1"
-	if isNative && !isPreview && frameID != "default" && s.auth.IsAdminRequest(r) {
+	if isNative && !isPreview && frameID != "default" && (strings.HasPrefix(frameID, "frame-") || s.auth.IsAdminRequest(r)) {
 		s.ensureNativeFrame(frameID, r.URL.Query().Get("name"))
 	}
 	cl := &sseClient{ch: make(chan []byte, 16), frameID: frameID, nativeApp: isNative && !isPreview, preview: isPreview}
@@ -749,6 +893,7 @@ func (s *Server) handleFrames(w http.ResponseWriter, r *http.Request) {
 	fp = normalizeFrame(fp)
 
 	s.mu.Lock()
+	secretKeys := s.widgets.SecretConfigKeys()
 	if r.URL.Query().Get("create") == "1" {
 		if _, exists := s.frames[fp.ID]; exists {
 			s.mu.Unlock()
@@ -762,26 +907,140 @@ func (s *Server) handleFrames(w http.ResponseWriter, r *http.Request) {
 				fp.Layout = widgets.DefaultLiveLayout()
 			}
 		}
+	} else if existing, ok := s.frames[fp.ID]; ok {
+		fp = preserveRememberedFrameSettingsWithSecrets(existing, fp, secretKeys)
 	}
 	s.frames[fp.ID] = fp
 	s.saveFrameFile(fp)
+	var syncedSettings *UISettings
+	if fp.ID == "default" {
+		s.syncSettingsFromDefaultFrameLocked(fp)
+		stCopy := s.settings
+		syncedSettings = &stCopy
+		if raw, err := json.MarshalIndent(s.settings, "", "  "); err == nil {
+			_ = atomicWriteFile(s.settingsPath, raw)
+		}
+	}
 	delete(s.lastNightMode, fp.ID)
 
 	effSelf := s.resolveEffectiveFrameLocked(fp)
 	var followers []FrameProfile
 	for _, other := range s.frames {
-		if other.ID != fp.ID && other.SyncFrom == fp.ID {
+		if other.ID == fp.ID {
+			continue
+		}
+		follows := other.SyncFrom == fp.ID || (fp.ID == "default" && other.InheritArtwork)
+		if !follows && other.SyncFrom != "" {
+			if mid, ok := s.frames[other.SyncFrom]; ok && mid.SyncFrom == fp.ID {
+				follows = true
+			}
+		}
+		if follows {
 			delete(s.lastNightMode, other.ID)
 			followers = append(followers, s.resolveEffectiveFrameLocked(other))
 		}
 	}
 	s.mu.Unlock()
 
-	s.broadcastTo(fp.ID, "frame_updated", effSelf)
-	for _, fl := range followers {
-		s.broadcastTo(fl.ID, "frame_updated", fl)
+	if syncedSettings != nil {
+		s.broadcast("settings", redactSettingsForPublic(*syncedSettings))
 	}
-	writeJSON(w, http.StatusOK, fp)
+	s.broadcastTo(fp.ID, "frame_updated", redactFrameForPublic(effSelf, secretKeys))
+	for _, fl := range followers {
+		s.broadcastTo(fl.ID, "frame_updated", redactFrameForPublic(fl, secretKeys))
+	}
+	writeJSON(w, http.StatusOK, effSelf)
+}
+
+// preserveRememberedFrameSettings ensures that toggling Follow Default (SyncFrom)
+// or Follow Yard (InheritArtwork) on and off never overwrites a room's own custom
+// Reel, Bird Artwork, or local device preferences.
+func preserveRememberedFrameSettings(existing, incoming FrameProfile) FrameProfile {
+	return preserveRememberedFrameSettingsWithSecrets(existing, incoming, nil)
+}
+
+func preserveRememberedFrameSettingsWithSecrets(existing, incoming FrameProfile, secretKeys map[string]map[string]bool) FrameProfile {
+	// Keep server-tracked telemetry and redacted secrets intact if omitted by client payloads
+	incoming.WallPanelURL = restoreKioskURLPassword(existing.WallPanelURL, incoming.WallPanelURL)
+	incoming.Layout = restoreLayoutSecrets(existing.Layout, incoming.Layout, secretKeys)
+	if incoming.LastPollAt == "" {
+		incoming.LastPollAt = existing.LastPollAt
+	}
+	if incoming.EInkBatteryV == 0 {
+		incoming.EInkBatteryV = existing.EInkBatteryV
+	}
+	if incoming.EInkRSSI == 0 {
+		incoming.EInkRSSI = existing.EInkRSSI
+	}
+	if incoming.EInkFW == "" {
+		incoming.EInkFW = existing.EInkFW
+	}
+
+	restoreReelAndArtwork := func(dst *FrameProfile, src FrameProfile) {
+		if src.Layout != nil {
+			dst.Layout = src.Layout
+		}
+		dst.DefaultView = src.DefaultView
+		dst.ViewMode = src.ViewMode
+		dst.AutoCycleViews = src.AutoCycleViews
+		if len(src.CycleViews) > 0 {
+			dst.CycleViews = append([]string(nil), src.CycleViews...)
+		}
+		dst.ViewCycleMin = src.ViewCycleMin
+		dst.GalleryLayout = src.GalleryLayout
+		dst.InheritArtwork = src.InheritArtwork
+		dst.MediaStyle = src.MediaStyle
+		dst.MediaMode = src.MediaMode
+		if len(src.MediaPriority) > 0 {
+			dst.MediaPriority = append([]media.Style(nil), src.MediaPriority...)
+		}
+		dst.MediaRotateHours = src.MediaRotateHours
+		dst.MediaRotateOffset = src.MediaRotateOffset
+		dst.PropsMode = src.PropsMode
+		dst.ViewMediaStyle = src.ViewMediaStyle
+		dst.ViewArtwork = src.ViewArtwork
+	}
+
+	if incoming.SyncFrom != "" {
+		// While following another frame, keep this room's own custom Reel & Artwork saved underneath
+		restoreReelAndArtwork(&incoming, existing)
+		return incoming
+	}
+	if existing.SyncFrom != "" && incoming.SyncFrom == "" {
+		// Just switched from Follow Default -> Custom: restore this room's remembered Reel & Artwork
+		restoreReelAndArtwork(&incoming, existing)
+		return incoming
+	}
+
+	// Not following another frame: apply the same memory when toggling Follow Yard (InheritArtwork)
+	restoreArtworkOnly := func(dst *FrameProfile, src FrameProfile) {
+		if len(src.MediaPriority) > 0 {
+			dst.MediaPriority = append([]media.Style(nil), src.MediaPriority...)
+		}
+		if src.MediaStyle != "" {
+			dst.MediaStyle = src.MediaStyle
+		}
+		if src.MediaMode != "" {
+			dst.MediaMode = src.MediaMode
+		}
+		if src.MediaRotateHours > 0 {
+			dst.MediaRotateHours = src.MediaRotateHours
+		}
+		dst.MediaRotateOffset = src.MediaRotateOffset
+		if src.PropsMode != "" {
+			dst.PropsMode = src.PropsMode
+		}
+	}
+	if incoming.InheritArtwork {
+		restoreArtworkOnly(&incoming, existing)
+	} else if existing.InheritArtwork && !incoming.InheritArtwork {
+		restoreArtworkOnly(&incoming, existing)
+	}
+	return incoming
+}
+
+func shellSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
 }
 
 func (s *Server) handleFrameByID(w http.ResponseWriter, r *http.Request) {
@@ -800,11 +1059,20 @@ func (s *Server) handleFrameByID(w http.ResponseWriter, r *http.Request) {
 			ext = "bmp"
 		}
 		pullURL := fmt.Sprintf("%s/api/render.%s?frame=%s", requestBaseURL(r), ext, fp.ID)
+		cronExpr, cronLabel := einkCronSchedule(fp.EInkRefreshSec)
+		safeCommentName := strings.Map(func(c rune) rune {
+			if c < 0x20 || c == 0x7f {
+				return -1
+			}
+			return c
+		}, fp.Name)
+		qFrameID := shellSingleQuote(fp.ID)
+		qPullURL := shellSingleQuote(pullURL)
 		script := fmt.Sprintf(`#!/usr/bin/env bash
 set -euo pipefail
 # PerchFrame 1-Click Raspberry Pi + Pimoroni Inky Setup (%s)
-FRAME_ID="%s"
-PULL_URL="%s"
+FRAME_ID=%s
+PULL_URL=%s
 mkdir -p /opt/perchframe
 cat << 'PYEOF' > /opt/perchframe/update-inky.py
 #!/usr/bin/env python3
@@ -814,7 +1082,7 @@ from inky.auto import auto
 
 url = os.environ["PULL_URL"]
 etag_file = "/opt/perchframe/last.etag"
-img_file = "/opt/perchframe/latest.png"
+img_file = "/opt/perchframe/latest.%s"
 headers = {"User-Agent": "PerchFrame-Inky/1.0"}
 if os.path.exists(etag_file):
     headers["If-None-Match"] = open(etag_file).read().strip()
@@ -837,9 +1105,9 @@ disp.show()
 PYEOF
 chmod +x /opt/perchframe/update-inky.py
 PULL_URL="$PULL_URL" python3 /opt/perchframe/update-inky.py || true
-(crontab -l 2>/dev/null | grep -v "update-inky.py"; echo "*/15 * * * * PULL_URL='$PULL_URL' /usr/bin/python3 /opt/perchframe/update-inky.py") | crontab -
-echo "PerchFrame Inky frame '$FRAME_ID' installed and scheduled every 15m!"
-`, fp.Name, fp.ID, pullURL)
+(crontab -l 2>/dev/null | grep -v "update-inky.py"; echo "%s PULL_URL=%s /usr/bin/python3 /opt/perchframe/update-inky.py") | crontab -
+echo "PerchFrame Inky frame '$FRAME_ID' installed and scheduled every %s!"
+`, safeCommentName, qFrameID, qPullURL, ext, cronExpr, qPullURL, cronLabel)
 		w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(script))
@@ -946,6 +1214,11 @@ echo "PerchFrame Inky frame '$FRAME_ID' installed and scheduled every 15m!"
 		delete(s.frames, id)
 		delete(s.lastNightMode, id)
 		delete(s.frameNow, id)
+		delete(s.einkLastPoll, id)
+		delete(s.einkLastWrite, id)
+		delete(s.einkSlideIdx, id)
+		delete(s.einkHeroIdx, id)
+		delete(s.einkSlideAt, id)
 		for fid, other := range s.frames {
 			if other.SyncFrom == id {
 				other.SyncFrom = ""

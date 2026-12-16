@@ -7,6 +7,7 @@
     RangeMode,
     SpeciesSummary,
     StateResponse,
+    ThemeMode,
     UISettings,
     ViewName
   } from './lib/types';
@@ -15,6 +16,7 @@
   import JournalView from './views/JournalView.svelte';
   import SpeciesView from './views/SpeciesView.svelte';
   import YardView from './views/YardView.svelte';
+  import ArtworkView from './views/ArtworkView.svelte';
   import SpeciesModal from './lib/components/SpeciesModal.svelte';
   import NightClock from './lib/components/NightClock.svelte';
   import SetupWizard from './lib/components/SetupWizard.svelte';
@@ -28,12 +30,19 @@
 
   type YardTab = 'overview' | 'frames' | 'badges' | 'integrations';
 
+  const VALID_THEMES: ThemeMode[] = ['light', 'paper', 'sage', 'dark', 'slate', 'dusk'];
+
   function parseRoute() {
     const u = new URL(window.location.href);
     const frameId = (u.searchParams.get('frame') || 'default').trim().toLowerCase() || 'default';
     const r = u.searchParams.get('range');
     const range: RangeMode = r === '7d' || r === 'all' ? r : 'today';
     const segs = u.pathname.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
+    const artworkPage = segs[0] === 'artwork';
+    const rawTheme = (u.searchParams.get('theme') || '').trim().toLowerCase();
+    const artworkTheme: ThemeMode | null = VALID_THEMES.includes(rawTheme as ThemeMode)
+      ? (rawTheme as ThemeMode)
+      : null;
     let view: ViewName | null = null;
     let birdSlug = u.searchParams.get('bird') || '';
     let yardTab: YardTab = 'overview';
@@ -49,6 +58,8 @@
     if (segs[0] === 'yard') {
       if (segs[1] === 'frames' || segs[1] === 'badges' || segs[1] === 'integrations') {
         yardTab = segs[1];
+      } else if (segs[1] === 'settings') {
+        yardTab = 'integrations';
       }
       if (segs[1] === 'frames' && segs[2]) {
         yardEditFrame = decodeURIComponent(segs[2]);
@@ -57,12 +68,15 @@
         }
       }
     }
-    return { frameId, view, range, birdSlug, yardTab, yardEditFrame, yardStudioOpen, yardStudioSlide };
+    return { frameId, artworkPage, artworkTheme, view, range, birdSlug, yardTab, yardEditFrame, yardStudioOpen, yardStudioSlide };
   }
 
   const init = parseRoute();
 
   let frameId = $state(init.frameId);
+  let artworkPage = $state(init.artworkPage);
+  let artworkTheme = $state<ThemeMode>(init.artworkTheme ?? 'dark');
+  let artworkThemeExplicit = $state(init.artworkTheme !== null);
   let data = $state<StateResponse | null>(null);
   let view = $state<ViewName>(init.view ?? 'gallery');
   let userPickedView = $state(init.view !== null);
@@ -72,12 +86,16 @@
   let yardEditFrame = $state(init.yardEditFrame);
   let yardStudioOpen = $state(init.yardStudioOpen);
   let yardStudioSlide = $state(init.yardStudioSlide);
+  let yardStudioDirty = $state(false);
   let yardTheme = $state<YardThemeId>(loadYardTheme());
   let systemThemeTick = $state(0);
   let previewSlideIdx = $state<number | null>(null);
   let galleryBirdName = $state('');
+  let reelFocusSeq = $state(0);
+  let reelNowInfo = $state<{ view: string; bird: string } | null>(null);
   let dockHidden = $state(false);
   let forceShowDock = $state(false);
+  let previewDockHover = $state(false);
   let modalSpeciesName = $state('');
   let modalFallbackSpecies = $state<SpeciesSummary | null>(null);
   let arrival = $state<Detection | null>(null);
@@ -88,12 +106,16 @@
   let loadError = $state('');
   let manualNight = $state<boolean | null>(null);
   let setupOpen = $state(false);
+  let setupPreviewTheme = $state<ThemeMode | null>(null);
   let setupAutoOpened = $state(false);
   let setupDismissed = $state(false);
 
   let clockText = $state('');
   let clock24Short = $state('');
+  let clock24Full = $state('');
   let dateText = $state('');
+  let localMinutesNow = $state<number | undefined>(undefined);
+  let nightPeekTimer: ReturnType<typeof setTimeout> | null = null;
 
   let audioEl: HTMLAudioElement | null = null;
   let playingUrl = $state('');
@@ -126,14 +148,68 @@
       : null
   );
 
-  let autoNight = $derived(isFrameNightNow(activeFrame, data?.weather, data?.local_hour));
+  let autoNight = $derived(isFrameNightNow(activeFrame, data?.weather, data?.local_hour, localMinutesNow));
+  let prevAutoNight: boolean | null = null;
+  $effect(() => {
+    const curAuto = autoNight;
+    if (prevAutoNight !== null && prevAutoNight !== curAuto) {
+      // Sunset or sunrise transition clears any temporary manual sleep/wake override
+      manualNight = null;
+      if (nightPeekTimer) {
+        clearTimeout(nightPeekTimer);
+        nightPeekTimer = null;
+      }
+    }
+    prevAutoNight = curAuto;
+  });
 
   const isPreview =
     typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('preview') === '1';
 
-  let nightActive = $derived(isPreview ? false : (manualNight !== null ? manualNight : autoNight));
+  function computeWindowDepth(): number {
+    if (typeof window === 'undefined') return 0;
+    let d = 0;
+    let w: Window = window;
+    while (d < 8) {
+      try {
+        if (!w.parent || w.parent === w) break;
+        w = w.parent;
+        d++;
+      } catch {
+        break;
+      }
+    }
+    return d;
+  }
+
+  const previewDepth = computeWindowDepth();
+  let yardceptionLevel = $derived(isPreview ? previewDepth + (view === 'yard' ? 1 : 0) : 0);
+
+  let isFrameLockedForGuest = $derived(
+    Boolean(activeFrame?.lock_frame && !(data?.has_pin && data?.admin_unlocked))
+  );
+  $effect(() => {
+    if (!isPreview && isFrameLockedForGuest && view === 'yard') {
+      view = activeFrame?.default_view || 'gallery';
+      syncURL();
+    }
+  });
+
+  let nightActive = $derived(
+    artworkPage || isPreview || view === 'yard' || setupOpen ? false : (manualNight !== null ? manualNight : autoNight)
+  );
 
   function syncURL(push = false) {
+    if (artworkPage) {
+      const params = new URLSearchParams();
+      if (artworkThemeExplicit) params.set('theme', artworkTheme);
+      const qs = params.toString();
+      const nextUrl = qs ? `/artwork?${qs}` : '/artwork';
+      if (window.location.pathname + window.location.search !== nextUrl) {
+        window.history.replaceState(null, '', nextUrl);
+      }
+      return;
+    }
     const params = new URLSearchParams();
     if (frameId && frameId !== 'default') params.set('frame', frameId);
     if (isPreview) params.set('preview', '1');
@@ -156,7 +232,7 @@
       }
     }
     if (modalSpecies) {
-      path = `/species/${slugify(modalSpecies.common_name)}`;
+      params.set('bird', slugify(modalSpecies.common_name));
     }
     const qs = params.toString();
     const nextUrl = qs ? `${path}?${qs}` : path;
@@ -182,6 +258,17 @@
         });
         clockText = full;
         clock24Short = full.replace(/\s*(AM|PM)$/i, '');
+        const full24 = now.toLocaleTimeString('en-GB', {
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false,
+          timeZone: tz
+        });
+        clock24Full = full24;
+        const [hh, mm] = full24.split(':').map((x) => Number(x));
+        if (Number.isFinite(hh) && Number.isFinite(mm)) {
+          localMinutesNow = ((hh % 24) * 60 + mm) % 1440;
+        }
         dateText = now.toLocaleDateString('en-US', {
           weekday: 'long',
           month: 'long',
@@ -202,20 +289,31 @@
     const h12 = h % 12 || 12;
     clockText = `${h12}:${m} ${h >= 12 ? 'PM' : 'AM'}`;
     clock24Short = `${h12}:${m}`;
+    clock24Full = `${String(h).padStart(2, '0')}:${m}`;
+    localMinutesNow = h * 60 + displayNow.getMinutes();
     dateText = displayNow.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
   }
 
   function applyTheme(theme: string) {
+    if (artworkPage || (setupOpen && setupPreviewTheme)) return;
     const t = theme || 'dark';
-    document.body.classList.toggle('theme-paper', isLightThemeMode(t));
     if (view !== 'yard') {
       document.body.dataset.frameTheme = t;
+      document.body.classList.toggle('theme-paper', isLightThemeMode(t));
     }
   }
 
   $effect(() => {
     void systemThemeTick;
-    if (view === 'yard') {
+    if (artworkPage) {
+      applyYardThemeToBody(false, yardTheme);
+      document.body.dataset.frameTheme = artworkTheme;
+      document.body.classList.toggle('theme-paper', isLightThemeMode(artworkTheme));
+    } else if (setupOpen && setupPreviewTheme) {
+      applyYardThemeToBody(false, yardTheme);
+      document.body.dataset.frameTheme = setupPreviewTheme;
+      document.body.classList.toggle('theme-paper', isLightThemeMode(setupPreviewTheme));
+    } else if (view === 'yard') {
       delete document.body.dataset.frameTheme;
       applyYardThemeToBody(true, yardTheme);
     } else {
@@ -240,15 +338,34 @@
   let lastAutoCycleAt = Date.now();
   let viewCycleTimer: ReturnType<typeof setInterval> | null = null;
 
+  function wakeFromNightPeek() {
+    manualNight = false;
+    if (nightPeekTimer) clearTimeout(nightPeekTimer);
+    if (autoNight) {
+      nightPeekTimer = setTimeout(() => {
+        if (autoNight && view !== 'yard') {
+          manualNight = null;
+        }
+      }, 5 * 60 * 1000);
+    }
+  }
+
   function resetIdle() {
     lastInteractionAt = Date.now();
     dockHidden = false;
-    if (idleTimer) clearTimeout(idleTimer);
-    if (view === 'gallery') {
-      idleTimer = setTimeout(() => {
-        if (view === 'gallery') dockHidden = true;
-      }, 6500);
+    if (autoNight && manualNight === false) {
+      if (nightPeekTimer) clearTimeout(nightPeekTimer);
+      nightPeekTimer = setTimeout(() => {
+        if (autoNight && view !== 'yard') {
+          manualNight = null;
+        }
+      }, 5 * 60 * 1000);
     }
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      forceShowDock = false;
+      if (view === 'gallery') dockHidden = true;
+    }, 6500);
   }
 
   interface NativeBridge {
@@ -267,19 +384,29 @@
   }
 
   $effect(() => {
-    const scale = activeFrame?.ui_scale || 100;
+    const scale = view === 'yard' ? 100 : (activeFrame?.ui_scale || 100);
     document.documentElement.style.zoom = scale === 100 ? '' : `${scale}%`;
+    document.body.classList.toggle('ui-scaled', scale > 100);
+    document.body.classList.toggle('native-kiosk', Boolean(nativeBridge()));
   });
+
+  let hasReelLayout = $derived(
+    Boolean(activeFrame?.layout && ((activeFrame.layout.slides?.length ?? 0) > 0 || activeFrame.layout.tiles.length > 0))
+  );
 
   let lastReportedNowKey = '';
   $effect(() => {
     if (isPreview || !data || view === 'yard') return;
-    const bird = data.species[galleryIdx]?.common_name ?? galleryBirdName;
-    const key = `${frameId}|${view}|${bird}|${nightActive}`;
+    const repView = view === 'gallery' && hasReelLayout && reelNowInfo ? reelNowInfo.view : view;
+    const bird =
+      view === 'gallery' && hasReelLayout && reelNowInfo
+        ? reelNowInfo.bird
+        : (data.species[galleryIdx]?.common_name ?? galleryBirdName);
+    const key = `${frameId}|${repView}|${bird}|${nightActive}`;
     if (key === lastReportedNowKey) return;
     lastReportedNowKey = key;
     void reportFrameNow(frameId, {
-      view,
+      view: repView,
       bird,
       night: nightActive
     });
@@ -322,14 +449,17 @@
       loadError = '';
       updateClock();
       frameId = next.frame_id;
+      if (artworkPage && !artworkThemeExplicit) {
+        artworkTheme = next.frame.theme || next.settings.theme || 'dark';
+      }
       applyTheme(next.frame.theme);
       if (!userPickedView && next.frame.default_view) {
         view = next.frame.default_view;
       }
-      if (!next.birdnet_online && !next.settings.setup_completed && !setupDismissed) {
+      if (!artworkPage && !isPreview && !next.settings.setup_completed && !setupDismissed && (!next.birdnet_online || !next.env_managed_birdnet)) {
         setupOpen = true;
         setupAutoOpened = true;
-      } else if (next.birdnet_online && setupAutoOpened) {
+      } else if (next.settings.setup_completed && setupAutoOpened) {
         setupOpen = false;
         setupAutoOpened = false;
       }
@@ -383,12 +513,27 @@
     reloadPending = false;
   }
 
+  function ensureSSEConnected() {
+    if (isPreview) return;
+    if (!sse || sse.readyState === EventSource.CLOSED) {
+      connectSSE();
+    }
+  }
+
   function connectSSE() {
+    if (isPreview) return;
     if (sse) sse.close();
     const nb = nativeBridge();
     const nativeParam = nb && !isPreview ? `&native=1&name=${encodeURIComponent(nb.getDeviceName?.() || '')}` : '';
     const previewParam = isPreview ? '&preview=1' : '';
-    sse = new EventSource(`/api/events?frame=${encodeURIComponent(frameId)}${nativeParam}${previewParam}`);
+    const es = new EventSource(`/api/events?frame=${encodeURIComponent(frameId)}${nativeParam}${previewParam}`);
+    sse = es;
+    es.onerror = () => {
+      if (es.readyState === EventSource.CLOSED && sse === es) {
+        es.close();
+        sse = null;
+      }
+    };
     sse.addEventListener('detection', (ev) => {
       try {
         const det: Detection = JSON.parse((ev as MessageEvent).data);
@@ -400,7 +545,7 @@
           if (celebrateTimer) clearTimeout(celebrateTimer);
           celebrateTimer = setTimeout(() => (celebrateBird = ''), 5500);
         }
-        if (!isPreview && activeFrame?.has_audio !== false && activeFrame?.chime) playGentleChime();
+        if (!isPreview && !nightActive && activeFrame?.has_audio !== false && activeFrame?.chime) playGentleChime();
         const vm = activeFrame?.view_mode ?? (activeFrame?.auto_cycle_views ? 'cycle' : 'single');
         const cv = activeFrame?.cycle_views?.length ? activeFrame.cycle_views : ['gallery', 'shadowbox'];
         if (vm !== 'single' && view !== 'yard' && view !== 'gallery' && cv.includes('gallery') && !modalSpeciesName && !setupOpen && !nightActive) {
@@ -409,7 +554,7 @@
           syncURL();
         }
         load(range).then(() => {
-          if (data && view === 'gallery') {
+          if (data && view === 'gallery' && !hasReelLayout) {
             const match = data.species.find((s) => s.common_name.toLowerCase() === det.common_name.toLowerCase());
             if (match) galleryBirdName = match.common_name;
           }
@@ -425,7 +570,7 @@
           badgeToast = { title: b.title, detail: b.detail, tier: b.tier };
           if (badgeToastTimer) clearTimeout(badgeToastTimer);
           badgeToastTimer = setTimeout(() => (badgeToast = null), 9000);
-          if (!isPreview && activeFrame?.has_audio !== false && activeFrame?.chime) playGentleChime();
+          if (!isPreview && !nightActive && activeFrame?.has_audio !== false && activeFrame?.chime) playGentleChime();
         }
       } catch {
         // Ignore
@@ -439,6 +584,16 @@
             ...data,
             frames: data.frames.map((f) => (f.id === msg.frame_id ? { ...f, current: msg.current } : f))
           };
+        }
+      } catch {
+        // Ignore
+      }
+    });
+    sse.addEventListener('settings', (ev) => {
+      try {
+        const st: UISettings = JSON.parse((ev as MessageEvent).data);
+        if (data && st) {
+          data = { ...data, title: st.title || data.title, settings: st };
         }
       } catch {
         // Ignore
@@ -502,19 +657,20 @@
           nb?.setBrightness?.(1);
           nb?.screenOff?.();
         } else if (cmd.action === 'wake') {
-          manualNight = false;
+          wakeFromNightPeek();
           nb?.screenOn?.();
           nb?.setBrightness?.(200);
         } else if (cmd.action === 'show_bird' && cmd.bird) {
-          manualNight = false;
+          wakeFromNightPeek();
           userPickedView = true;
           view = 'gallery';
           modalSpeciesName = '';
           galleryBirdName = cmd.bird;
+          reelFocusSeq += 1;
           ensureSlideTimer(true);
           syncURL();
         } else if (cmd.action === 'view' && cmd.view) {
-          manualNight = false;
+          wakeFromNightPeek();
           userPickedView = true;
           view = cmd.view;
           modalSpeciesName = '';
@@ -527,8 +683,10 @@
   }
 
   function switchView(next: ViewName) {
+    if (next === 'yard' && isFrameLockedForGuest) return;
     userPickedView = true;
     view = next;
+    forceShowDock = false;
     modalSpeciesName = '';
     resetIdle();
     syncURL(true);
@@ -583,7 +741,8 @@
   function openArrival() {
     if (!arrival || !data) return;
     const match = data.species.find((s) => s.common_name.toLowerCase() === arrival!.common_name.toLowerCase());
-    if (match) galleryBirdName = match.common_name;
+    galleryBirdName = match ? match.common_name : arrival.common_name;
+    reelFocusSeq += 1;
     switchView('gallery');
     arrival = null;
   }
@@ -595,12 +754,13 @@
     const onVisibility = () => {
       if (isPreview) return;
       if (document.hidden) {
-        if (sse) {
+        // Keep SSE connected on Android Kiosk tablets so overnight frames stay Online and wake on command
+        if (!nativeBridge() && sse) {
           sse.close();
           sse = null;
         }
       } else {
-        connectSSE();
+        ensureSSEConnected();
         void load(range);
       }
     };
@@ -613,14 +773,31 @@
     const onPopState = () => {
       if (isPreview) return;
       const r = parseRoute();
+      if (yardStudioOpen && !r.yardStudioOpen && yardStudioDirty) {
+        if (typeof window !== 'undefined' && !window.confirm('Discard unsaved Studio changes?')) {
+          syncURL(true);
+          return;
+        }
+        yardStudioDirty = false;
+      }
       userPickedView = true;
-      view = r.view ?? 'gallery';
+      artworkPage = r.artworkPage;
+      if (r.artworkTheme) {
+        artworkTheme = r.artworkTheme;
+        artworkThemeExplicit = true;
+      }
+      view = r.view === 'yard' && isFrameLockedForGuest ? 'gallery' : (r.view ?? 'gallery');
       yardTab = r.yardTab;
       yardEditFrame = r.yardEditFrame;
       yardStudioOpen = r.yardStudioOpen;
       yardStudioSlide = r.yardStudioSlide;
-      if (r.range !== range) {
-        range = r.range;
+      const needReload = r.range !== range || r.frameId !== frameId;
+      range = r.range;
+      if (r.frameId !== frameId) {
+        frameId = r.frameId;
+        connectSSE();
+      }
+      if (needReload) {
         void load(range);
       }
       if (r.birdSlug && data) {
@@ -630,12 +807,27 @@
         modalSpeciesName = '';
       }
     };
+    const onOnline = () => {
+      if (isPreview) return;
+      ensureSSEConnected();
+      void load(range);
+    };
+    const winAny = window as unknown as { __perchframeNativeTick?: () => void };
     if (!isPreview) {
       connectSSE();
+      winAny.__perchframeNativeTick = () => {
+        updateClock();
+        ensureSSEConnected();
+        void load(range);
+      };
       pollTimer = setInterval(() => {
-        if (!document.hidden) load(range);
+        if (!document.hidden || nativeBridge() !== null) {
+          ensureSSEConnected();
+          void load(range);
+        }
       }, 25000);
       document.addEventListener('visibilitychange', onVisibility);
+      window.addEventListener('online', onOnline);
       window.addEventListener('pagehide', onUnload);
       window.addEventListener('beforeunload', onUnload);
       window.addEventListener('popstate', onPopState);
@@ -696,7 +888,9 @@
     return () => {
       if (isPreview) window.removeEventListener('message', onPreviewMsg);
       else {
+        delete winAny.__perchframeNativeTick;
         document.removeEventListener('visibilitychange', onVisibility);
+        window.removeEventListener('online', onOnline);
         window.removeEventListener('pagehide', onUnload);
         window.removeEventListener('beforeunload', onUnload);
         window.removeEventListener('popstate', onPopState);
@@ -706,6 +900,7 @@
 
   onDestroy(() => {
     if (idleTimer) clearTimeout(idleTimer);
+    if (nightPeekTimer) clearTimeout(nightPeekTimer);
     if (slideTimer) clearInterval(slideTimer);
     if (toastTimer) clearTimeout(toastTimer);
     if (badgeToastTimer) clearTimeout(badgeToastTimer);
@@ -718,6 +913,17 @@
 </script>
 
 <main class="shell" onpointerdown={resetIdle}>
+  {#if artworkPage}
+    <ArtworkView
+      theme={artworkTheme}
+      customPacks={data?.custom_packs ?? []}
+      onThemeChange={(t) => {
+        artworkTheme = t;
+        artworkThemeExplicit = true;
+        syncURL();
+      }}
+    />
+  {:else}
   {#if data && !data.birdnet_online && view !== 'gallery'}
     <div class="offline-banner" role="status" aria-live="polite">
       <span class="live-dot" style="background:#f59e0b"></span>
@@ -732,8 +938,10 @@
       aria-live="polite"
       onclick={() => {
         badgeToast = null;
-        yardTab = 'badges';
-        switchView('yard');
+        if (!isFrameLockedForGuest) {
+          yardTab = 'badges';
+          switchView('yard');
+        }
       }}
     >
       <span class="badge-toast-seal" aria-hidden="true">★</span>
@@ -756,7 +964,7 @@
           <div class="title">{arrival.common_name}</div>
         </div>
       </button>
-      {#if arrival.audio_url}
+      {#if arrival.audio_url && activeFrame?.has_audio !== false}
         <button
           type="button"
           class="arrival-play"
@@ -772,14 +980,32 @@
     </div>
   {/if}
 
+  {#if celebrateBird && view !== 'yard'}
+    <div class="shell-life-celebration" aria-live="polite">
+      <div class="shell-life-banner">★ New Life Bird! {celebrateBird} — First time ever in your yard!</div>
+      {#each Array.from({ length: 14 }, (_, i) => i) as idx}
+        <span
+          class="shell-feather"
+          style:left={`${6 + ((idx * 7) % 88)}%`}
+          style:animation-delay={`${(idx % 5) * 0.14}s`}
+        ></span>
+      {/each}
+    </div>
+  {/if}
+
   {#if data}
-    {#if view === 'gallery' && activeFrame?.layout && ((activeFrame.layout.slides?.length ?? 0) > 0 || activeFrame.layout.tiles.length > 0)}
+    {#if view === 'gallery' && hasReelLayout && activeFrame?.layout}
       <GridFrameView
         state={data}
         layout={activeFrame.layout}
         forcedSlideIdx={isPreview ? previewSlideIdx : null}
+        paused={Boolean(modalSpecies || setupOpen || nightActive)}
+        dockHidden={dockHidden || Boolean(activeFrame?.hide_dock)}
+        tvMat={Boolean(activeFrame?.tv_mat)}
+        focusBird={galleryBirdName}
+        focusSeq={reelFocusSeq}
         {clockText}
-        clock24Text={clock24Short}
+        clock24Text={clock24Full}
         {dateText}
         {playingUrl}
         {isPlaying}
@@ -787,6 +1013,7 @@
         {range}
         onRangeChange={handleRangeChange}
         onPlay={handlePlay}
+        onNowChange={(info) => (reelNowInfo = info)}
         onOpenModal={openModal}
       />
     {:else if view === 'gallery'}
@@ -797,7 +1024,7 @@
         {dateText}
         dockHidden={dockHidden || Boolean(activeFrame?.hide_dock)}
         modalOpen={Boolean(modalSpecies || setupOpen || nightActive)}
-        {celebrateBird}
+        celebrateBird=""
         {playingUrl}
         {isPlaying}
         onStep={(d) => {
@@ -862,7 +1089,11 @@
         onStudioChange={(open, slideIdx, push = false) => {
           yardStudioOpen = open;
           yardStudioSlide = slideIdx;
+          if (!open) yardStudioDirty = false;
           syncURL(push);
+        }}
+        onStudioDirtyChange={(dirty) => {
+          yardStudioDirty = dirty;
         }}
         onUpdateFrame={handleUpdateFrame}
         onReload={() => load(range)}
@@ -874,12 +1105,24 @@
     <SetupWizard
       open={setupOpen}
       settings={data.settings}
+      weather={data.weather}
+      hasPin={data.has_pin}
+      envManagedPin={Boolean(data.env_managed_pin)}
       envManagedBirdNET={Boolean(data.env_managed_birdnet)}
       envManagedGo2RTC={Boolean(data.env_managed_go2rtc)}
+      onPreviewTheme={(t) => {
+        setupPreviewTheme = t;
+      }}
       onSave={async (next) => {
+        const wasInitialSetup = !data?.settings.setup_completed;
         await handleUpdateSettings(next);
+        setupPreviewTheme = null;
+        if (wasInitialSetup && autoNight) {
+          wakeFromNightPeek();
+        }
       }}
       onClose={() => {
+        setupPreviewTheme = null;
         setupOpen = false;
         setupDismissed = true;
       }}
@@ -889,6 +1132,7 @@
       species={modalSpecies}
       detections={data.detections}
       hasPin={data.has_pin}
+      adminUnlocked={Boolean(data.admin_unlocked)}
       hasAudio={data.frame.has_audio !== false}
       mediaStyle={data.active_media_style ?? data.frame.media_style}
       propsMode={data.frame.props_mode}
@@ -899,6 +1143,7 @@
       currentFrameId={data.frame_id}
       {playingUrl}
       {isPlaying}
+      {audioProgress}
       onPlay={handlePlay}
       onClose={closeModal}
       onMutated={() => load(range)}
@@ -917,8 +1162,8 @@
       active={nightActive}
       clockText={clock24Short}
       {dateText}
-      lastBird={data.detections[0]?.common_name || 'the dawn chorus'}
-      onWake={() => (manualNight = false)}
+      lastBird={data.detections[0]?.common_name || ''}
+      onWake={wakeFromNightPeek}
     />
   {:else}
     <div class="loading">
@@ -931,7 +1176,41 @@
     </div>
   {/if}
 
-  {#if !activeFrame?.hide_dock || forceShowDock}
+  {#if yardceptionLevel >= 2}
+    <button
+      type="button"
+      class="yardception-pill"
+      title="Return this preview layer to Gallery"
+      onclick={() => switchView('gallery')}
+    >
+      <span>✦ Yard-ception ×{yardceptionLevel}</span>
+      <span class="yc-reset">Exit</span>
+    </button>
+  {/if}
+
+  {#if isPreview}
+    <div
+      class="preview-dock-zone"
+      role="presentation"
+      onpointerenter={() => (previewDockHover = true)}
+      onpointerleave={() => (previewDockHover = false)}
+    >
+      <nav
+        class="dock preview-dock"
+        aria-label="Preview views"
+        class:preview-hidden={!previewDockHover}
+        inert={!previewDockHover}
+      >
+        <button class:active={view === 'gallery'} onclick={() => switchView('gallery')}>Gallery</button>
+        <button class:active={view === 'shadowbox'} onclick={() => switchView('shadowbox')}>Shadowbox</button>
+        <button class:active={view === 'journal'} onclick={() => switchView('journal')}>Journal</button>
+        <button class:active={view === 'species'} onclick={() => switchView('species')}>Species</button>
+        {#if !activeFrame?.lock_frame || (data?.has_pin && data?.admin_unlocked)}
+          <button class:active={view === 'yard'} onclick={() => switchView('yard')}>Yard</button>
+        {/if}
+      </nav>
+    </div>
+  {:else if !activeFrame?.hide_dock || forceShowDock}
     <nav
       class="dock"
       aria-label="Primary views"
@@ -945,20 +1224,18 @@
       {#if !activeFrame?.lock_frame || (data?.has_pin && data?.admin_unlocked)}
         <button class:active={view === 'yard'} aria-current={view === 'yard' ? 'page' : undefined} onclick={() => switchView('yard')}>Yard</button>
       {/if}
-      {#if !isPreview}
-        <span class="dock-sep" aria-hidden="true"></span>
-        <button
-          type="button"
-          class="dock-night"
-          aria-label="Enter Night Mode"
-          title="Night Mode (tap screen to wake)"
-          onclick={() => (manualNight = true)}
-        >
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-          </svg>
-        </button>
-      {/if}
+      <span class="dock-sep" aria-hidden="true"></span>
+      <button
+        type="button"
+        class="dock-night"
+        aria-label="Enter Night Mode"
+        title="Night Mode (tap screen to wake)"
+        onclick={() => (manualNight = true)}
+      >
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+        </svg>
+      </button>
     </nav>
   {:else}
     <button
@@ -968,6 +1245,7 @@
     >
       •••
     </button>
+  {/if}
   {/if}
 
   <audio
@@ -1125,6 +1403,53 @@
     pointer-events: none;
   }
 
+  .preview-dock-zone {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 76px;
+    z-index: 55;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+  }
+
+  .dock.preview-dock {
+    transition: transform 0.22s ease, opacity 0.22s ease;
+  }
+
+  .dock.preview-dock.preview-hidden {
+    transform: translateX(-50%) translateY(28px);
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .yardception-pill {
+    position: fixed;
+    top: 12px;
+    right: 12px;
+    z-index: 90;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--accent);
+    background: rgba(10, 16, 14, 0.9);
+    color: #e9f5ef;
+    font-size: 12px;
+    font-weight: 800;
+    cursor: pointer;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    backdrop-filter: blur(10px);
+  }
+
+  .yc-reset {
+    opacity: 0.75;
+    font-size: 13px;
+  }
+
   .dock button {
     border: none;
     background: transparent;
@@ -1186,11 +1511,19 @@
       bottom: 12px;
       gap: 2px;
       padding: 4px;
+      max-width: calc(100vw - 16px);
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+
+    .dock::-webkit-scrollbar {
+      display: none;
     }
 
     .dock button {
       font-size: 12px;
       padding: 9px 10px;
+      flex-shrink: 0;
     }
 
     .dock button.dock-night {
@@ -1204,8 +1537,56 @@
 
   .arrival-text .sub {
     font-size: 12px;
-    color: var(--muted);
+    color: rgba(236, 253, 245, 0.78);
     margin-top: 2px;
+  }
+
+  .shell-life-celebration {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 80;
+    overflow: hidden;
+  }
+
+  .shell-life-banner {
+    position: absolute;
+    top: 84px;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 12px 22px;
+    border-radius: 999px;
+    background: linear-gradient(135deg, #f5c451, #f59e0b);
+    color: #231404;
+    font-weight: 800;
+    font-size: 15px;
+    box-shadow: 0 12px 34px rgba(245, 196, 81, 0.42);
+    white-space: nowrap;
+    max-width: calc(100% - 32px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .shell-feather {
+    position: absolute;
+    top: -24px;
+    width: 12px;
+    height: 24px;
+    border-radius: 50% 50% 50% 50% / 70% 70% 30% 30%;
+    background: linear-gradient(180deg, #f5c451, #4ade80);
+    opacity: 0.9;
+    animation: shell-feather-fall 3s ease-in forwards;
+  }
+
+  @keyframes shell-feather-fall {
+    0% {
+      transform: translateY(-20px) rotate(0deg);
+      opacity: 1;
+    }
+    100% {
+      transform: translateY(100vh) translateX(50px) rotate(260deg);
+      opacity: 0;
+    }
   }
 
   .arrival.badge-toast {

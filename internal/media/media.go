@@ -92,16 +92,19 @@ type Store struct {
 	mu              sync.RWMutex
 	blurbs          map[string]string
 	blurbNeg        map[string]time.Time
+	inkyFetchMu     sync.Mutex
 	inkyMu          sync.Mutex
 	inkyIndex       map[string]string
 	inkyLoaded      bool
 	inkyLastTry     time.Time
+	paperFetchMu    sync.Mutex
 	paperMu         sync.Mutex
 	paperIndex      map[string]string
 	paperPropURLs   map[string]string
 	paperCatalog    PaperCatalog
 	paperLoaded     bool
 	paperLastTry    time.Time
+	classicFetchMu  sync.Mutex
 	classicMu       sync.Mutex
 	classicIndex    map[string][]string
 	classicPerches  []string
@@ -562,6 +565,9 @@ func (s *Store) fetchWikipediaBlurb(ctx context.Context, commonName, sciName str
 }
 
 func (s *Store) ensureInkyIndex() {
+	s.inkyFetchMu.Lock()
+	defer s.inkyFetchMu.Unlock()
+
 	s.inkyMu.Lock()
 	ttl := 60 * time.Second
 	if s.inkyLoaded {
@@ -660,6 +666,9 @@ func (s *Store) fetchInkyPlate(ctx context.Context, commonName, sciName string) 
 }
 
 func (s *Store) ensurePaperIndex() {
+	s.paperFetchMu.Lock()
+	defer s.paperFetchMu.Unlock()
+
 	s.paperMu.Lock()
 	ttl := 60 * time.Second
 	if s.paperLoaded {
@@ -872,6 +881,9 @@ func (s *Store) fetchPaperBIRBSVG(ctx context.Context, commonName, sciName strin
 }
 
 func (s *Store) ensureClassicIndex() {
+	s.classicFetchMu.Lock()
+	defer s.classicFetchMu.Unlock()
+
 	s.classicMu.Lock()
 	ttl := 60 * time.Second
 	if s.classicLoaded {

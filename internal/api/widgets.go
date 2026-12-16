@@ -78,6 +78,9 @@ func (s *Server) evalLayoutCustomWidgets(ctx context.Context, layout *widgets.Fr
 	}
 	var jobs []evalJob
 	for _, sl := range slides {
+		if sl.Disabled {
+			continue
+		}
 		for _, t := range sl.Tiles {
 			m, ok := s.widgets.GetCustom(t.Type)
 			if !ok {

@@ -181,6 +181,7 @@
 
 <section
   class="gallery"
+  class:is-photo={activeStyle === 'photo'}
   class:dock-hidden={dockHidden}
   class:tv-mat={Boolean(data.frame.tv_mat)}
   class:has-panel={hasSidePanel}
@@ -324,7 +325,7 @@
             <span class="meta-tag rare">✦ Uncommon Visitor</span>
           {/if}
           {#if current.is_critter && data.frame.critter_mode !== 'show'}
-            <span class="meta-tag critter">🐾 Yard Critter</span>
+            <span class="meta-tag critter">✦ Yard Critter</span>
           {/if}
           <span class="meta-tag emerald">{current.max_confidence}% match</span>
           {#if current.last_source || current.last_time}
@@ -710,7 +711,12 @@
   .clock-box {
     text-align: right;
     color: #f8f6f1;
-    text-shadow: 0 2px 16px rgba(0, 0, 0, 0.65);
+    padding: 8px 14px;
+    border-radius: 18px;
+    background: rgba(10, 14, 15, 0.56);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    backdrop-filter: blur(12px);
+    text-shadow: 0 2px 12px rgba(0, 0, 0, 0.5);
   }
 
   .clock-row {
@@ -1037,6 +1043,50 @@
   .dot.active::after {
     width: 22px;
     background: #fff;
+  }
+
+  :global(body.theme-paper) .gallery:not(.is-photo) .status-pill,
+  :global(body.theme-paper) .gallery:not(.is-photo) .clock-box,
+  :global(body.theme-paper) .gallery:not(.is-photo) .weather-chip {
+    background: rgba(251, 248, 241, 0.84);
+    border-color: rgba(24, 37, 30, 0.16);
+    color: var(--text);
+    text-shadow: none;
+  }
+
+  :global(body.theme-paper) .gallery:not(.is-photo) .clock-sub {
+    color: var(--muted);
+  }
+
+  :global(body.theme-paper) .gallery:not(.is-photo) .status-pill.chip-btn {
+    background: rgba(217, 119, 6, 0.15);
+    border-color: rgba(180, 83, 9, 0.35);
+    color: #78350f;
+  }
+
+  :global(body.theme-paper) .gallery:not(.is-photo) .bird-name {
+    color: var(--text);
+    text-shadow: 0 1px 12px rgba(255, 255, 255, 0.7);
+  }
+
+  :global(body.theme-paper) .gallery:not(.is-photo) .bird-sci,
+  :global(body.theme-paper) .gallery:not(.is-photo) .bird-blurb {
+    color: var(--muted);
+    text-shadow: none;
+  }
+
+  :global(body.theme-paper) .gallery:not(.is-photo) .meta-tag:not(.emerald):not(.gold):not(.rare):not(.critter) {
+    background: rgba(251, 248, 241, 0.86);
+    border-color: rgba(24, 37, 30, 0.16);
+    color: var(--text);
+  }
+
+  :global(body.theme-paper) .gallery:not(.is-photo) .dot::after {
+    background: rgba(24, 37, 30, 0.25);
+  }
+
+  :global(body.theme-paper) .gallery:not(.is-photo) .dot.active::after {
+    background: var(--accent);
   }
 
   /* Field Guide & Yard Stats side panel (1280x800+ landscape frames) */
