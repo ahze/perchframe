@@ -121,6 +121,8 @@ func (s *Server) normalizeSettings() {
 		s.settings.BirdNETURL = s.cfg.BirdNETURL
 	}
 	s.settings.Timezone = normalizeTimezone(s.settings.Timezone)
+	tzCopy := s.settings.Timezone
+	s.settingsTZ.Store(&tzCopy)
 	s.settings.TempUnit = normalizeTempUnit(s.settings.TempUnit)
 	if s.settings.MinConfidence != 0 {
 		if s.settings.MinConfidence < 40 {

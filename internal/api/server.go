@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ahze/perchframe/internal/auth"
@@ -48,6 +49,7 @@ type Server struct {
 
 	mu                   sync.RWMutex
 	settings             UISettings
+	settingsTZ           atomic.Pointer[string]
 	settingsExtra        map[string]json.RawMessage
 	settingsCorrupt      bool
 	settingsFutureSchema int
@@ -209,9 +211,13 @@ func (s *Server) nowInLocation(loc birdnet.Location) time.Time {
 
 func (s *Server) nowInLocationWithFrame(loc birdnet.Location, frameTZ string) time.Time {
 	now := time.Now()
+	serverTZ := ""
+	if p := s.settingsTZ.Load(); p != nil {
+		serverTZ = *p
+	}
 	for _, cand := range []string{
 		strings.TrimSpace(frameTZ),
-		strings.TrimSpace(s.settings.Timezone),
+		strings.TrimSpace(serverTZ),
 		strings.TrimSpace(loc.Timezone),
 	} {
 		if cand != "" && !strings.EqualFold(cand, "Local") {
@@ -291,7 +297,7 @@ func (s *Server) applyWallPanelBrightness(ctx context.Context) {
 			fetchedSun = true
 			s.mu.RLock()
 		}
-		isNight := isFrameNightNow(s.nowInLocation(loc), fp, sunWeather)
+		isNight := isFrameNightNow(s.nowInLocationWithFrame(loc, fp.Timezone), fp, sunWeather)
 		if prev, ok := s.lastNightMode[fp.ID]; ok && prev == isNight {
 			continue
 		}
