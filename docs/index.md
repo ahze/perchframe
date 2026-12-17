@@ -32,7 +32,7 @@ hide:
 </div>
 
 <div class="pf-sub-links">
-  Live browser sandbox at <a href="https://demo.perchframe.org">demo.perchframe.org</a> ·
+  Live browser sandbox at <a href="demo/">perchframe.org/demo</a> ·
   1-click WebUSB flasher at <a href="flash/">perchframe.org/flash</a> ·
   MIT Licensed on <a href="https://github.com/ahze/perchframe">GitHub</a>
 </div>

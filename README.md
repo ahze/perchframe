@@ -4,7 +4,7 @@
 
 PerchFrame connects to [BirdNET-Go](https://github.com/tphakala/birdnet-go), **BirdNET-Pi**, [BirdWeather](https://www.birdweather.com), **Frigate NVR**, or any custom webhook and turns live bird visits into gallery-grade art on repurposed Android picture frames, tablets, TVs (Art Mode), and e-ink panels.
 
-Website: [perchframe.org](https://perchframe.org) · Live Demo: [demo.perchframe.org](https://demo.perchframe.org) · Web Flasher: [perchframe.org/flash](https://perchframe.org/flash/)
+Website: [perchframe.org](https://perchframe.org) · Live Demo: [perchframe.org/demo](https://perchframe.org/demo/) · Web Flasher: [perchframe.org/flash](https://perchframe.org/flash/)
 
 ## Features
 
