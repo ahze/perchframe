@@ -381,3 +381,28 @@ func TestDefaultFrameNeverAllowsHardwareLink(t *testing.T) {
 		t.Fatalf("expected Default Frame WallPanelURL to be empty, got %q", def.WallPanelURL)
 	}
 }
+
+func TestDualTLSPersistsCertAcrossRestarts(t *testing.T) {
+	dir := t.TempDir()
+	cfg1, err := buildLocalTLSConfig(dir)
+	if err != nil {
+		t.Fatalf("buildLocalTLSConfig #1: %v", err)
+	}
+	cert1, err := cfg1.GetCertificate(&tls.ClientHelloInfo{ServerName: "pluto.lan"})
+	if err != nil || len(cert1.Certificate) == 0 {
+		t.Fatalf("GetCertificate #1: %v", err)
+	}
+
+	// Simulate service restart: new TLS config instance against the same DataDir must return identical leaf cert bytes.
+	cfg2, err := buildLocalTLSConfig(dir)
+	if err != nil {
+		t.Fatalf("buildLocalTLSConfig #2: %v", err)
+	}
+	cert2, err := cfg2.GetCertificate(&tls.ClientHelloInfo{ServerName: "pluto.lan"})
+	if err != nil || len(cert2.Certificate) == 0 {
+		t.Fatalf("GetCertificate #2: %v", err)
+	}
+	if !bytes.Equal(cert1.Certificate[0], cert2.Certificate[0]) {
+		t.Fatalf("expected SNI leaf certificate to remain identical across restarts so open HTTPS tabs never break")
+	}
+}

@@ -32,7 +32,9 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.RenderProcessGoneDetail;
+import android.webkit.SslErrorHandler;
 import android.webkit.WebChromeClient;
+import android.net.http.SslError;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -44,6 +46,7 @@ import android.widget.FrameLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.io.BufferedReader;
+import java.io.FileInputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -53,9 +56,15 @@ import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.net.URL;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.security.cert.X509Certificate;
 import java.util.Enumeration;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509TrustManager;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -436,6 +445,53 @@ public class MainActivity extends Activity {
         }
     }
 
+    private static boolean isPrivateLanHost(String rawHost) {
+        if (rawHost == null) return false;
+        String h = rawHost.trim().toLowerCase();
+        if (h.isEmpty()) return false;
+        if ("localhost".equals(h) || h.endsWith(".lan") || h.endsWith(".local") || h.endsWith(".home.arpa")) {
+            return true;
+        }
+        if (h.startsWith("10.") || h.startsWith("192.168.") || h.startsWith("127.")) {
+            return true;
+        }
+        if (h.startsWith("172.")) {
+            String[] parts = h.split("\\.");
+            if (parts.length == 4) {
+                try {
+                    int second = Integer.parseInt(parts[1]);
+                    return second >= 16 && second <= 31;
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        return false;
+    }
+
+    @SuppressLint({"CustomX509TrustManager", "TrustAllX509TrustManager"})
+    private void configurePrivateLanTlsIfNeeded(HttpURLConnection conn, String targetUrl) {
+        if (!(conn instanceof HttpsURLConnection) || targetUrl == null) return;
+        if (!isSameOriginAsSaved(targetUrl)) return;
+        try {
+            Uri u = Uri.parse(targetUrl);
+            if (!isPrivateLanHost(u.getHost())) return;
+            TrustManager[] trustLan = new TrustManager[] {
+                new X509TrustManager() {
+                    @Override public void checkClientTrusted(X509Certificate[] chain, String authType) {}
+                    @Override public void checkServerTrusted(X509Certificate[] chain, String authType) {}
+                    @Override public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+                }
+            };
+            SSLContext sc = SSLContext.getInstance("TLS");
+            sc.init(null, trustLan, new SecureRandom());
+            HttpsURLConnection hconn = (HttpsURLConnection) conn;
+            hconn.setSSLSocketFactory(sc.getSocketFactory());
+            final String expectedHost = u.getHost();
+            hconn.setHostnameVerifier((hostname, session) -> expectedHost != null && expectedHost.equalsIgnoreCase(hostname));
+        } catch (Exception ignored) {
+        }
+    }
+
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
@@ -519,6 +575,8 @@ public class MainActivity extends Activity {
         return "frame-" + raw;
     }
 
+    private volatile String cachedApkSha256 = null;
+
     private String getAppVersion() {
         try {
             String v = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
@@ -528,6 +586,50 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {
         }
         return "0.1.0";
+    }
+
+    @SuppressWarnings("deprecation")
+    private int getAppVersionCode() {
+        try {
+            android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            if (Build.VERSION.SDK_INT >= 28) {
+                return (int) pi.getLongVersionCode();
+            }
+            return pi.versionCode;
+        } catch (Exception ignored) {
+        }
+        return 100;
+    }
+
+    private String getInstalledApkSha256() {
+        String cached = cachedApkSha256;
+        if (cached != null) return cached;
+        FileInputStream fis = null;
+        try {
+            String src = getApplicationInfo().sourceDir;
+            if (src == null || src.isEmpty()) return "";
+            fis = new FileInputStream(src);
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = fis.read(buf)) > 0) {
+                md.update(buf, 0, n);
+            }
+            byte[] digest = md.digest();
+            StringBuilder sb = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                sb.append(String.format("%02x", b & 0xff));
+            }
+            String hex = sb.toString();
+            cachedApkSha256 = hex;
+            return hex;
+        } catch (Exception ignored) {
+            return "";
+        } finally {
+            if (fis != null) {
+                try { fis.close(); } catch (Exception ignored) {}
+            }
+        }
     }
 
     private String getDeviceName() {
@@ -928,6 +1030,24 @@ public class MainActivity extends Activity {
         }
 
         @Override
+        @SuppressLint("WebViewClientOnReceivedSslError")
+        public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+            if (error != null && handler != null) {
+                String url = error.getUrl();
+                if (url != null && act.isSameOriginAsSaved(url)) {
+                    Uri u = Uri.parse(url);
+                    if (isPrivateLanHost(u.getHost())) {
+                        handler.proceed();
+                        return;
+                    }
+                }
+            }
+            if (handler != null) {
+                handler.cancel();
+            }
+        }
+
+        @Override
         public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
             // Recover silently in-place if Chromium's renderer OOMs after weeks of 24/7 operation.
             act.runOnUiThread(act::recreateWebViewAfterCrash);
@@ -944,7 +1064,9 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String getInfo() {
-            return "{\"app\":\"perchframe-kiosk\",\"bridge\":2,\"version\":\"" + act.getAppVersion() + "\",\"device_id\":\"" + act.getFrameDeviceId() + "\",\"day_brightness\":" + act.getSavedDayBrightness() + "}";
+            String sha = act.getInstalledApkSha256();
+            String shortSha = sha.length() >= 8 ? sha.substring(0, 8) : sha;
+            return "{\"app\":\"perchframe-kiosk\",\"bridge\":3,\"version\":\"" + act.getAppVersion() + "\",\"version_code\":" + act.getAppVersionCode() + ",\"sha256\":\"" + shortSha + "\",\"device_id\":\"" + act.getFrameDeviceId() + "\",\"day_brightness\":" + act.getSavedDayBrightness() + "}";
         }
 
         @JavascriptInterface
@@ -1006,37 +1128,10 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        @SuppressWarnings("deprecation")
         public void screenOn() {
             act.runOnUiThread(() -> {
                 if (!verifyOriginOnUI()) return;
-                act.nightScreenOff = false;
-                act.handler.removeCallbacks(act.nightHeartbeatRunnable);
-                act.releaseNightWakeLock();
-                try {
-                    PowerManager pm = (PowerManager) act.getSystemService(Context.POWER_SERVICE);
-                    if (pm != null) {
-                        PowerManager.WakeLock wl = pm.newWakeLock(
-                            PowerManager.FULL_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP | PowerManager.ON_AFTER_RELEASE,
-                            "perchframe:wake"
-                        );
-                        wl.acquire(3000);
-                    }
-                } catch (Exception ignored) {
-                }
-                int targetBrightness = act.getSavedDayBrightness();
-                act.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                WindowManager.LayoutParams lp = act.getWindow().getAttributes();
-                lp.screenBrightness = targetBrightness / 255.0f;
-                act.getWindow().setAttributes(lp);
-                try {
-                    if (Settings.System.canWrite(act)) {
-                        Settings.System.putInt(act.getContentResolver(), Settings.System.SCREEN_OFF_TIMEOUT, 2147483647);
-                        Settings.System.putInt(act.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, targetBrightness);
-                    }
-                } catch (Exception ignored) {
-                }
-                act.applyImmersiveMode();
+                act.wakeScreenOnUI();
             });
         }
 
@@ -1074,9 +1169,92 @@ public class MainActivity extends Activity {
         public void checkForUpdate() {
             act.runOnUiThread(() -> {
                 if (!verifyOriginOnUI()) return;
+                act.wakeScreenOnUI();
                 act.checkForAppUpdate();
             });
         }
+
+        @JavascriptInterface
+        public void installUpdate(final String tag, final String apkUrl, final String sha256) {
+            act.runOnUiThread(() -> {
+                if (!verifyOriginOnUI()) return;
+                act.wakeScreenOnUI();
+                act.promptTargetedUpdate(tag, apkUrl, sha256);
+            });
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void wakeScreenOnUI() {
+        nightScreenOff = false;
+        handler.removeCallbacks(nightHeartbeatRunnable);
+        releaseNightWakeLock();
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                PowerManager.WakeLock wl = pm.newWakeLock(
+                    PowerManager.FULL_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP | PowerManager.ON_AFTER_RELEASE,
+                    "perchframe:wake"
+                );
+                wl.acquire(3000);
+            }
+        } catch (Exception ignored) {
+        }
+        int targetBrightness = getSavedDayBrightness();
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        WindowManager.LayoutParams lp = getWindow().getAttributes();
+        lp.screenBrightness = targetBrightness / 255.0f;
+        getWindow().setAttributes(lp);
+        try {
+            if (Settings.System.canWrite(this)) {
+                Settings.System.putInt(getContentResolver(), Settings.System.SCREEN_OFF_TIMEOUT, 2147483647);
+                Settings.System.putInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, targetBrightness);
+            }
+        } catch (Exception ignored) {
+        }
+        applyImmersiveMode();
+    }
+
+    private void emitOtaStatus(final String message) {
+        if (message == null || message.trim().isEmpty()) return;
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed() || webView == null) return;
+            try {
+                String js = "window.dispatchEvent(new CustomEvent('pf-ota-status',{detail:" + JSONObject.quote(message) + "}));";
+                webView.evaluateJavascript(js, null);
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    private void promptTargetedUpdate(final String rawTag, final String rawUrl, final String rawSha) {
+        if (isFinishing() || isDestroyed()) return;
+        String origin = getSavedOrigin();
+        String resolvedUrl = rawUrl == null ? "" : rawUrl.trim();
+        if (resolvedUrl.startsWith("/") && !origin.isEmpty()) {
+            resolvedUrl = origin + resolvedUrl;
+        }
+        boolean trustedGithub = resolvedUrl.startsWith("https://github.com/ahze/perchframe/releases/download/");
+        boolean trustedServer = !resolvedUrl.isEmpty() && isSameOriginAsSaved(resolvedUrl);
+        if (!trustedGithub && !trustedServer) {
+            checkForAppUpdate();
+            return;
+        }
+        final String finalUrl = resolvedUrl;
+        final String cleanTag = (rawTag == null || rawTag.trim().isEmpty()) ? "v" + getAppVersion() : rawTag.trim();
+        final String cleanSha = rawSha == null ? "" : rawSha.trim().toLowerCase();
+        String shortSha = cleanSha.length() >= 8 ? " (" + cleanSha.substring(0, 8) + ")" : "";
+        String srcLabel = trustedServer ? "from PerchFrame Server" : "from GitHub Releases";
+        emitOtaStatus("Install prompt open on frame screen (" + cleanTag + shortSha + ") — tap Install on the frame to continue.");
+        new AlertDialog.Builder(this)
+            .setTitle("Install PerchFrame " + cleanTag)
+            .setMessage("Install PerchFrame Kiosk " + cleanTag + shortSha + " " + srcLabel + " over Wi-Fi?")
+            .setPositiveButton("Install", (d, w) -> startApkDownload(cleanTag, finalUrl, cleanSha))
+            .setNegativeButton("Cancel", (d, w) -> {
+                emitOtaStatus("Update cancelled on frame touchscreen.");
+                applyImmersiveMode();
+            })
+            .show();
     }
 
     @SuppressWarnings("deprecation")
@@ -1205,6 +1383,7 @@ public class MainActivity extends Activity {
             return;
         }
         hideReturnOverlay();
+        emitOtaStatus("Downloading " + tag + " over Wi-Fi...");
         Toast.makeText(this, "Downloading " + tag + "...", Toast.LENGTH_SHORT).show();
         new ApkInstallThread(this, apkUrl, expectedSha256).start();
     }
@@ -1214,6 +1393,7 @@ public class MainActivity extends Activity {
             if (isFinishing() || isDestroyed()) return;
             if (err != null) {
                 hideReturnOverlay();
+                emitOtaStatus("Frame update notice: " + err);
                 new AlertDialog.Builder(this)
                     .setTitle("App Update")
                     .setMessage(err)
@@ -1222,19 +1402,22 @@ public class MainActivity extends Activity {
                 return;
             }
             String curVer = getAppVersion();
+            String curSha = getInstalledApkSha256();
+            boolean differentBuild = expectedSha256 != null && !expectedSha256.isEmpty() && !curSha.isEmpty() && !expectedSha256.equalsIgnoreCase(curSha);
             String via = (sourceLabel != null && !sourceLabel.isEmpty()) ? " via " + sourceLabel : "";
-            if (compareSemver(tag, curVer) <= 0) {
+            if (compareSemver(tag, curVer) <= 0 && !differentBuild) {
                 new AlertDialog.Builder(this)
                     .setTitle("Up to Date")
-                    .setMessage("PerchFrame Kiosk v" + curVer + " is already the latest version (" + tag + via + ").")
+                    .setMessage("PerchFrame Kiosk v" + curVer + " is already on this exact build (" + tag + via + ").")
                     .setPositiveButton("OK", (d, w) -> applyImmersiveMode())
                     .setNeutralButton("Reinstall", (d, w) -> startApkDownload(tag, apkUrl, expectedSha256))
                     .show();
                 return;
             }
+            String shortSha = (expectedSha256 != null && expectedSha256.length() >= 8) ? " (" + expectedSha256.substring(0, 8) + ")" : "";
             new AlertDialog.Builder(this)
                 .setTitle("PerchFrame " + tag + " Available")
-                .setMessage("Update PerchFrame Kiosk from v" + curVer + " to " + tag + " over Wi-Fi" + via + "?")
+                .setMessage("Install PerchFrame Kiosk " + tag + shortSha + " over Wi-Fi" + via + "?")
                 .setPositiveButton("Install Update", (d, w) -> startApkDownload(tag, apkUrl, expectedSha256))
                 .setNegativeButton("Later", (d, w) -> applyImmersiveMode())
                 .show();
@@ -1271,6 +1454,7 @@ public class MainActivity extends Activity {
                 try {
                     URL lu = new URL(origin + "/flash/version.json");
                     lconn = (HttpURLConnection) lu.openConnection();
+                    act.configurePrivateLanTlsIfNeeded(lconn, lu.toString());
                     lconn.setConnectTimeout(4000);
                     lconn.setReadTimeout(4000);
                     lconn.setRequestProperty("Accept", "application/json");
@@ -1386,6 +1570,7 @@ public class MainActivity extends Activity {
                 }
                 URL u = new URL(apkUrl);
                 conn = (HttpURLConnection) u.openConnection();
+                act.configurePrivateLanTlsIfNeeded(conn, apkUrl);
                 conn.setInstanceFollowRedirects(true);
                 conn.setConnectTimeout(8000);
                 conn.setReadTimeout(25000);
@@ -1429,6 +1614,7 @@ public class MainActivity extends Activity {
                     ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE
                     : PendingIntent.FLAG_UPDATE_CURRENT;
                 PendingIntent piIntent = PendingIntent.getActivity(act, sessionId, callback, flags);
+                act.emitOtaStatus("APK verified (SHA-256 OK) — tap Update on Android's system dialog on the frame.");
                 session.commit(piIntent.getIntentSender());
                 session.close();
                 session = null;

@@ -1808,6 +1808,29 @@ export function installDemoSandbox(routeBase = '') {
       }
       return jsonResponse({ ok: true });
     }
+    if (path === '/api/apk/versions' && method === 'GET') {
+      return jsonResponse({
+        versions: [
+          {
+            id: 'server',
+            source: 'server',
+            label: 'This Server — v0.1.0 (build 100)',
+            version: 'v0.1.0',
+            version_code: 100,
+            apk_url: '/flash/perchframe-kiosk.apk',
+            sha256: '3856d3c7b5ef55e3b168927f76991ab307606dcd37b36c32364d9ba8d94833a3'
+          },
+          {
+            id: 'github:v0.1.0',
+            source: 'github',
+            label: 'GitHub Release — v0.1.0',
+            version: 'v0.1.0',
+            version_code: 100,
+            apk_url: '/flash/apk?tag=v0.1.0'
+          }
+        ]
+      });
+    }
     if (path === '/api/backup.json' && method === 'GET') {
       const st = loadStore();
       return jsonResponse({

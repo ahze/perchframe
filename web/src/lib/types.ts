@@ -136,6 +136,8 @@ export interface FrameNow {
   style?: string;
   layout?: string;
   night?: boolean;
+  ota_status?: string;
+  ota_at?: string;
   updated_at?: string;
 }
 
@@ -289,6 +291,20 @@ export interface FrameProfile {
   native_app_version?: string;
   active_media_style?: MediaStyle;
   media_rotate_in_min?: number;
+}
+
+export interface APKVersionOption {
+  id: string;
+  source: 'server' | 'github';
+  label: string;
+  version: string;
+  version_code?: number;
+  apk_url: string;
+  direct_url?: string;
+  sha256?: string;
+  bytes?: number;
+  published_at?: string;
+  prerelease?: boolean;
 }
 
 export interface Achievement {

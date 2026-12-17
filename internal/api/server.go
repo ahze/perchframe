@@ -82,9 +82,12 @@ type Server struct {
 	hubMu   sync.Mutex
 	clients map[*sseClient]struct{}
 
-	precacheMu   sync.Mutex
-	precache     PrecacheStatus
-	blurbFetchMu sync.Mutex
+	precacheMu       sync.Mutex
+	precache         PrecacheStatus
+	blurbFetchMu     sync.Mutex
+	apkReleasesMu    sync.Mutex
+	apkReleasesCache []APKVersionOption
+	apkReleasesAt    time.Time
 }
 
 // NewServer creates a PerchFrame HTTP API + UI server.
@@ -422,9 +425,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/auth/pin", s.handleAuthPIN)
 	mux.HandleFunc("/api/backup.json", s.handleBackup)
 	mux.HandleFunc("/api/restore", s.handleRestore)
+	mux.HandleFunc("/api/apk/versions", s.handleAPKVersions)
 	mux.HandleFunc("/flash", s.handleFlashRedirect)
 	mux.HandleFunc("/flash/version.json", s.handleFlashVersion)
 	mux.HandleFunc("/flash/perchframe-kiosk.apk", s.handleFlashAPK)
+	mux.HandleFunc("/flash/apk", s.handleFlashTaggedAPK)
 	mux.Handle("/", s.spaHandler())
 	return mux
 }
