@@ -191,6 +191,14 @@
     }
     return `/${viewName}?frame=${encodeURIComponent(frameId)}&preview=1`;
   }
+
+  function artworkUrl(themeName: string): string {
+    const t = encodeURIComponent(themeName || 'dark');
+    if (DEMO_ROUTE_BASE !== null) {
+      return `${DEMO_ROUTE_BASE}/?view=artwork&theme=${t}`;
+    }
+    return `/artwork?theme=${t}`;
+  }
   const COMMON_TIMEZONES = [
     'America/New_York',
     'America/Chicago',
@@ -2812,7 +2820,7 @@
                 Bird Artwork
                 <a
                   class="inline-ext-link"
-                  href={`/artwork?theme=${encodeURIComponent(editingFrame.theme || 'dark')}`}
+                  href={artworkUrl(editingFrame.theme || 'dark')}
                   target="_blank"
                   rel="noopener noreferrer"
                 >

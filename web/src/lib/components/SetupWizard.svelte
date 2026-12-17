@@ -516,6 +516,16 @@
     return `https://${host}/flash/`;
   });
 
+  function artworkUrl(themeName: string): string {
+    const t = encodeURIComponent(themeName || 'dark');
+    if (typeof window !== 'undefined') {
+      const m = window.location.pathname.match(/^(.*\/demo)(?:\/|$)/);
+      if (m) return `${m[1]}/?view=artwork&theme=${t}`;
+    }
+    if (import.meta.env.BASE_URL === './') return `/?view=artwork&theme=${t}`;
+    return `/artwork?theme=${t}`;
+  }
+
   async function copyFrameUrl() {
     const url = typeof window !== 'undefined' ? window.location.origin : 'http://perchframe:8082';
     try {
@@ -690,7 +700,7 @@
                 {/if}
                 <a
                   class="art-see-more"
-                  href={`/artwork?theme=${encodeURIComponent(theme)}`}
+                  href={artworkUrl(theme)}
                   target="_blank"
                   rel="noopener noreferrer"
                 >
