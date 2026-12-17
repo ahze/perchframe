@@ -127,7 +127,8 @@
     if (window.history.length > 1) {
       window.history.back();
     } else {
-      window.location.href = '/';
+      const m = window.location.pathname.match(/^(.*\/demo)(?:\/|$)/);
+      window.location.href = m ? `${m[1]}/` : '/';
     }
   }
 </script>

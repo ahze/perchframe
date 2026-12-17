@@ -7,7 +7,7 @@ on:
       - "docs/**"
       - "web/**"
       - "android/**"
-      - "scripts/build-site.sh"
+      - "scripts/**"
       - "zensical.toml"
       - ".github/workflows/pages.yml"
   workflow_dispatch:

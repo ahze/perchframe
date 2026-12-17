@@ -1179,6 +1179,22 @@ function rewriteSandboxDomUrl(rawAttr: string, routeBase: string): string | null
     const style = u.searchParams.get('order')?.split(',')[0] || u.searchParams.get('style') || 'paperbirb';
     return resolveDemoPhotoUrl(slug, style);
   }
+  if (rawAttr === '/artwork' || rawAttr.startsWith('/artwork?')) {
+    const qs = rawAttr.includes('?') ? `&${rawAttr.slice(rawAttr.indexOf('?') + 1)}` : '';
+    return `${routeBase}/?view=artwork${qs}`;
+  }
+  if (rawAttr === '/api/backup.json' || rawAttr.startsWith('/api/backup.json?')) {
+    const st = loadStore();
+    const bundle = {
+      schema_version: 1,
+      version: '0.1.0-demo',
+      exported_at: new Date().toISOString(),
+      settings: st.settings,
+      frames: st.frames,
+      detections: st.detections
+    };
+    return `data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(bundle, null, 2))}`;
+  }
   if (rawAttr.startsWith('/api/export/ebird.csv')) {
     const st = loadStore();
     const header = 'Common Name,Genus,Species,Number,Location Name,Date,Start Time,Protocol,Submission Comments\n';
@@ -1216,6 +1232,23 @@ function installDomRewriter(routeBase: string) {
       }
     } else if (el instanceof HTMLAnchorElement) {
       const href = el.getAttribute('href') || '';
+      if (href.startsWith('/api/render.')) {
+        const u = new URL(href, window.location.origin);
+        const w = Number(u.searchParams.get('w')) || 800;
+        const h = Number(u.searchParams.get('h')) || 480;
+        const th = u.searchParams.get('theme') || 'paper';
+        const depth = u.searchParams.get('dither') || u.searchParams.get('depth') || '1bit';
+        void renderDemoEInkBlob(w, h, th, depth).then((blob) => {
+          const prevBlob = el.dataset.prevBlobUrl;
+          if (prevBlob) {
+            URL.revokeObjectURL(prevBlob);
+          }
+          const nextBlobUrl = URL.createObjectURL(blob);
+          el.dataset.prevBlobUrl = nextBlobUrl;
+          el.setAttribute('href', nextBlobUrl);
+        });
+        return;
+      }
       const mapped = rewriteSandboxDomUrl(href, routeBase);
       if (mapped && mapped !== href) {
         el.setAttribute('href', mapped);
@@ -1774,6 +1807,22 @@ export function installDemoSandbox(routeBase = '') {
         persistStore();
       }
       return jsonResponse({ ok: true });
+    }
+    if (path === '/api/backup.json' && method === 'GET') {
+      const st = loadStore();
+      return jsonResponse({
+        schema_version: 1,
+        version: '0.1.0-demo',
+        exported_at: new Date().toISOString(),
+        settings: st.settings,
+        frames: st.frames,
+        detections: st.detections
+      });
+    }
+    if (path === '/api/restore' && method === 'POST') {
+      showDemoNotice('Backup restore is simulated in Demo Mode — run PerchFrame locally to restore your Yard configuration.');
+      const st = loadStore();
+      return jsonResponse({ ok: true, frames_restored: st.frames.length, detections_restored: st.detections.length });
     }
     if (path === '/api/render/preview' && method === 'POST') {
       const body = JSON.parse(String(init?.body || '{}')) as { width?: number; height?: number; theme?: string; dither?: string };
