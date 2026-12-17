@@ -46,10 +46,17 @@ func isSafeHostHeader(h string) bool {
 
 func requestBaseURL(r *http.Request) string {
 	scheme := "http"
-	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+	if r.TLS != nil || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https") {
 		scheme = "https"
 	}
 	host := strings.TrimSpace(r.Host)
+	if xfh := strings.TrimSpace(r.Header.Get("X-Forwarded-Host")); xfh != "" {
+		first, _, _ := strings.Cut(xfh, ",")
+		first = strings.TrimSpace(first)
+		if isSafeHostHeader(first) {
+			host = first
+		}
+	}
 	if !isSafeHostHeader(host) {
 		host = "127.0.0.1:8082"
 	}
@@ -111,9 +118,9 @@ func (s *Server) ensureTRMNLFrame(frameID string, width, height int, allowCreate
 		HasAudio:       &no,
 		Chime:          false,
 	})
-	if allowCreate && len(s.frames) < 50 {
+	if allowCreate && !s.corruptFrames[id] && len(s.frames) < 50 {
 		s.frames[id] = fp
-		s.saveFrameFile(fp)
+		_ = s.saveFrameFileLocked(fp)
 	}
 	eff := s.resolveEffectiveFrameLocked(fp)
 	_, activeStyle, rotMin := effectiveMediaOrder(eff, s.nowInLocation(s.location))
@@ -172,15 +179,16 @@ func (s *Server) handleTRMNLDisplay(w http.ResponseWriter, r *http.Request) {
 	allowCreate := !s.auth.Enabled() || s.auth.IsAdminRequest(r)
 	fp := s.ensureTRMNLFrame(frameID, wPx, hPx, allowCreate)
 
-	// Determine latest visible bird so filename changes only when content changes.
 	s.mu.RLock()
 	ignored := append([]string(nil), s.settings.IgnoredSpecies...)
+	minConf := s.settings.MinConfidence
 	loc := s.location
 	s.mu.RUnlock()
-	now := s.nowInLocation(loc)
+	now := s.nowInLocationWithFrame(loc, fp.Timezone)
 
 	latestKey := "empty"
 	latestBird := ""
+	speciesSet := make(map[string]struct{})
 	dets, _ := s.birdnet.FetchDetections(r.Context(), 250, "")
 	if extra := s.ingest.List(now.AddDate(0, 0, -7), 100); len(extra) > 0 {
 		dets = mergeDetections(dets, extra)
@@ -189,15 +197,15 @@ func (s *Server) handleTRMNLDisplay(w http.ResponseWriter, r *http.Request) {
 		normalizeDetectionsTZ(dets, now.Location())
 		for i := range dets {
 			d := dets[i]
-			if isIgnoredSpecies(ignored, d.CommonName) {
+			if !s.allowDetection(d, ignored, minConf, fp.CritterMode) {
 				continue
 			}
-			if fp.CritterMode == "hide" && isCritterSpecies(d.CommonName, d.ScientificName) {
-				continue
+			low := strings.ToLower(strings.TrimSpace(d.CommonName))
+			speciesSet[low] = struct{}{}
+			if latestBird == "" {
+				latestBird = d.CommonName
+				latestKey = fmt.Sprintf("%d|%s|%s", d.ID, d.CommonName, d.Timestamp)
 			}
-			latestBird = d.CommonName
-			latestKey = fmt.Sprintf("%d|%s|%s", d.ID, d.CommonName, d.Timestamp)
-			break
 		}
 	}
 
@@ -240,7 +248,7 @@ func (s *Server) handleTRMNLDisplay(w http.ResponseWriter, r *http.Request) {
 	if fp.Layout != nil {
 		slides := fp.Layout.EffectiveGridSlides()
 		if len(slides) > 0 {
-			slideIdx, heroIdx = s.nextEInkSlideState(fp.ID, len(slides), fp.Layout.Order == "random", !isNight)
+			slideIdx, heroIdx = s.nextEInkSlideState(fp.ID, slides, fp.Layout.Order == "random", !isNight, latestKey, fp.EInkRotateMode, len(speciesSet))
 			activeSlide := fp.Layout.GridSlideLayout(slideIdx)
 			layoutPart = fmt.Sprintf("|s%d|h%d|%s", slideIdx, heroIdx, activeSlide.LayoutSig())
 			if activeSlide.HasClockTile() {

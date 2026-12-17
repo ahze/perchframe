@@ -13,6 +13,7 @@ import (
 
 	"github.com/ahze/perchframe/internal/media"
 	"github.com/ahze/perchframe/internal/render"
+	"github.com/ahze/perchframe/internal/store"
 	"github.com/ahze/perchframe/internal/wallpanel"
 	"github.com/ahze/perchframe/internal/widgets"
 )
@@ -35,8 +36,11 @@ type FrameNow struct {
 
 // FrameProfile holds per-device display settings for one physical frame or browser.
 type FrameProfile struct {
+	Schema             int                    `json:"schema,omitempty"`
 	ID                 string                 `json:"id"`
 	Name               string                 `json:"name"`
+	Timezone           string                 `json:"timezone,omitempty"`         // optional per-frame IANA timezone (e.g. remote family/sister frame)
+	TempUnit           string                 `json:"temp_unit,omitempty"`        // optional "" | "F" | "C"
 	SyncFrom           string                 `json:"sync_from,omitempty"`        // optional frame ID whose display settings this frame mirrors
 	Current            *FrameNow              `json:"current,omitempty"`          // live now-showing telemetry from the physical frame
 	DefaultView        string                 `json:"default_view"`               // "gallery" | "shadowbox" | "journal" | "species"
@@ -84,21 +88,24 @@ type FrameProfile struct {
 	EInkDither         string                 `json:"eink_dither,omitempty"` // "" | "1bit" | "7color"
 	EInkFormat         string                 `json:"eink_format,omitempty"` // "" ("png") | "bmp"
 	EInkRefreshSec     int                    `json:"eink_refresh_sec,omitempty"`
+	EInkRotateMode     string                 `json:"eink_rotate_mode,omitempty"` // "" ("smart") | "smart" | "every_poll"
 	EInkBatteryV       float64                `json:"eink_battery_v,omitempty"`
 	EInkRSSI           int                    `json:"eink_rssi,omitempty"`
 	EInkFW             string                 `json:"eink_fw,omitempty"`
 	LastPollAt         string                 `json:"last_poll_at,omitempty"`
 	Online             bool                   `json:"online,omitempty"`
 	NativeApp          bool                   `json:"native_app,omitempty"`
+	NativeAppVersion   string                 `json:"native_app_version,omitempty"`
 	ActiveMediaStyle   media.Style            `json:"active_media_style,omitempty"`
 	MediaRotateInMin   int                    `json:"media_rotate_in_min,omitempty"`
 }
 
 type sseClient struct {
-	ch        chan []byte
-	frameID   string
-	nativeApp bool
-	preview   bool
+	ch         chan []byte
+	frameID    string
+	nativeApp  bool
+	apkVersion string
+	preview    bool
 }
 
 func sanitizeFrameID(raw string) string {
@@ -116,8 +123,9 @@ func (s *Server) defaultFrameProfile() FrameProfile {
 		hasAudio = &ha
 	}
 	return FrameProfile{
+		Schema:             store.CurrentSchema,
 		ID:                 "default",
-		Name:               "Default Frame",
+		Name:               "House Style",
 		DefaultView:        "gallery",
 		Layout:             widgets.DefaultLiveLayout(),
 		Theme:              s.settings.Theme,
@@ -252,17 +260,21 @@ func normalizeFrame(f FrameProfile) FrameProfile {
 	if f.Name == "" {
 		f.Name = strings.ToUpper(f.ID[:1]) + f.ID[1:]
 	}
+	f.Timezone = normalizeTimezone(f.Timezone)
+	f.TempUnit = normalizeTempUnit(f.TempUnit)
 	switch f.DefaultView {
 	case "gallery", "shadowbox", "journal", "species":
 	default:
-		f.DefaultView = "gallery"
+		if !isSafeFutureEnum(f.DefaultView) {
+			f.DefaultView = "gallery"
+		}
 	}
 	switch f.ViewMode {
 	case "single", "cycle", "random":
 	default:
 		if f.AutoCycleViews {
 			f.ViewMode = "cycle"
-		} else {
+		} else if !isSafeFutureEnum(f.ViewMode) {
 			f.ViewMode = "single"
 		}
 	}
@@ -270,7 +282,7 @@ func normalizeFrame(f FrameProfile) FrameProfile {
 	validViews := make([]string, 0, len(f.CycleViews))
 	seenViews := make(map[string]bool)
 	for _, v := range f.CycleViews {
-		if (v == "gallery" || v == "shadowbox" || v == "journal" || v == "species") && !seenViews[v] {
+		if (v == "gallery" || v == "shadowbox" || v == "journal" || v == "species" || isSafeFutureEnum(v)) && !seenViews[v] {
 			seenViews[v] = true
 			validViews = append(validViews, v)
 		}
@@ -285,26 +297,65 @@ func normalizeFrame(f FrameProfile) FrameProfile {
 	switch f.GalleryLayout {
 	case "centered", "field_guide", "yard_stats", "random":
 	default:
-		f.GalleryLayout = "centered"
+		if !isSafeFutureEnum(f.GalleryLayout) {
+			f.GalleryLayout = "centered"
+		}
 	}
-	f.Theme = normalizeTheme(f.Theme)
-	f.MediaStyle = media.NormalizeStyle(f.MediaStyle)
+	if strings.TrimSpace(f.Theme) == "" || !isSafeFutureEnum(f.Theme) {
+		f.Theme = "dark"
+	} else {
+		f.Theme = strings.ToLower(strings.TrimSpace(f.Theme))
+	}
+	rawStyle := strings.ToLower(strings.TrimSpace(string(f.MediaStyle)))
+	if rawStyle == "paperplume" {
+		rawStyle = string(media.StylePaperBIRB)
+	}
+	if rawStyle == "" || !isSafeFutureEnum(rawStyle) {
+		f.MediaStyle = media.StylePhoto
+	} else {
+		f.MediaStyle = media.Style(rawStyle)
+	}
 	switch f.MediaMode {
 	case "priority", "rotate", "random":
 	default:
-		f.MediaMode = "priority"
+		if !isSafeFutureEnum(f.MediaMode) {
+			f.MediaMode = "priority"
+		}
 	}
 	if len(f.MediaPriority) == 0 {
-		switch f.MediaStyle {
+		switch media.NormalizeStyle(f.MediaStyle) {
 		case media.StylePaperBIRB:
 			f.MediaPriority = []media.Style{media.StylePaperBIRB, media.StyleIllustrated, media.StylePhoto}
 		case media.StyleIllustrated:
 			f.MediaPriority = []media.Style{media.StyleIllustrated, media.StylePaperBIRB, media.StylePhoto}
 		default:
-			f.MediaPriority = []media.Style{media.StylePhoto, media.StylePaperBIRB, media.StyleIllustrated}
+			if isSafeFutureEnum(string(f.MediaStyle)) && f.MediaStyle != media.StylePhoto {
+				f.MediaPriority = []media.Style{f.MediaStyle, media.StylePaperBIRB, media.StyleIllustrated, media.StylePhoto}
+			} else {
+				f.MediaPriority = []media.Style{media.StylePhoto, media.StylePaperBIRB, media.StyleIllustrated}
+			}
 		}
 	} else {
-		f.MediaPriority = media.NormalizeOrder(f.MediaPriority, f.MediaStyle)
+		cleanPrio := make([]media.Style, 0, len(f.MediaPriority))
+		seenPrio := make(map[media.Style]bool, len(f.MediaPriority))
+		for _, st := range f.MediaPriority {
+			rs := strings.ToLower(strings.TrimSpace(string(st)))
+			if rs == "paperplume" {
+				rs = string(media.StylePaperBIRB)
+			}
+			if rs == "" || !isSafeFutureEnum(rs) {
+				continue
+			}
+			ms := media.Style(rs)
+			if !seenPrio[ms] {
+				seenPrio[ms] = true
+				cleanPrio = append(cleanPrio, ms)
+			}
+		}
+		if len(cleanPrio) == 0 {
+			cleanPrio = media.NormalizeOrder(nil, f.MediaStyle)
+		}
+		f.MediaPriority = cleanPrio
 	}
 	f.MediaStyle = f.MediaPriority[0]
 	if f.MediaRotateHours < 1 || f.MediaRotateHours > 24 {
@@ -434,6 +485,16 @@ func normalizeFrame(f FrameProfile) FrameProfile {
 		if f.EInkRefreshSec != -1 && (f.EInkRefreshSec < 60 || f.EInkRefreshSec > 86400) {
 			f.EInkRefreshSec = 0
 		}
+		switch strings.ToLower(strings.TrimSpace(f.EInkRotateMode)) {
+		case "every_poll":
+			f.EInkRotateMode = "every_poll"
+		case "smart", "":
+			f.EInkRotateMode = "smart"
+		default:
+			if !isSafeFutureEnum(f.EInkRotateMode) {
+				f.EInkRotateMode = "smart"
+			}
+		}
 		f.Chime = false
 		no := false
 		f.HasAudio = &no
@@ -444,6 +505,7 @@ func normalizeFrame(f FrameProfile) FrameProfile {
 		f.EInkHeight = 0
 		f.EInkDither = ""
 		f.EInkFormat = ""
+		f.EInkRotateMode = ""
 	}
 	return f
 }
@@ -453,45 +515,78 @@ func (s *Server) loadFrames() {
 	entries, err := os.ReadDir(s.framesDir)
 	if err == nil {
 		for _, e := range entries {
-			if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			name := e.Name()
+			if e.IsDir() || !strings.HasSuffix(name, ".json") {
 				continue
 			}
-			if raw, rerr := os.ReadFile(filepath.Join(s.framesDir, e.Name())); rerr == nil {
-				var fp FrameProfile
-				if json.Unmarshal(raw, &fp) == nil {
-					fp = normalizeFrame(fp)
-					s.frames[fp.ID] = fp
+			baseID := sanitizeFrameID(strings.TrimSuffix(name, ".json"))
+			fullPath := filepath.Join(s.framesDir, name)
+			var fp FrameProfile
+			res, rerr := store.ReadJSON(fullPath, &fp, 0o600)
+			if res.Warning != "" {
+				s.storeWarnings = append(s.storeWarnings, res.Warning)
+				log.Printf("frame store notice (%s): %s", name, res.Warning)
+			}
+			if res.Source == store.SourceCorrupt || rerr != nil {
+				s.corruptFrames[baseID] = true
+				log.Printf("warning: frame file %s is damaged and was NOT overwritten", name)
+				continue
+			}
+			if strings.TrimSpace(fp.ID) == "" {
+				fp.ID = baseID
+			}
+			// Seed in-memory E-Ink telemetry from legacy frame files once without rewriting them.
+			if fp.DeviceType == "eink" && (fp.LastPollAt != "" || fp.EInkBatteryV > 0 || fp.EInkRSSI != 0 || fp.EInkFW != "") {
+				existingTel := s.einkTelemetry[fp.ID]
+				if existingTel.LastPollAt == "" && fp.LastPollAt != "" {
+					existingTel.LastPollAt = fp.LastPollAt
+					if ts, perr := time.Parse(time.RFC3339, fp.LastPollAt); perr == nil {
+						s.einkLastPoll[fp.ID] = ts
+					}
 				}
+				if existingTel.BatteryV == 0 && fp.EInkBatteryV > 0 {
+					existingTel.BatteryV = fp.EInkBatteryV
+				}
+				if existingTel.RSSI == 0 && fp.EInkRSSI != 0 {
+					existingTel.RSSI = fp.EInkRSSI
+				}
+				if existingTel.FW == "" && fp.EInkFW != "" {
+					existingTel.FW = fp.EInkFW
+				}
+				s.einkTelemetry[fp.ID] = existingTel
+			}
+			fp = normalizeFrame(fp)
+			s.frames[fp.ID] = fp
+			s.frameExtra[fp.ID] = store.ExtractExtra(res.RawMap, knownFrameKeys)
+			if res.Schema > store.CurrentSchema {
+				s.frameFutureSchema[fp.ID] = res.Schema
 			}
 		}
 	}
 	if def, ok := s.frames["default"]; !ok {
 		def = normalizeFrame(s.defaultFrameProfile())
 		s.frames["default"] = def
-		s.saveFrameFile(def)
+		if !s.corruptFrames["default"] {
+			_ = s.saveFrameFileLocked(def)
+		}
 	} else {
-		def = normalizeFrame(def)
-		s.frames["default"] = def
-		s.saveFrameFile(def)
+		// Do NOT rewrite frames/default.json on boot; keep stored future fields untouched.
 		hadStaleDefaultWP := s.settings.WallPanelURL != ""
 		s.syncSettingsFromDefaultFrameLocked(def)
-		if hadStaleDefaultWP {
-			if raw, err := json.MarshalIndent(s.settings, "", "  "); err == nil {
-				_ = atomicWriteFile(s.settingsPath, raw)
-			}
+		if hadStaleDefaultWP && !s.settingsCorrupt && s.settingsFutureSchema <= store.CurrentSchema {
+			_ = s.saveSettingsFileLocked()
 		}
 	}
 }
 
 func (s *Server) saveFrameFile(fp FrameProfile) {
-	if raw, err := json.MarshalIndent(fp, "", "  "); err == nil {
-		_ = atomicWriteFile(filepath.Join(s.framesDir, fp.ID+".json"), raw)
-	}
+	_ = s.saveFrameFileLocked(fp)
 }
 
 func (s *Server) listFramesLocked() []FrameProfile {
 	onlineSet := make(map[string]bool)
 	nativeSet := make(map[string]bool)
+	apkVerMap := make(map[string]string)
 	s.hubMu.Lock()
 	for cl := range s.clients {
 		if cl.preview {
@@ -500,6 +595,9 @@ func (s *Server) listFramesLocked() []FrameProfile {
 		onlineSet[cl.frameID] = true
 		if cl.nativeApp {
 			nativeSet[cl.frameID] = true
+			if cl.apkVersion != "" {
+				apkVerMap[cl.frameID] = cl.apkVersion
+			}
 		}
 	}
 	s.hubMu.Unlock()
@@ -507,9 +605,25 @@ func (s *Server) listFramesLocked() []FrameProfile {
 	now := time.Now()
 	out := make([]FrameProfile, 0, len(s.frames))
 	for _, fp := range s.frames {
+		fp = cloneFrameProfile(fp)
 		fp.Online = onlineSet[fp.ID]
 		fp.NativeApp = nativeSet[fp.ID]
+		fp.NativeAppVersion = apkVerMap[fp.ID]
 		if fp.DeviceType == "eink" {
+			if tel, okTel := s.einkTelemetry[fp.ID]; okTel {
+				if tel.LastPollAt != "" {
+					fp.LastPollAt = tel.LastPollAt
+				}
+				if tel.BatteryV > 0 {
+					fp.EInkBatteryV = tel.BatteryV
+				}
+				if tel.RSSI != 0 {
+					fp.EInkRSSI = tel.RSSI
+				}
+				if tel.FW != "" {
+					fp.EInkFW = tel.FW
+				}
+			}
 			if t, ok := s.einkLastPoll[fp.ID]; ok && !t.IsZero() {
 				fp.LastPollAt = t.UTC().Format(time.RFC3339)
 				if time.Since(t) < 65*time.Minute {
@@ -554,6 +668,8 @@ func (s *Server) resolveEffectiveFrameLocked(f FrameProfile) FrameProfile {
 			eff = src
 			eff.ID = f.ID
 			eff.Name = f.Name
+			eff.Timezone = f.Timezone
+			eff.TempUnit = f.TempUnit
 			eff.SyncFrom = f.SyncFrom
 			eff.Theme = f.Theme
 			eff.CritterMode = f.CritterMode
@@ -572,6 +688,7 @@ func (s *Server) resolveEffectiveFrameLocked(f FrameProfile) FrameProfile {
 			eff.WallPanelURL = f.WallPanelURL
 			eff.Online = f.Online
 			eff.NativeApp = f.NativeApp
+			eff.NativeAppVersion = f.NativeAppVersion
 			eff.HasAudio = f.HasAudio
 			eff.UIScale = f.UIScale
 			eff.TVMat = f.TVMat
@@ -585,6 +702,7 @@ func (s *Server) resolveEffectiveFrameLocked(f FrameProfile) FrameProfile {
 			eff.EInkDither = f.EInkDither
 			eff.EInkFormat = f.EInkFormat
 			eff.EInkRefreshSec = f.EInkRefreshSec
+			eff.EInkRotateMode = f.EInkRotateMode
 			eff.EInkBatteryV = f.EInkBatteryV
 			eff.EInkRSSI = f.EInkRSSI
 			eff.EInkFW = f.EInkFW
@@ -646,6 +764,40 @@ func (s *Server) resolveEffectiveFrameLocked(f FrameProfile) FrameProfile {
 			eff.MediaStyle = filtered[0]
 		}
 	}
+	// Coerce any unknown future enum values safely at read/render time without mutating stored FrameProfile.
+	eff.Theme = normalizeTheme(eff.Theme)
+	switch eff.DefaultView {
+	case "gallery", "shadowbox", "journal", "species":
+	default:
+		eff.DefaultView = "gallery"
+	}
+	switch eff.ViewMode {
+	case "single", "cycle", "random":
+	default:
+		eff.ViewMode = "single"
+	}
+	switch eff.GalleryLayout {
+	case "centered", "field_guide", "yard_stats", "random":
+	default:
+		eff.GalleryLayout = "centered"
+	}
+	switch eff.MediaMode {
+	case "priority", "rotate", "random":
+	default:
+		eff.MediaMode = "priority"
+	}
+	switch eff.PropsMode {
+	case "off", "natural", "fun_only", "fun":
+	default:
+		eff.PropsMode = "fun"
+	}
+	switch eff.CritterMode {
+	case "hide", "badge", "show":
+	default:
+		eff.CritterMode = "badge"
+	}
+	eff.MediaPriority = media.NormalizeOrder(eff.MediaPriority, eff.MediaStyle)
+	eff.MediaStyle = eff.MediaPriority[0]
 	return eff
 }
 
@@ -658,6 +810,23 @@ func (s *Server) getFrame(id string) FrameProfile {
 		fp.ID = id
 		if id != "default" {
 			fp.Name = strings.ToUpper(id[:1]) + id[1:]
+		}
+	}
+	fp = cloneFrameProfile(fp)
+	if fp.DeviceType == "eink" {
+		if tel, okTel := s.einkTelemetry[fp.ID]; okTel {
+			if tel.LastPollAt != "" {
+				fp.LastPollAt = tel.LastPollAt
+			}
+			if tel.BatteryV > 0 {
+				fp.EInkBatteryV = tel.BatteryV
+			}
+			if tel.RSSI != 0 {
+				fp.EInkRSSI = tel.RSSI
+			}
+			if tel.FW != "" {
+				fp.EInkFW = tel.FW
+			}
 		}
 	}
 	fp = s.resolveEffectiveFrameLocked(fp)
@@ -674,17 +843,17 @@ func (s *Server) recordEInkPoll(frameID, birdName, style string) {
 	if fp, ok := s.frames[id]; ok && fp.DeviceType == "eink" {
 		now := time.Now()
 		s.einkLastPoll[id] = now
-		fp.LastPollAt = now.UTC().Format(time.RFC3339)
-		s.frames[id] = fp
-		if lastW, okW := s.einkLastWrite[id]; !okW || now.Sub(lastW) >= 60*time.Second {
-			s.einkLastWrite[id] = now
-			s.saveFrameFile(fp)
-		}
+		pollStr := now.UTC().Format(time.RFC3339)
+		tel := s.einkTelemetry[id]
+		tel.LastPollAt = pollStr
+		s.einkTelemetry[id] = tel
+		// Persist telemetry separately at most every 30m — never rewrite frames/<id>.json on polls!
+		s.flushEInkTelemetryLocked(false)
 		s.frameNow[id] = FrameNow{
 			View:      "eink",
 			Bird:      strings.TrimSpace(birdName),
 			Style:     strings.TrimSpace(style),
-			UpdatedAt: fp.LastPollAt,
+			UpdatedAt: pollStr,
 		}
 	}
 	s.mu.Unlock()
@@ -697,22 +866,23 @@ func (s *Server) recordEInkTelemetry(frameID string, batteryV float64, rssi int,
 	id := sanitizeFrameID(frameID)
 	s.mu.Lock()
 	if fp, ok := s.frames[id]; ok && fp.DeviceType == "eink" {
+		tel := s.einkTelemetry[id]
 		changed := false
-		if batteryV > 0 && fp.EInkBatteryV != batteryV {
-			fp.EInkBatteryV = batteryV
+		if batteryV > 0 && tel.BatteryV != batteryV {
+			tel.BatteryV = batteryV
 			changed = true
 		}
-		if rssi != 0 && fp.EInkRSSI != rssi {
-			fp.EInkRSSI = rssi
+		if rssi != 0 && tel.RSSI != rssi {
+			tel.RSSI = rssi
 			changed = true
 		}
-		if fw != "" && fp.EInkFW != fw {
-			fp.EInkFW = fw
+		if fw != "" && tel.FW != fw {
+			tel.FW = fw
 			changed = true
 		}
 		if changed {
-			s.frames[id] = fp
-			s.saveFrameFile(fp)
+			s.einkTelemetry[id] = tel
+			s.flushEInkTelemetryLocked(false)
 		}
 	}
 	s.mu.Unlock()
@@ -725,12 +895,15 @@ func (s *Server) ensureNativeFrame(id, rawName string) {
 		return
 	}
 	s.mu.Lock()
-	if _, exists := s.frames[id]; exists || len(s.frames) >= 50 {
+	// Never overwrite a frame whose config file exists on disk in a damaged state.
+	if _, exists := s.frames[id]; exists || s.corruptFrames[id] || len(s.frames) >= 50 {
 		s.mu.Unlock()
 		return
 	}
 	fp := s.defaultFrameProfile()
 	fp.ID = id
+	fp.SyncFrom = ""
+	fp.InheritArtwork = false
 	fp.WallPanelURL = ""
 	name := strings.TrimSpace(rawName)
 	if len(name) > 48 {
@@ -742,7 +915,7 @@ func (s *Server) ensureNativeFrame(id, rawName string) {
 	fp.Name = name
 	fp = normalizeFrame(fp)
 	s.frames[id] = fp
-	s.saveFrameFile(fp)
+	_ = s.saveFrameFileLocked(fp)
 	s.mu.Unlock()
 	log.Printf("auto-registered native frame %q (%s)", fp.ID, fp.Name)
 }
@@ -795,17 +968,29 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("Cache-Control", "no-cache, no-transform")
+	if r.ProtoMajor < 2 {
+		w.Header().Set("Connection", "keep-alive")
+	}
 	w.Header().Set("X-Accel-Buffering", "no")
 
 	frameID := sanitizeFrameID(r.URL.Query().Get("frame"))
 	isNative := r.URL.Query().Get("native") == "1"
 	isPreview := r.URL.Query().Get("preview") == "1"
+	apkVer := strings.TrimSpace(r.URL.Query().Get("apk"))
+	if len(apkVer) > 24 {
+		apkVer = apkVer[:24]
+	}
 	if isNative && !isPreview && frameID != "default" && (strings.HasPrefix(frameID, "frame-") || s.auth.IsAdminRequest(r)) {
 		s.ensureNativeFrame(frameID, r.URL.Query().Get("name"))
 	}
-	cl := &sseClient{ch: make(chan []byte, 16), frameID: frameID, nativeApp: isNative && !isPreview, preview: isPreview}
+	cl := &sseClient{
+		ch:         make(chan []byte, 16),
+		frameID:    frameID,
+		nativeApp:  isNative && !isPreview,
+		apkVersion: apkVer,
+		preview:    isPreview,
+	}
 	s.hubMu.Lock()
 	s.clients[cl] = struct{}{}
 	s.hubMu.Unlock()
@@ -815,11 +1000,24 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		s.hubMu.Unlock()
 	}()
 
-	_, _ = w.Write([]byte(": connected\n\n"))
-	if !isPreview && s.uiVersion != "" {
-		_, _ = fmt.Fprintf(w, "event: version\ndata: {\"ui\":%q}\n\n", s.uiVersion)
+	rc := http.NewResponseController(w)
+	writeSSE := func(chunk []byte) bool {
+		_ = rc.SetWriteDeadline(time.Now().Add(10 * time.Second))
+		if _, err := w.Write(chunk); err != nil {
+			return false
+		}
+		flusher.Flush()
+		return true
 	}
-	flusher.Flush()
+
+	if !writeSSE([]byte(": connected\n\n")) {
+		return
+	}
+	if !isPreview && s.uiVersion != "" {
+		if !writeSSE([]byte(fmt.Sprintf("event: version\ndata: {\"ui\":%q}\n\n", s.uiVersion))) {
+			return
+		}
+	}
 
 	keepalive := time.NewTicker(25 * time.Second)
 	defer keepalive.Stop()
@@ -829,11 +1027,13 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case msg := <-cl.ch:
-			_, _ = w.Write(msg)
-			flusher.Flush()
+			if !writeSSE(msg) {
+				return
+			}
 		case <-keepalive.C:
-			_, _ = w.Write([]byte(": ping\n\n"))
-			flusher.Flush()
+			if !writeSSE([]byte(": ping\n\n")) {
+				return
+			}
 		}
 	}
 }
@@ -883,23 +1083,32 @@ func (s *Server) handleFrames(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var fp FrameProfile
-	if err := decodeJSON(w, r, &fp); err != nil {
+	incomingRaw, err := decodeJSONWithRaw(w, r, &fp)
+	if err != nil {
 		http.Error(w, "invalid json", http.StatusBadRequest)
 		return
 	}
 	if strings.TrimSpace(fp.ID) == "" && strings.TrimSpace(fp.Name) != "" {
 		fp.ID = fp.Name
 	}
-	fp = normalizeFrame(fp)
+	fp.ID = sanitizeFrameID(fp.ID)
 
 	s.mu.Lock()
+	if fSchema := s.frameFutureSchema[fp.ID]; fSchema > store.CurrentSchema {
+		s.mu.Unlock()
+		writeJSON(w, http.StatusConflict, map[string]string{
+			"error": fmt.Sprintf("frame %q was saved by a newer PerchFrame release (schema %d); upgrade PerchFrame to edit safely", fp.ID, fSchema),
+		})
+		return
+	}
 	secretKeys := s.widgets.SecretConfigKeys()
 	if r.URL.Query().Get("create") == "1" {
-		if _, exists := s.frames[fp.ID]; exists {
+		if _, exists := s.frames[fp.ID]; exists || s.corruptFrames[fp.ID] {
 			s.mu.Unlock()
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "a frame with that name already exists"})
 			return
 		}
+		fp = normalizeFrame(fp)
 		if fp.Layout == nil && fp.SyncFrom == "" {
 			if fp.DeviceType == "eink" {
 				fp.Layout = widgets.DefaultEInkLayout()
@@ -907,19 +1116,40 @@ func (s *Server) handleFrames(w http.ResponseWriter, r *http.Request) {
 				fp.Layout = widgets.DefaultLiveLayout()
 			}
 		}
+		s.frameExtra[fp.ID] = store.ExtractExtra(incomingRaw, knownFrameKeys)
 	} else if existing, ok := s.frames[fp.ID]; ok {
-		fp = preserveRememberedFrameSettingsWithSecrets(existing, fp, secretKeys)
+		// Merge incoming JSON keys onto existing FrameProfile so stale tabs omit-safe preserve newer fields.
+		merged := cloneFrameProfile(existing)
+		if _, okL := incomingRaw["layout"]; okL {
+			merged.Layout = nil
+		}
+		if _, okVMS := incomingRaw["view_media_style"]; okVMS {
+			merged.ViewMediaStyle = nil
+		}
+		if _, okVA := incomingRaw["view_artwork"]; okVA {
+			merged.ViewArtwork = nil
+		}
+		if rawPatch, merr := json.Marshal(incomingRaw); merr == nil && len(incomingRaw) > 0 {
+			_ = json.Unmarshal(rawPatch, &merged)
+		}
+		merged = normalizeFrame(merged)
+		fp = preserveRememberedFrameSettingsWithSecrets(existing, merged, secretKeys)
+		s.frameExtra[fp.ID] = store.MergeExtra(s.frameExtra[fp.ID], incomingRaw, knownFrameKeys)
+	} else {
+		fp = normalizeFrame(fp)
+		s.frameExtra[fp.ID] = store.ExtractExtra(incomingRaw, knownFrameKeys)
 	}
+	delete(s.corruptFrames, fp.ID)
 	s.frames[fp.ID] = fp
-	s.saveFrameFile(fp)
+	saveErr := s.saveFrameFileLocked(fp)
 	var syncedSettings *UISettings
 	if fp.ID == "default" {
 		s.syncSettingsFromDefaultFrameLocked(fp)
-		stCopy := s.settings
-		syncedSettings = &stCopy
-		if raw, err := json.MarshalIndent(s.settings, "", "  "); err == nil {
-			_ = atomicWriteFile(s.settingsPath, raw)
+		if !s.settingsCorrupt && s.settingsFutureSchema <= store.CurrentSchema {
+			_ = s.saveSettingsFileLocked()
 		}
+		effSt := effectiveSettingsForView(s.settings)
+		syncedSettings = &effSt
 	}
 	delete(s.lastNightMode, fp.ID)
 
@@ -941,6 +1171,11 @@ func (s *Server) handleFrames(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.mu.Unlock()
+
+	if saveErr != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to persist frame: " + saveErr.Error()})
+		return
+	}
 
 	if syncedSettings != nil {
 		s.broadcast("settings", redactSettingsForPublic(*syncedSettings))
@@ -1071,6 +1306,7 @@ func (s *Server) handleFrameByID(w http.ResponseWriter, r *http.Request) {
 		script := fmt.Sprintf(`#!/usr/bin/env bash
 set -euo pipefail
 # PerchFrame 1-Click Raspberry Pi + Pimoroni Inky Setup (%s)
+PF_SCRIPT_VERSION=1
 FRAME_ID=%s
 PULL_URL=%s
 mkdir -p /opt/perchframe
@@ -1083,14 +1319,20 @@ from inky.auto import auto
 url = os.environ["PULL_URL"]
 etag_file = "/opt/perchframe/last.etag"
 img_file = "/opt/perchframe/latest.%s"
-headers = {"User-Agent": "PerchFrame-Inky/1.0"}
+tmp_file = img_file + ".tmp"
+headers = {"User-Agent": "PerchFrame-Inky/1"}
 if os.path.exists(etag_file):
     headers["If-None-Match"] = open(etag_file).read().strip()
 
 req = urllib.request.Request(url, headers=headers)
 try:
     with urllib.request.urlopen(req, timeout=20) as resp:
-        open(img_file, "wb").write(resp.read())
+        data = resp.read()
+        with open(tmp_file, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_file, img_file)
         if resp.headers.get("ETag"):
             open(etag_file, "w").write(resp.headers["ETag"])
 except urllib.error.HTTPError as e:
@@ -1105,9 +1347,15 @@ disp.show()
 PYEOF
 chmod +x /opt/perchframe/update-inky.py
 PULL_URL="$PULL_URL" python3 /opt/perchframe/update-inky.py || true
-(crontab -l 2>/dev/null | grep -v "update-inky.py"; echo "%s PULL_URL=%s /usr/bin/python3 /opt/perchframe/update-inky.py") | crontab -
-echo "PerchFrame Inky frame '$FRAME_ID' installed and scheduled every %s!"
-`, safeCommentName, qFrameID, qPullURL, ext, cronExpr, qPullURL, cronLabel)
+CRON_LINE=%s
+EXISTING_CRON="$({ crontab -l 2>/dev/null || true; } | { grep -v "update-inky.py" || true; })"
+if [ -n "$EXISTING_CRON" ]; then
+  printf '%%s\n%%s\n' "$EXISTING_CRON" "$CRON_LINE" | crontab -
+else
+  printf '%%s\n' "$CRON_LINE" | crontab -
+fi
+echo "PerchFrame Inky frame '$FRAME_ID' (script v$PF_SCRIPT_VERSION) installed and scheduled every %s!"
+`, safeCommentName, qFrameID, qPullURL, ext, shellSingleQuote(fmt.Sprintf("%s PULL_URL=%s /usr/bin/python3 /opt/perchframe/update-inky.py", cronExpr, qPullURL)), cronLabel)
 		w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(script))
@@ -1178,7 +1426,7 @@ echo "PerchFrame Inky frame '$FRAME_ID' installed and scheduled every %s!"
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bird name required"})
 				return
 			}
-		case "reload", "night", "wake":
+		case "reload", "night", "wake", "update_app":
 		default:
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid action"})
 			return
@@ -1212,21 +1460,27 @@ echo "PerchFrame Inky frame '$FRAME_ID' installed and scheduled every %s!"
 		}
 		s.mu.Lock()
 		delete(s.frames, id)
+		delete(s.frameExtra, id)
+		delete(s.corruptFrames, id)
+		delete(s.frameFutureSchema, id)
 		delete(s.lastNightMode, id)
 		delete(s.frameNow, id)
 		delete(s.einkLastPoll, id)
 		delete(s.einkLastWrite, id)
+		delete(s.einkTelemetry, id)
 		delete(s.einkSlideIdx, id)
 		delete(s.einkHeroIdx, id)
 		delete(s.einkSlideAt, id)
+		delete(s.einkLastDataSig, id)
 		for fid, other := range s.frames {
 			if other.SyncFrom == id {
 				other.SyncFrom = ""
 				s.frames[fid] = other
-				s.saveFrameFile(other)
+				_ = s.saveFrameFileLocked(other)
 			}
 		}
 		_ = os.Remove(filepath.Join(s.framesDir, id+".json"))
+		_ = os.Remove(filepath.Join(s.framesDir, id+".json.bak"))
 		s.mu.Unlock()
 		writeJSON(w, http.StatusOK, map[string]any{"deleted": id})
 		return

@@ -1,7 +1,8 @@
 package widgets
 
-// DefaultLiveLayout returns a polished 6-slide starter reel (3 gallery layouts + Shadowbox + Journal + Species)
-// for newly created Live Display frames and the default frame on fresh installs.
+// DefaultLiveLayout returns a calm, 8-foot-legible 4-slide ambient starter reel
+// (Gallery + Field Guide + 2x2 Recent Quartet + Shadowbox) for Live Display frames.
+// Interactive browse tools (Journal & Species) stay one tap away in the touch dock.
 func DefaultLiveLayout() *FrameLayout {
 	slides := []Slide{
 		{
@@ -22,40 +23,29 @@ func DefaultLiveLayout() *FrameLayout {
 			FramedMat: true,
 			Overlay:   OverlayConfig{Enabled: true, ShowTitle: true, ShowTime: true, ShowWeather: true, ShowControls: true},
 			Tiles: []Tile{
-				{ID: "t3", Type: "bird_hero", X: 0, Y: 0, W: 6, H: 7, Z: 1, Surface: "frameless", Frameless: true, Config: map[string]any{"slot": "auto", "show_name": true, "show_sci": true, "show_badge": true}},
-				{ID: "t4", Type: "field_guide", X: 6, Y: 0, W: 6, H: 4, Z: 2, Surface: "card", ShowHeader: true, Config: map[string]any{"show_traits": true, "show_note": true}},
-				{ID: "t5", Type: "recent_log", X: 6, Y: 4, W: 6, H: 3, Z: 2, Surface: "card", ShowHeader: true, Config: map[string]any{"limit": "5", "show_time": true}},
-				{ID: "t5b", Type: "yard_tally", X: 0, Y: 7, W: 12, H: 1, Z: 2, Surface: "card", Config: map[string]any{"show_brand": true}},
+				{ID: "t3", Type: "bird_hero", X: 0, Y: 0, W: 6, H: 8, Z: 1, Surface: "frameless", Frameless: true, Config: map[string]any{"slot": "auto", "show_name": true, "show_sci": true, "show_badge": true}},
+				{ID: "t4", Type: "field_guide", X: 6, Y: 0, W: 6, H: 5, Z: 2, Surface: "card", ShowHeader: true, Config: map[string]any{"show_traits": true, "show_note": true}},
+				{ID: "t5", Type: "recent_log", X: 6, Y: 5, W: 6, H: 3, Z: 2, Surface: "card", ShowHeader: true, Config: map[string]any{"limit": "4", "show_time": true}},
 			},
 		},
 		{
 			ID:        "s3",
 			Kind:      "custom",
-			Name:      "Last 4 Birds",
+			Name:      "Recent Quartet",
+			MinBirds:  2,
 			FramedMat: true,
 			Overlay:   OverlayConfig{Enabled: true, ShowTitle: true, ShowTime: true, ShowWeather: true, ShowControls: true},
 			Tiles: []Tile{
-				{ID: "t6", Type: "bird_hero", X: 0, Y: 0, W: 3, H: 7, Z: 1, Surface: "frameless", Frameless: true, Config: map[string]any{"slot": "auto", "show_name": true, "show_sci": true, "show_badge": true}},
-				{ID: "t7", Type: "bird_hero", X: 3, Y: 0, W: 3, H: 7, Z: 1, Surface: "frameless", Frameless: true, Config: map[string]any{"slot": "auto", "show_name": true, "show_sci": true, "show_badge": true}},
-				{ID: "t8", Type: "bird_hero", X: 6, Y: 0, W: 3, H: 7, Z: 1, Surface: "frameless", Frameless: true, Config: map[string]any{"slot": "auto", "show_name": true, "show_sci": true, "show_badge": true}},
-				{ID: "t9", Type: "bird_hero", X: 9, Y: 0, W: 3, H: 7, Z: 1, Surface: "frameless", Frameless: true, Config: map[string]any{"slot": "auto", "show_name": true, "show_sci": true, "show_badge": true}},
-				{ID: "t10", Type: "yard_tally", X: 0, Y: 7, W: 12, H: 1, Z: 2, Surface: "card", Config: map[string]any{"show_brand": true}},
+				{ID: "t6", Type: "bird_hero", X: 0, Y: 0, W: 6, H: 4, Z: 1, Surface: "frameless", Frameless: true, Config: map[string]any{"slot": "auto", "show_name": true, "show_sci": false, "show_badge": true}},
+				{ID: "t7", Type: "bird_hero", X: 6, Y: 0, W: 6, H: 4, Z: 1, Surface: "frameless", Frameless: true, Config: map[string]any{"slot": "auto", "show_name": true, "show_sci": false, "show_badge": true}},
+				{ID: "t8", Type: "bird_hero", X: 0, Y: 4, W: 6, H: 4, Z: 1, Surface: "frameless", Frameless: true, Config: map[string]any{"slot": "auto", "show_name": true, "show_sci": false, "show_badge": true}},
+				{ID: "t9", Type: "bird_hero", X: 6, Y: 4, W: 6, H: 4, Z: 1, Surface: "frameless", Frameless: true, Config: map[string]any{"slot": "auto", "show_name": true, "show_sci": false, "show_badge": true}},
 			},
 		},
 		{
 			ID:   "s4",
 			Kind: "shadowbox",
 			Name: "Shadowbox",
-		},
-		{
-			ID:   "s5",
-			Kind: "journal",
-			Name: "Journal",
-		},
-		{
-			ID:   "s6",
-			Kind: "species",
-			Name: "Species",
 		},
 	}
 	return NormalizeLayout(&FrameLayout{
@@ -66,51 +56,34 @@ func DefaultLiveLayout() *FrameLayout {
 	})
 }
 
-// DefaultEInkLayout returns a polished 3-slide battery-friendly starter reel for newly created E-Ink frames.
-// Clock tiles are omitted by default so quiet wakeups skip redundant E-Ink redraws.
+// DefaultEInkLayout returns a high-legibility 2-slide battery-smart starter reel for E-Ink frames.
+// Clocks are omitted and DurationSec is 0 (smart on-new-bird advance) so quiet wakeups return HTTP 304.
 func DefaultEInkLayout() *FrameLayout {
 	slides := []Slide{
 		{
-			ID:          "s1",
-			Kind:        "custom",
-			Name:        "Field Guide",
-			DurationSec: 300,
-			FramedMat:   true,
-			Overlay:     OverlayConfig{Enabled: true, ShowTitle: true, ShowTime: false, ShowWeather: true},
+			ID:        "s1",
+			Kind:      "custom",
+			Name:      "Field Guide",
+			FramedMat: true,
+			Overlay:   OverlayConfig{Enabled: true, ShowTitle: true, ShowTime: false, ShowWeather: true},
 			Tiles: []Tile{
-				{ID: "t1", Type: "bird_hero", X: 0, Y: 0, W: 6, H: 7, Z: 1, Surface: "frameless", Frameless: true, Config: map[string]any{"slot": "auto", "show_name": true, "show_sci": true, "show_badge": true}},
-				{ID: "t2", Type: "field_guide", X: 6, Y: 0, W: 6, H: 7, Z: 2, Surface: "card", ShowHeader: true, Config: map[string]any{"show_traits": true, "show_note": true}},
-				{ID: "t3", Type: "yard_tally", X: 0, Y: 7, W: 12, H: 1, Z: 2, Surface: "card", Config: map[string]any{"show_brand": true}},
+				{ID: "t1", Type: "bird_hero", X: 0, Y: 0, W: 6, H: 8, Z: 1, Surface: "frameless", Frameless: true, Config: map[string]any{"slot": "auto", "show_name": true, "show_sci": true, "show_badge": true}},
+				{ID: "t2", Type: "field_guide", X: 6, Y: 0, W: 6, H: 5, Z: 2, Surface: "card", ShowHeader: true, Config: map[string]any{"show_traits": true, "show_note": true}},
+				{ID: "t3", Type: "recent_log", X: 6, Y: 5, W: 6, H: 3, Z: 2, Surface: "card", ShowHeader: true, Config: map[string]any{"limit": "4", "show_time": true}},
 			},
 		},
 		{
-			ID:          "s2",
-			Kind:        "custom",
-			Name:        "Last 4 Birds",
-			DurationSec: 300,
-			FramedMat:   true,
-			Overlay:     OverlayConfig{Enabled: true, ShowTitle: true, ShowTime: false, ShowWeather: true},
+			ID:        "s2",
+			Kind:      "custom",
+			Name:      "Yard Snapshot",
+			MinBirds:  2,
+			FramedMat: true,
+			Overlay:   OverlayConfig{Enabled: true, ShowTitle: true, ShowTime: false, ShowWeather: true},
 			Tiles: []Tile{
-				{ID: "t4", Type: "bird_hero", X: 0, Y: 0, W: 3, H: 7, Z: 1, Surface: "frameless", Frameless: true, Config: map[string]any{"slot": "auto", "show_name": true, "show_sci": true, "show_badge": true}},
-				{ID: "t5", Type: "bird_hero", X: 3, Y: 0, W: 3, H: 7, Z: 1, Surface: "frameless", Frameless: true, Config: map[string]any{"slot": "auto", "show_name": true, "show_sci": true, "show_badge": true}},
-				{ID: "t6", Type: "bird_hero", X: 6, Y: 0, W: 3, H: 7, Z: 1, Surface: "frameless", Frameless: true, Config: map[string]any{"slot": "auto", "show_name": true, "show_sci": true, "show_badge": true}},
-				{ID: "t7", Type: "bird_hero", X: 9, Y: 0, W: 3, H: 7, Z: 1, Surface: "frameless", Frameless: true, Config: map[string]any{"slot": "auto", "show_name": true, "show_sci": true, "show_badge": true}},
-				{ID: "t8", Type: "yard_tally", X: 0, Y: 7, W: 12, H: 1, Z: 2, Surface: "card", Config: map[string]any{"show_brand": true}},
-			},
-		},
-		{
-			ID:          "s3",
-			Kind:        "custom",
-			Name:        "Dashboard",
-			DurationSec: 300,
-			FramedMat:   true,
-			Overlay:     OverlayConfig{Enabled: false, ShowTitle: true, ShowTime: false, ShowWeather: true},
-			Tiles: []Tile{
-				{ID: "t9", Type: "bird_hero", X: 0, Y: 0, W: 6, H: 7, Z: 1, Surface: "frameless", Frameless: true, Config: map[string]any{"slot": "auto", "show_name": true, "show_sci": true, "show_badge": true}},
-				{ID: "t10", Type: "weather", X: 6, Y: 0, W: 6, H: 2, Z: 2, Surface: "card", ShowHeader: true, Config: map[string]any{"unit": "F", "show_sun": true}},
-				{ID: "t11", Type: "recent_log", X: 6, Y: 2, W: 6, H: 3, Z: 2, Surface: "card", ShowHeader: true, Config: map[string]any{"limit": "5", "show_time": true}},
-				{ID: "t12", Type: "hourly_chart", X: 6, Y: 5, W: 6, H: 2, Z: 2, Surface: "card", ShowHeader: true, Config: map[string]any{"show_labels": false}},
-				{ID: "t13", Type: "yard_tally", X: 0, Y: 7, W: 12, H: 1, Z: 2, Surface: "card", Config: map[string]any{"show_brand": true}},
+				{ID: "t4", Type: "bird_hero", X: 0, Y: 0, W: 6, H: 5, Z: 1, Surface: "frameless", Frameless: true, Config: map[string]any{"slot": "1", "show_name": true, "show_sci": false, "show_badge": true}},
+				{ID: "t5", Type: "bird_hero", X: 6, Y: 0, W: 6, H: 5, Z: 1, Surface: "frameless", Frameless: true, Config: map[string]any{"slot": "2", "show_name": true, "show_sci": false, "show_badge": true}},
+				{ID: "t6", Type: "hourly_chart", X: 0, Y: 5, W: 8, H: 3, Z: 2, Surface: "card", ShowHeader: true, Config: map[string]any{"show_labels": true}},
+				{ID: "t7", Type: "yard_tally", X: 8, Y: 5, W: 4, H: 3, Z: 2, Surface: "card", Config: map[string]any{"show_brand": true}},
 			},
 		},
 	}

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ahze/perchframe/internal/store"
 )
 
 const (
@@ -154,30 +156,12 @@ func NewStore(dataDir string) (*Store, error) {
 			SpeciesArchetypes: make(map[string]string),
 		},
 	}
-	if raw, err := os.ReadFile(s.blurbPath); err == nil {
-		_ = json.Unmarshal(raw, &s.blurbs)
-	}
+	_, _ = store.ReadJSON(s.blurbPath, &s.blurbs, 0o644)
 	return s, nil
 }
 
 func writeAtomic(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, ".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	_ = os.Chmod(tmpName, 0o644)
-	return os.Rename(tmpName, path)
+	return store.WriteAtomic(path, data, 0o644)
 }
 
 // Slug normalizes a species name to a safe URL/file slug.
@@ -445,11 +429,18 @@ func (s *Store) GetBlurb(ctx context.Context, commonName, sciName string) string
 
 	blurb := s.fetchWikipediaBlurb(ctx, commonName, sciName)
 	if blurb == "" {
-		if ctx.Err() == nil {
-			s.mu.Lock()
-			s.blurbNeg[key] = time.Now().Add(5 * time.Minute)
-			s.mu.Unlock()
+		// Record 5m negative backoff even on WAN timeout so offline LANs never spawn blurb retry storms.
+		now := time.Now()
+		s.mu.Lock()
+		if len(s.blurbNeg) > 256 {
+			for k, exp := range s.blurbNeg {
+				if now.After(exp) {
+					delete(s.blurbNeg, k)
+				}
+			}
 		}
+		s.blurbNeg[key] = now.Add(5 * time.Minute)
+		s.mu.Unlock()
 		return ""
 	}
 
@@ -700,6 +691,13 @@ func (s *Store) ensurePaperIndex() {
 	}
 	diskPath := filepath.Join(s.paperDir, "catalog.json")
 	prevRaw, prevErr := os.ReadFile(diskPath)
+	// On cold boot, hydrate immediately from disk catalog.json if present before attempting WAN refresh.
+	s.paperMu.Lock()
+	alreadyHydrated := len(s.paperIndex) > 0
+	s.paperMu.Unlock()
+	if !alreadyHydrated && prevErr == nil && len(prevRaw) > 0 {
+		_ = json.Unmarshal(prevRaw, &idx)
+	}
 	paperBaseURL := "https://paperbirb.perchframe.org/"
 	fetched := false
 	if err := s.getJSON(bgCtx, paperBaseURL+"catalog.json", &idx); err != nil {

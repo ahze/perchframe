@@ -5,6 +5,24 @@ set -euo pipefail
 # (no Gradle wrapper or Play Services bloat).
 
 SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/opt/android-sdk-linux}}"
+TARGET_API=35
+if [ ! -f "${SDK_ROOT}/platforms/android-${TARGET_API}/android.jar" ]; then
+  SDKMANAGER=""
+  for cand in \
+    "$(command -v sdkmanager 2>/dev/null || true)" \
+    "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" \
+    "${SDK_ROOT}/cmdline-tools/bin/sdkmanager" \
+    "${SDK_ROOT}/tools/bin/sdkmanager"; do
+    if [ -n "${cand}" ] && [ -x "${cand}" ]; then
+      SDKMANAGER="${cand}"
+      break
+    fi
+  done
+  if [ -n "${SDKMANAGER}" ] && [ -w "${SDK_ROOT}" ]; then
+    echo "Installing Android SDK Platform ${TARGET_API} & Build-Tools 35.0.1..."
+    yes | "${SDKMANAGER}" "platforms;android-${TARGET_API}" "build-tools;35.0.1" >/dev/null || true
+  fi
+fi
 PLATFORM_JAR=$(ls -1 "${SDK_ROOT}"/platforms/android-*/android.jar | sort -V | tail -n1)
 BUILD_TOOLS=$(ls -1d "${SDK_ROOT}"/build-tools/* | sort -V | tail -n1)
 
@@ -22,10 +40,33 @@ if [ -d res ]; then
   RES_ARGS=("${OUT_DIR}/res.zip")
 fi
 
+MANIFEST_PATH="AndroidManifest.xml"
+APK_VER_NAME="0.1.0"
+APK_VER_CODE=100
+if [ -n "${VERSION:-}" ]; then
+  CLEAN_VER="${VERSION#v}"
+  CLEAN_VER="${CLEAN_VER#V}"
+  BASE_SEMVER="${CLEAN_VER%%-*}"
+  if [[ "${BASE_SEMVER}" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+    VER_CODE=$(( BASH_REMATCH[1] * 10000 + BASH_REMATCH[2] * 100 + BASH_REMATCH[3] ))
+    if [ "${VER_CODE}" -lt 2 ]; then
+      VER_CODE=2
+    fi
+    APK_VER_NAME="${CLEAN_VER}"
+    APK_VER_CODE="${VER_CODE}"
+    sed -E \
+      -e "s/android:versionCode=\"[^\"]*\"/android:versionCode=\"${VER_CODE}\"/" \
+      -e "s/android:versionName=\"[^\"]*\"/android:versionName=\"${CLEAN_VER}\"/" \
+      AndroidManifest.xml > "${OUT_DIR}/AndroidManifest.xml"
+    MANIFEST_PATH="${OUT_DIR}/AndroidManifest.xml"
+    echo "Stamping APK versionName=${CLEAN_VER} versionCode=${VER_CODE}"
+  fi
+fi
+
 "${BUILD_TOOLS}/aapt2" link \
   -o "${OUT_DIR}/unaligned.apk" \
   -I "${PLATFORM_JAR}" \
-  --manifest AndroidManifest.xml \
+  --manifest "${MANIFEST_PATH}" \
   --java "${OUT_DIR}/gen" \
   "${RES_ARGS[@]}"
 
@@ -62,4 +103,12 @@ fi
   --out "${OUT_DIR}/perchframe-kiosk.apk" \
   "${OUT_DIR}/aligned.apk"
 
-ls -lh "${OUT_DIR}/perchframe-kiosk.apk"
+cat <<EOF > "${OUT_DIR}/apk-meta.json"
+{
+  "apk_version": "${APK_VER_NAME}",
+  "apk_version_code": ${APK_VER_CODE},
+  "min_server": "0.1.0"
+}
+EOF
+
+ls -lh "${OUT_DIR}/perchframe-kiosk.apk" "${OUT_DIR}/apk-meta.json"

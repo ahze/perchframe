@@ -34,6 +34,7 @@ jobs:
         working-directory: android
         env:
           ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          VERSION: ${{ github.ref_name }}
         run: |
           if [ -z "${ANDROID_KEYSTORE_B64}" ]; then
             echo "ERROR: ANDROID_KEYSTORE_B64 secret is missing; refusing to sign release APK with a throwaway keystore." >&2
@@ -45,6 +46,7 @@ jobs:
           mkdir -p ../dist ../web/public/flash
           cp build/perchframe-kiosk.apk ../dist/perchframe-kiosk.apk
           cp build/perchframe-kiosk.apk ../web/public/flash/perchframe-kiosk.apk
+          cp build/apk-meta.json ../web/public/flash/apk-meta.json
 
       - name: Build Svelte UI
         working-directory: web

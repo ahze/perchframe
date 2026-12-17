@@ -98,11 +98,21 @@ export function computeReelReturns(
  */
 export function expandReelPlayback(
   enabledSlides: FrameSlide[],
-  layout?: Pick<FrameLayout, 'spotlight_slide_id' | 'spotlight_every'> | null
+  layout?: Pick<FrameLayout, 'spotlight_slide_id' | 'spotlight_every'> | null,
+  opts?: { speciesCount?: number; hideInteractive?: boolean }
 ): ReelPlaybackStep[] {
-  const returnsAfter = computeReelReturns(enabledSlides, layout);
+  let eligible = enabledSlides;
+  if (opts && typeof opts.speciesCount === 'number' && opts.speciesCount > 0) {
+    const byMin = eligible.filter((s) => !s.min_birds || opts.speciesCount! >= s.min_birds);
+    if (byMin.length > 0) eligible = byMin;
+  }
+  if (opts?.hideInteractive) {
+    const passiveOnly = eligible.filter((s) => s.kind !== 'journal' && s.kind !== 'species');
+    if (passiveOnly.length > 0) eligible = passiveOnly;
+  }
+  const returnsAfter = computeReelReturns(eligible, layout);
   if (returnsAfter.size === 0) {
-    return enabledSlides.map((slide, baseIndex) => ({
+    return eligible.map((slide, baseIndex) => ({
       slide,
       baseIndex,
       isRepeat: false,
@@ -110,8 +120,8 @@ export function expandReelPlayback(
     }));
   }
   const out: ReelPlaybackStep[] = [];
-  for (let i = 0; i < enabledSlides.length; i++) {
-    const slide = enabledSlides[i];
+  for (let i = 0; i < eligible.length; i++) {
+    const slide = eligible[i];
     out.push({
       slide,
       baseIndex: i,

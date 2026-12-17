@@ -5,10 +5,12 @@ import (
 	_ "embed"
 	"encoding/json"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
+
+	"github.com/ahze/perchframe/internal/store"
 )
 
 //go:embed species_facts.json
@@ -31,10 +33,12 @@ type SpeciesFacts struct {
 }
 
 var (
-	factsOnce   sync.Once
-	factsByName map[string]SpeciesFacts
-	factsBySci  map[string]SpeciesFacts
-	factsDiskMu sync.Mutex
+	factsOnce     sync.Once
+	factsByName   map[string]SpeciesFacts
+	factsBySci    map[string]SpeciesFacts
+	factsDiskMu   sync.Mutex
+	factsMemCache map[string]map[string]SpeciesFacts
+	factsNegCache = make(map[string]time.Time)
 )
 
 func loadEmbeddedFacts() {
@@ -83,11 +87,16 @@ func (s *Store) GetSpeciesFacts(ctx context.Context, commonName, sciName string)
 	}
 
 	diskPath := filepath.Join(filepath.Dir(s.photoDir), "facts.json")
+	now := time.Now()
 	factsDiskMu.Lock()
-	cached := loadFactsDisk(diskPath)
+	cached := getFactsMemLocked(diskPath)
 	if f, ok := cached[cacheKey]; ok {
 		factsDiskMu.Unlock()
 		return f
+	}
+	if negUntil, ok := factsNegCache[cacheKey]; ok && now.Before(negUntil) {
+		factsDiskMu.Unlock()
+		return SpeciesFacts{Name: commonName, Sci: sciName}
 	}
 	factsDiskMu.Unlock()
 
@@ -108,6 +117,16 @@ func (s *Store) GetSpeciesFacts(ctx context.Context, commonName, sciName string)
 	}
 	endpoint := "https://api.inaturalist.org/v1/taxa?q=" + url.QueryEscape(query) + "&per_page=1&is_active=true"
 	if err := s.getJSON(ctx, endpoint, &resp); err != nil || len(resp.Results) == 0 {
+		factsDiskMu.Lock()
+		if len(factsNegCache) > 256 {
+			for k, exp := range factsNegCache {
+				if now.After(exp) {
+					delete(factsNegCache, k)
+				}
+			}
+		}
+		factsNegCache[cacheKey] = now.Add(5 * time.Minute)
+		factsDiskMu.Unlock()
 		return SpeciesFacts{Name: commonName, Sci: sciName}
 	}
 	r := resp.Results[0]
@@ -133,8 +152,9 @@ func (s *Store) GetSpeciesFacts(ctx context.Context, commonName, sciName string)
 		Source:       "inaturalist",
 	}
 	factsDiskMu.Lock()
-	cached = loadFactsDisk(diskPath)
+	cached = getFactsMemLocked(diskPath)
 	cached[cacheKey] = out
+	delete(factsNegCache, cacheKey)
 	if raw, err := json.MarshalIndent(cached, "", "  "); err == nil {
 		_ = writeAtomic(diskPath, raw)
 	}
@@ -142,12 +162,16 @@ func (s *Store) GetSpeciesFacts(ctx context.Context, commonName, sciName string)
 	return out
 }
 
-func loadFactsDisk(path string) map[string]SpeciesFacts {
-	m := make(map[string]SpeciesFacts)
-	raw, err := os.ReadFile(path)
-	if err == nil {
-		_ = json.Unmarshal(raw, &m)
+func getFactsMemLocked(path string) map[string]SpeciesFacts {
+	if factsMemCache == nil {
+		factsMemCache = make(map[string]map[string]SpeciesFacts)
 	}
+	if m, ok := factsMemCache[path]; ok {
+		return m
+	}
+	m := make(map[string]SpeciesFacts)
+	_, _ = store.ReadJSON(path, &m, 0o644)
+	factsMemCache[path] = m
 	return m
 }
 

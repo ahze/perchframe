@@ -1,0 +1,28 @@
+{
+  "setup_completed": true,
+  "title": "Oak Ridge Backyard",
+  "birdnet_url": "http://192.168.1.10:8080",
+  "theme": "paper",
+  "media_style": "paperbirb",
+  "enabled_media": [
+    "paperbirb",
+    "illustrated",
+    "classic",
+    "photo"
+  ],
+  "default_media_mode": "priority",
+  "props_mode": "natural",
+  "rotate_sec": 40,
+  "night_mode": "sun",
+  "night_start": 21,
+  "night_end": 6,
+  "critter_mode": "badge",
+  "chime": true,
+  "alert_webhook_url": "https://ntfy.sh/oak-ridge-birds",
+  "alert_on_life_bird": true,
+  "alert_on_rare": true,
+  "ignored_species": [
+    "Engine",
+    "Siren"
+  ]
+}

@@ -46,6 +46,7 @@ type Slide struct {
 	Disabled    bool          `json:"disabled,omitempty"`
 	DurationSec int           `json:"duration_sec,omitempty"`
 	RepeatEvery int           `json:"repeat_every,omitempty"` // 0 = once per loop, 1 = after every slide, 2 = every 2 slides, etc.
+	MinBirds    int           `json:"min_birds,omitempty"`    // optional minimum species count required before playing slide
 	MediaStyle  string        `json:"media_style,omitempty"`  // "" (follow frame) | "paperbirb" | "classic" | "illustrated" | "photo" | "pack:<slug>"
 	FramedMat   bool          `json:"framed_mat"`
 	Overlay     OverlayConfig `json:"overlay"`
@@ -188,7 +189,12 @@ func (l *FrameLayout) EffectiveSlides() []Slide {
 // IsCustomSlide reports whether a slide renders a 12x8 widget grid (vs an interactive built-in view).
 func (sl Slide) IsCustomSlide() bool {
 	k := strings.ToLower(strings.TrimSpace(sl.Kind))
-	return k == "" || k == "custom"
+	switch k {
+	case "shadowbox", "journal", "species":
+		return false
+	default:
+		return true
+	}
 }
 
 // ExpandSlidesWithRepeats expands an active slide slice using per-slide RepeatEvery cadences
@@ -367,11 +373,18 @@ func NormalizeLayout(l *FrameLayout) *FrameLayout {
 			if strings.TrimSpace(sl.ID) == "" {
 				sl.ID = fmt.Sprintf("s%d", i+1)
 			}
-			switch strings.ToLower(strings.TrimSpace(sl.Kind)) {
-			case "shadowbox", "journal", "species":
-				sl.Kind = strings.ToLower(strings.TrimSpace(sl.Kind))
-			default:
+			k := strings.ToLower(strings.TrimSpace(sl.Kind))
+			if k == "" {
 				sl.Kind = "custom"
+			} else if validWidgetID.MatchString(k) {
+				sl.Kind = k
+			} else {
+				sl.Kind = "custom"
+			}
+			if sl.MinBirds < 0 {
+				sl.MinBirds = 0
+			} else if sl.MinBirds > 50 {
+				sl.MinBirds = 50
 			}
 			if strings.TrimSpace(sl.Name) == "" {
 				sl.Name = fmt.Sprintf("Slide %d", i+1)

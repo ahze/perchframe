@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import { fade } from 'svelte/transition';
+  import { handleBirdImgError } from '../lib/api';
   import type { MediaStyle, SpeciesSummary, StateResponse } from '../lib/types';
   import { photoUrlForStyle, resolveViewArtwork, skyPhase, thumbUrl } from '../lib/sky';
   import { loadPaperCatalog, speciesScale, type PaperCatalog, type PaperPropDef } from '../lib/paperbirb';
@@ -12,10 +13,25 @@
     frameTheme?: string;
     inReel?: boolean;
     dockHidden?: boolean;
+    paused?: boolean;
+    playingUrl?: string;
+    isPlaying?: boolean;
+    onPlay?: (url: string) => void;
     onOpenModal: (sp: SpeciesSummary) => void;
   }
 
-  let { state: data, styleOverride, frameTheme, inReel = false, dockHidden = false, onOpenModal }: Props = $props();
+  let {
+    state: data,
+    styleOverride,
+    frameTheme,
+    inReel = false,
+    dockHidden = false,
+    paused = false,
+    playingUrl = '',
+    isPlaying = false,
+    onPlay,
+    onOpenModal
+  }: Props = $props();
   let effectiveFrameTheme = $derived(frameTheme || data.frame?.theme || 'dark');
   let isLightPalette = $derived(
     effectiveFrameTheme === 'light' || effectiveFrameTheme === 'paper' || effectiveFrameTheme === 'sage'
@@ -37,15 +53,17 @@
   let isPaperTree = $derived(activeStyle === 'paperbirb');
   let treeViewW = $state(0);
   let treeViewH = $state(0);
+  let sectionEl = $state<HTMLElement | null>(null);
   let knotEl = $state<SVGGElement | null>(null);
   let squirrelHidden = $state(false);
   let squirrelPeekTimer: ReturnType<typeof setTimeout> | null = null;
   let acornState = $state<'ground' | 'held' | 'munching'>('ground');
-  let acornX = $state(0);
-  let acornY = $state(0);
+  let acornXPct = $state(50);
+  let acornYPct = $state(80);
   let acornNearKnot = $state(false);
   let acornPickedAt = 0;
   let acornRespawnTimer: ReturnType<typeof setTimeout> | null = null;
+  let activePerchBird = $state('');
   let tierCount = $derived(Math.max(2, Math.ceil(data.species.length / 4)));
   let baseTreeH = $derived(Math.max(800, 320 + tierCount * TIER_STEP + 140));
   let stageWidthPx = $derived.by(() => {
@@ -157,12 +175,22 @@
     });
     const sec = Math.max(12, data.frame.rotate_sec || 20);
     pageTimer = setInterval(() => {
-      if (!isPaperTree && totalPages > 1) {
+      if (!paused && !isPaperTree && totalPages > 1) {
         page = (page + 1) % totalPages;
       }
     }, sec * 1000);
+  });
 
-    // Smooth continuous top-to-bottom tree pan matched to frame rotate_sec (e.g. 20s)
+  // Only run requestAnimationFrame when the tall PaperBIRB oak tree actually needs vertical panning and isn't paused
+  $effect(() => {
+    const shouldAnimate = isPaperTree && tierCount > 2 && !paused;
+    if (!shouldAnimate || typeof window === 'undefined') {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      return;
+    }
     const PAUSE_MS = 2500;
     let phase: 'top' | 'down' | 'bottom' | 'up' = 'top';
     let phaseElapsed = 0;
@@ -171,7 +199,7 @@
     const tick = (now: number) => {
       const dt = Math.min(100, now - lastFrameTs);
       lastFrameTs = now;
-      if (isPaperTree && tierCount > 2 && treeScrollEl && Date.now() - lastTreeTouch >= 15000) {
+      if (treeScrollEl && Date.now() - lastTreeTouch >= 15000) {
         const maxScroll = treeScrollEl.scrollHeight - treeScrollEl.clientHeight;
         if (maxScroll > 20) {
           const panMs = Math.max(8, data.frame.rotate_sec || 20) * 1000;
@@ -208,6 +236,12 @@
       rafId = requestAnimationFrame(tick);
     };
     rafId = requestAnimationFrame(tick);
+    return () => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    };
   });
 
   onDestroy(() => {
@@ -217,10 +251,25 @@
     if (acornRespawnTimer) clearTimeout(acornRespawnTimer);
   });
 
+  function updateAcornPos(clientX: number, clientY: number) {
+    if (!sectionEl) return;
+    const sr = sectionEl.getBoundingClientRect();
+    if (sr.width <= 0 || sr.height <= 0) return;
+    acornXPct = Math.max(0, Math.min(100, ((clientX - sr.left) / sr.width) * 100));
+    acornYPct = Math.max(0, Math.min(100, ((clientY - sr.top) / sr.height) * 100));
+  }
+
   function distToKnot(clientX: number, clientY: number): { dist: number; radius: number } | null {
     if (!knotEl) return null;
     const r = knotEl.getBoundingClientRect();
     if (r.width === 0 && r.height === 0) return null;
+    const zoomScale =
+      sectionEl && sectionEl.offsetWidth > 0
+        ? sectionEl.getBoundingClientRect().width / sectionEl.offsetWidth
+        : 1;
+    // Normalize if engine returns unzoomed rect under CSS zoom while clientX/Y are viewport px
+    const scale = zoomScale > 0.1 && Math.abs(zoomScale - 1) > 0.02 ? 1 : 1;
+    void scale;
     const cx = r.left + r.width / 2;
     const cy = r.top + r.height / 2;
     return {
@@ -253,8 +302,7 @@
     if (acornState !== 'ground') return;
     e.stopPropagation();
     acornState = 'held';
-    acornX = e.clientX;
-    acornY = e.clientY;
+    updateAcornPos(e.clientX, e.clientY);
     acornPickedAt = Date.now();
     squirrelHidden = false;
     if (squirrelPeekTimer) {
@@ -267,8 +315,7 @@
 
   function handleTreePointerMove(e: PointerEvent) {
     if (acornState === 'held') {
-      acornX = e.clientX;
-      acornY = e.clientY;
+      updateAcornPos(e.clientX, e.clientY);
       const d = distToKnot(e.clientX, e.clientY);
       acornNearKnot = Boolean(d && d.dist <= d.radius * 1.35);
       return;
@@ -324,11 +371,29 @@
   function paperUrl(sp: SpeciesSummary): string {
     return photoUrlForStyle(sp.photo_url, 'paperbirb');
   }
+
+  function handlePerchTap(sp: SpeciesSummary) {
+    if (sp.audio_url && data.frame.has_audio !== false && onPlay) {
+      activePerchBird = sp.common_name;
+      onPlay(sp.audio_url);
+      return;
+    }
+    onOpenModal(sp);
+  }
 </script>
 
-<svelte:window onkeydown={handleWindowKeyDown} />
+<svelte:window
+  onkeydown={handleWindowKeyDown}
+  onpointermove={handleTreePointerMove}
+  onpointerup={handleTreePointerUp}
+/>
 
-<section class={`shadowbox sky-${sky} mode-${activeStyle}`} class:light-palette={isLightPalette}>
+<section
+  bind:this={sectionEl}
+  class={`shadowbox sky-${sky} mode-${activeStyle}`}
+  class:light-palette={isLightPalette}
+  class:dock-hidden={dockHidden}
+>
   <header class="sb-top" class:tree-pinned={isPaperTree}>
     <div>
       <h1>{data.title}</h1>
@@ -369,12 +434,11 @@
     <div
       class="tree-scroll"
       class:single-screen={isPaperTree && tierCount <= 2}
+      class:holding-acorn={acornState === 'held'}
       role="region"
       aria-label="Scrollable bird tree"
       bind:this={treeScrollEl}
       onpointerdown={markTreeTouch}
-      onpointermove={handleTreePointerMove}
-      onpointerup={handleTreePointerUp}
       onpointerleave={handleTreePointerLeave}
       onwheel={markTreeTouch}
       ontouchstart={markTreeTouch}
@@ -559,16 +623,16 @@
           <button
             type="button"
             class="acorn-btn"
-            aria-label="Pick up acorn"
-            title="Pick up acorn"
+            aria-label="Pick up acorn and drag to the squirrel"
+            title="Pick up acorn — drag to the squirrel!"
             onpointerdown={pickUpAcorn}
           >
-            <svg viewBox="0 0 36 42" width="32" height="37" aria-hidden="true">
-              <ellipse cx="18" cy="37" rx="10" ry="3.2" fill="rgba(0,0,0,0.28)" />
-              <path d="M 18 5 C 18 2 21 1 23 2" stroke="#5a381d" stroke-width="2.6" stroke-linecap="round" fill="none" />
-              <ellipse cx="18" cy="24" rx="9.5" ry="11.5" fill="#c68642" />
-              <path d="M 14 19 Q 12 25 14 31" stroke="#dfaa67" stroke-width="2" stroke-linecap="round" fill="none" opacity="0.65" />
-              <path d="M 6.5 16 C 6.5 8 29.5 8 29.5 16 C 24 19 12 19 6.5 16 Z" fill="#6b4423" />
+            <svg viewBox="0 0 36 42" width="34" height="40" aria-hidden="true">
+              <ellipse cx="18" cy="38" rx="11" ry="3.2" fill="rgba(0,0,0,0.32)" />
+              <path d="M 18 5 C 18 2 21 1 23 2" stroke="#7a4e2a" stroke-width="2.6" stroke-linecap="round" fill="none" />
+              <ellipse cx="18" cy="24" rx="9.8" ry="11.6" fill="#d4934a" stroke="#f7e2bc" stroke-width="0.8" />
+              <path d="M 14 19 Q 12 25 14 31" stroke="#eec07f" stroke-width="2.1" stroke-linecap="round" fill="none" opacity="0.8" />
+              <path d="M 6.5 16 C 6.5 8 29.5 8 29.5 16 C 24 19 12 19 6.5 16 Z" fill="#7a4d28" stroke="#c89662" stroke-width="0.7" />
               <path d="M 8 15 Q 18 18 28 15" stroke="#4f3118" stroke-width="1.4" fill="none" />
             </svg>
           </button>
@@ -581,33 +645,52 @@
               {@const leftPct = ((slot.cx - slot.sizePx / 2) / STAGE_W) * 100}
               {@const topPct = ((slot.branchY - slot.sizePx * FEET_RATIO) / treeH) * 100}
               {@const widthPct = (slot.sizePx / STAGE_W) * 100}
-              <button
-                class="perched"
+              {@const singing = Boolean(sp.audio_url && playingUrl === sp.audio_url && isPlaying)}
+              <div
+                class="perched-wrap"
+                class:singing={singing}
                 style:left={`${leftPct.toFixed(2)}%`}
                 style:top={`${topPct.toFixed(2)}%`}
                 style:width={`${widthPct.toFixed(2)}%`}
-                onclick={() => onOpenModal(sp)}
-                title={`${sp.common_name} (${sp.count}×)`}
               >
-                <div
-                  class="perched-bird"
-                  style:transform={`scale(${speciesScale(catalog, sp.common_name)})`}
+                <button
+                  type="button"
+                  class="perched"
+                  onclick={() => handlePerchTap(sp)}
+                  title={`${sp.common_name} (${sp.count}×)`}
                 >
-                  <PaperBird
-                    src={paperUrl(sp)}
-                    alt={sp.common_name}
-                    speciesName={sp.common_name}
-                    propsMode={data.frame.props_mode}
-                    weather={data.weather}
-                    localHour={data.local_hour}
-                    compact={true}
-                    showBackBranch={false}
-                    medallionFallback={true}
-                    flip={slot.flip}
-                  />
-                </div>
-                <span class="pill">{sp.common_name} · {sp.count}×</span>
-              </button>
+                  <div
+                    class="perched-bird"
+                    style:transform={`scale(${speciesScale(catalog, sp.common_name)})`}
+                  >
+                    <PaperBird
+                      src={paperUrl(sp)}
+                      alt={sp.common_name}
+                      speciesName={sp.common_name}
+                      propsMode={data.frame.props_mode}
+                      weather={data.weather}
+                      localHour={data.local_hour}
+                      compact={true}
+                      showBackBranch={false}
+                      medallionFallback={true}
+                      flip={slot.flip}
+                    />
+                  </div>
+                  <span class="pill">{singing ? '♪ ' : ''}{sp.common_name} · {sp.count}×</span>
+                </button>
+                {#if activePerchBird === sp.common_name || singing}
+                  <button
+                    type="button"
+                    class="perch-details-btn"
+                    onclick={(e) => {
+                      e.stopPropagation();
+                      onOpenModal(sp);
+                    }}
+                  >
+                    Details →
+                  </button>
+                {/if}
+              </div>
             {/if}
           {:else}
             <div class="sb-empty">
@@ -621,7 +704,12 @@
   {:else}
     <!-- CLASSIC CUTS (Specimen Collage) / INKY PLATES (Print Wall) / HD PHOTOS (Photo Wall) -->
     {#key `${activeStyle}-${safePage}`}
-      <div class={`wall-grid wall-${activeStyle}`} transition:fade={{ duration: 320 }}>
+      <div
+        class={`wall-grid wall-${activeStyle}`}
+        class:few-1={birds.length === 1}
+        class:few-2={birds.length === 2}
+        transition:fade={{ duration: 320 }}
+      >
         {#each birds as sp (sp.common_name)}
           <button class="wall-item" onclick={() => onOpenModal(sp)}>
             <div class="wall-art">
@@ -631,6 +719,7 @@
                   : thumbUrl(photoUrlForStyle(sp.photo_url, activeStyle, resolvedArt.packs), 480)}
                 alt={sp.common_name}
                 loading="lazy"
+                onerror={handleBirdImgError}
               />
             </div>
             <div class="wall-caption">
@@ -650,8 +739,8 @@
   {#if acornState === 'held'}
     <div
       class="acorn-cursor"
-      style:left={`${acornX}px`}
-      style:top={`${acornY}px`}
+      style:left={`${acornXPct}%`}
+      style:top={`${acornYPct}%`}
       aria-hidden="true"
     >
       <svg viewBox="0 0 36 42" width="34" height="40">
@@ -712,6 +801,11 @@
 
   .tree-scroll.single-screen {
     overflow: hidden;
+  }
+
+  .tree-scroll.holding-acorn {
+    touch-action: none;
+    user-select: none;
   }
 
   .tree-scroll::-webkit-scrollbar {
@@ -915,21 +1009,23 @@
 
   .acorn-btn {
     position: absolute;
-    left: 42.5%;
-    bottom: 2.2%;
-    z-index: 5;
+    left: 15.2%;
+    bottom: 12px;
+    z-index: 6;
     background: none;
     border: none;
     padding: 6px;
     cursor: grab;
-    filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.32));
+    touch-action: none;
+    transform: rotate(14deg);
+    filter: drop-shadow(0 4px 7px rgba(0, 0, 0, 0.36));
     transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
   }
   .acorn-btn:hover {
-    transform: translateY(-3px) rotate(-10deg) scale(1.12);
+    transform: translateY(-3px) rotate(4deg) scale(1.14);
   }
   .acorn-cursor {
-    position: fixed;
+    position: absolute;
     z-index: 80;
     pointer-events: none;
     transform: translate(-50%, -50%) rotate(-14deg) scale(1.12);
@@ -1078,8 +1174,21 @@
     z-index: 5;
   }
 
-  .perched {
+  .perched-wrap {
     position: absolute;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .perched-wrap:hover,
+  .perched-wrap.singing {
+    z-index: 10;
+  }
+
+  .perched {
+    width: 100%;
     border: none;
     background: transparent;
     padding: 0;
@@ -1092,7 +1201,23 @@
 
   .perched:hover {
     transform: translateY(-4px) scale(1.03);
-    z-index: 10;
+  }
+
+  .perched-wrap.singing .pill {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 32%, transparent);
+  }
+
+  .perch-details-btn {
+    padding: 2px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--accent);
+    background: color-mix(in srgb, var(--surface) 92%, transparent);
+    color: var(--accent);
+    font-size: clamp(9px, 0.95cqw, 11.5px);
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
   }
 
   .perched-bird {
@@ -1141,6 +1266,16 @@
 
   .wall-photo {
     grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .wall-grid.few-1 {
+    grid-template-columns: minmax(0, 420px);
+    justify-content: center;
+  }
+
+  .wall-grid.few-2 {
+    grid-template-columns: repeat(2, minmax(0, 380px));
+    justify-content: center;
   }
 
   .wall-item {
@@ -1251,7 +1386,7 @@
   }
 
   @media (max-width: 600px) {
-    .shadowbox {
+    .shadowbox:not(.mode-paperbirb) {
       display: flex;
       flex-direction: column;
       align-items: stretch;
@@ -1259,7 +1394,7 @@
       overflow-y: auto;
     }
 
-    .sb-top {
+    .sb-top:not(.tree-pinned) {
       position: relative;
       top: auto;
       left: auto;
@@ -1272,28 +1407,12 @@
       flex-shrink: 0;
     }
 
-    .tree-scroll {
-      position: relative;
-      inset: auto;
-      width: 100%;
-      overflow: visible;
-      flex: 1;
+    .sb-top.tree-pinned {
+      padding: 14px 16px 18px;
+      flex-direction: column;
+      gap: 4px;
     }
 
-    .tree-stage {
-      width: 100% !important;
-      height: auto !important;
-      aspect-ratio: auto !important;
-    }
-
-    .tree-svg,
-    .sb-scenery,
-    .acorn-btn,
-    .acorn-cursor {
-      display: none !important;
-    }
-
-    .perches,
     .wall-grid {
       position: relative;
       inset: auto;
@@ -1306,22 +1425,8 @@
       padding: 8px 14px 86px;
     }
 
-    .perched {
-      position: static;
-      width: 100% !important;
-      left: auto !important;
-      top: auto !important;
-      box-sizing: border-box;
-      background: var(--glass);
-      border: 1px solid var(--glass-border);
-      border-radius: 18px;
-      padding: 10px 8px;
-    }
-
     .pill {
-      margin-top: 6px;
-      font-size: 12px;
-      max-width: 100%;
+      font-size: clamp(9.5px, 2.4vw, 12px);
     }
   }
 </style>

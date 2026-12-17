@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
-  import { fetchState, playGentleChime, reportFrameNow, saveFrame, saveSettings } from './lib/api';
+  import { fetchState, handleBirdImgError, playGentleChime, reportFrameNow, saveFrame, saveSettings } from './lib/api';
   import type {
     Detection,
     FrameProfile,
@@ -32,13 +32,21 @@
 
   const VALID_THEMES: ThemeMode[] = ['light', 'paper', 'sage', 'dark', 'slate', 'dusk'];
 
+  const ROUTE_BASE = (() => {
+    if (typeof window === 'undefined') return '';
+    const m = window.location.pathname.match(/^(.*\/demo)(?:\/|$)/);
+    return m ? m[1] : '';
+  })();
+
   function parseRoute() {
     const u = new URL(window.location.href);
     const frameId = (u.searchParams.get('frame') || 'default').trim().toLowerCase() || 'default';
     const r = u.searchParams.get('range');
     const range: RangeMode = r === '7d' || r === 'all' ? r : 'today';
-    const segs = u.pathname.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
-    const artworkPage = segs[0] === 'artwork';
+    const relPath = ROUTE_BASE && u.pathname.startsWith(ROUTE_BASE) ? u.pathname.slice(ROUTE_BASE.length) : u.pathname;
+    const segs = relPath.replace(/^\/+|\/+$/g, '').split('/').filter(Boolean);
+    const qView = (u.searchParams.get('view') || '').trim().toLowerCase();
+    const artworkPage = segs[0] === 'artwork' || qView === 'artwork';
     const rawTheme = (u.searchParams.get('theme') || '').trim().toLowerCase();
     const artworkTheme: ThemeMode | null = VALID_THEMES.includes(rawTheme as ThemeMode)
       ? (rawTheme as ThemeMode)
@@ -51,6 +59,8 @@
     let yardStudioSlide = Math.max(0, Number(u.searchParams.get('slide')) || 0);
     if (segs[0] === 'gallery' || segs[0] === 'shadowbox' || segs[0] === 'journal' || segs[0] === 'species' || segs[0] === 'yard') {
       view = segs[0];
+    } else if (qView === 'gallery' || qView === 'shadowbox' || qView === 'journal' || qView === 'species' || qView === 'yard') {
+      view = qView;
     }
     if (segs[0] === 'species' && segs[1]) {
       birdSlug = segs[1];
@@ -202,20 +212,23 @@
   function syncURL(push = false) {
     if (artworkPage) {
       const params = new URLSearchParams();
+      if (ROUTE_BASE) params.set('view', 'artwork');
       if (artworkThemeExplicit) params.set('theme', artworkTheme);
       const qs = params.toString();
-      const nextUrl = qs ? `/artwork?${qs}` : '/artwork';
+      const baseArtPath = ROUTE_BASE ? `${ROUTE_BASE}/` : '/artwork';
+      const nextUrl = qs ? `${baseArtPath}?${qs}` : baseArtPath;
       if (window.location.pathname + window.location.search !== nextUrl) {
         window.history.replaceState(null, '', nextUrl);
       }
       return;
     }
     const params = new URLSearchParams();
+    if (ROUTE_BASE) params.set('view', view);
     if (frameId && frameId !== 'default') params.set('frame', frameId);
     if (isPreview) params.set('preview', '1');
     if (view === 'species' && range !== 'today') params.set('range', range);
-    let path = `/${view}`;
-    if (view === 'yard') {
+    let path = ROUTE_BASE ? `${ROUTE_BASE}/` : `/${view}`;
+    if (!ROUTE_BASE && view === 'yard') {
       if (yardTab === 'frames') {
         if (yardEditFrame && yardStudioOpen) {
           path = `/yard/frames/${encodeURIComponent(yardEditFrame)}/studio`;
@@ -371,11 +384,13 @@
   interface NativeBridge {
     getDeviceId?: () => string;
     getDeviceName?: () => string;
+    getInfo?: () => string;
     setBrightness?: (level: number) => void;
     setVolume?: (percent: number) => void;
     screenOff?: () => void;
     screenOn?: () => void;
     reload?: () => void;
+    checkForUpdate?: () => void;
   }
 
   function nativeBridge(): NativeBridge | null {
@@ -422,8 +437,8 @@
       nb.setBrightness?.(1);
       nb.screenOff?.();
     } else {
+      // MainActivity.screenOn() restores the user's saved daytime brightness automatically.
       nb.screenOn?.();
-      nb.setBrightness?.(200);
     }
   });
 
@@ -481,6 +496,9 @@
       ensureSlideTimer(false);
       syncURL();
     } catch (e) {
+      if (e instanceof DOMException && e.name === 'AbortError') {
+        return;
+      }
       if (seq === loadSeq) {
         loadError = e instanceof Error ? e.message : 'Unable to reach PerchFrame';
         if (data) {
@@ -492,6 +510,7 @@
 
   let knownUIVersion = '';
   let reloadPending = false;
+  let serverUpdatedInYard = $state(false);
 
   async function safeReload() {
     if (reloadPending || isPreview) return;
@@ -524,7 +543,19 @@
     if (isPreview) return;
     if (sse) sse.close();
     const nb = nativeBridge();
-    const nativeParam = nb && !isPreview ? `&native=1&name=${encodeURIComponent(nb.getDeviceName?.() || '')}` : '';
+    let apkVer = '';
+    if (nb?.getInfo) {
+      try {
+        const info = JSON.parse(nb.getInfo());
+        if (typeof info?.version === 'string') apkVer = info.version;
+      } catch {
+        // Ignore
+      }
+    }
+    const nativeParam =
+      nb && !isPreview
+        ? `&native=1&name=${encodeURIComponent(nb.getDeviceName?.() || '')}${apkVer ? `&apk=${encodeURIComponent(apkVer)}` : ''}`
+        : '';
     const previewParam = isPreview ? '&preview=1' : '';
     const es = new EventSource(`/api/events?frame=${encodeURIComponent(frameId)}${nativeParam}${previewParam}`);
     sse = es;
@@ -545,7 +576,9 @@
           if (celebrateTimer) clearTimeout(celebrateTimer);
           celebrateTimer = setTimeout(() => (celebrateBird = ''), 5500);
         }
-        if (!isPreview && !nightActive && activeFrame?.has_audio !== false && activeFrame?.chime) playGentleChime();
+        if (!isPreview && !nightActive && activeFrame?.has_audio !== false && activeFrame?.chime && det.should_chime !== false) {
+          playGentleChime();
+        }
         const vm = activeFrame?.view_mode ?? (activeFrame?.auto_cycle_views ? 'cycle' : 'single');
         const cv = activeFrame?.cycle_views?.length ? activeFrame.cycle_views : ['gallery', 'shadowbox'];
         if (vm !== 'single' && view !== 'yard' && view !== 'gallery' && cv.includes('gallery') && !modalSpeciesName && !setupOpen && !nightActive) {
@@ -570,7 +603,9 @@
           badgeToast = { title: b.title, detail: b.detail, tier: b.tier };
           if (badgeToastTimer) clearTimeout(badgeToastTimer);
           badgeToastTimer = setTimeout(() => (badgeToast = null), 9000);
-          if (!isPreview && !nightActive && activeFrame?.has_audio !== false && activeFrame?.chime) playGentleChime();
+          if (!isPreview && !nightActive && activeFrame?.has_audio !== false && activeFrame?.chime) {
+            playGentleChime();
+          }
         }
       } catch {
         // Ignore
@@ -624,9 +659,13 @@
         if (!info.ui || isPreview) return;
         if (!knownUIVersion) {
           knownUIVersion = info.ui;
-        } else if (info.ui !== knownUIVersion && view !== 'yard') {
+        } else if (info.ui !== knownUIVersion) {
           knownUIVersion = info.ui;
-          void safeReload();
+          if (view === 'yard') {
+            serverUpdatedInYard = true;
+          } else {
+            void safeReload();
+          }
         }
       } catch {
         // Ignore
@@ -648,6 +687,10 @@
           nb?.screenOff?.();
           return;
         }
+        if (cmd.action === 'update_app') {
+          nb?.checkForUpdate?.();
+          return;
+        }
         // Keep the Yard control panel open when driving another display of the same frame profile
         if (view === 'yard') return;
         if (cmd.action === 'reload') {
@@ -659,7 +702,6 @@
         } else if (cmd.action === 'wake') {
           wakeFromNightPeek();
           nb?.screenOn?.();
-          nb?.setBrightness?.(200);
         } else if (cmd.action === 'show_bird' && cmd.bird) {
           wakeFromNightPeek();
           userPickedView = true;
@@ -821,7 +863,10 @@
         void load(range);
       };
       pollTimer = setInterval(() => {
-        if (!document.hidden || nativeBridge() !== null) {
+        const nb = nativeBridge();
+        // Skip redundant JS timer poll when Android's 30s nightHeartbeatRunnable is already driving wake polls.
+        if (nb !== null && nightActive) return;
+        if (!document.hidden || nb !== null) {
           ensureSSEConnected();
           void load(range);
         }
@@ -956,7 +1001,7 @@
   {#if arrival}
     <div class="arrival" role="status" aria-live="polite">
       <button type="button" class="arrival-main" onclick={openArrival}>
-        <img src={arrival.photo_url} alt={arrival.common_name} />
+        <img src={arrival.photo_url} alt={arrival.common_name} onerror={handleBirdImgError} />
         <div class="arrival-text">
           <div class="kicker">
             {arrival.is_life_bird ? '★ NEW LIFE BIRD' : 'JUST HEARD'} · {arrival.source}
@@ -1046,6 +1091,10 @@
     {:else if view === 'shadowbox'}
       <ShadowboxView
         state={data}
+        paused={Boolean(modalSpecies || setupOpen || nightActive)}
+        onPlay={handlePlay}
+        {playingUrl}
+        {isPlaying}
         onOpenModal={openModal}
       />
     {:else if view === 'journal'}
@@ -1072,6 +1121,11 @@
         studioOpen={yardStudioOpen}
         studioSlideIdx={yardStudioSlide}
         {yardTheme}
+        serverUpdated={serverUpdatedInYard}
+        onSafeReload={() => {
+          serverUpdatedInYard = false;
+          void safeReload();
+        }}
         onYardThemeChange={(id) => {
           yardTheme = id;
           saveYardTheme(id);

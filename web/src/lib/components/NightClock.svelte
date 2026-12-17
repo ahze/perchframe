@@ -9,6 +9,26 @@
 
   let { active, clockText, dateText, lastBird, onWake }: Props = $props();
 
+  // Gentle 5-minute pixel shift (±10px X, ±8px Y) to prevent 24/7/365 panel retention/burn-in.
+  let shiftBucket = $state(Math.floor(Date.now() / 300000));
+  $effect(() => {
+    if (!active) return;
+    shiftBucket = Math.floor(Date.now() / 300000);
+    const iv = setInterval(() => {
+      shiftBucket = Math.floor(Date.now() / 300000);
+    }, 60000);
+    return () => clearInterval(iv);
+  });
+  const shiftOffsets: [number, number][] = [
+    [0, 0],
+    [8, -5],
+    [-7, 6],
+    [10, 5],
+    [-9, -6],
+    [4, 8]
+  ];
+  let curShift = $derived(shiftOffsets[shiftBucket % shiftOffsets.length]);
+
   const stars = [
     { x: 12, y: 16, r: 1.2, d: 0 },
     { x: 24, y: 28, r: 0.9, d: 1.4 },
@@ -31,11 +51,13 @@
         <circle cx={st.x} cy={st.y} r={st.r * 0.25} style={`animation-delay:${st.d}s`} />
       {/each}
     </svg>
-    <div class="crescent" aria-hidden="true">☾</div>
-    <div class="clock">{clockText}</div>
-    <div class="date">{dateText}</div>
-    <div class="note">
-      Sleep well · {lastBird ? `Last visitor: ${lastBird}` : 'Listening for the dawn chorus'} · Tap anywhere to wake
+    <div class="night-inner" style:transform={`translate(${curShift[0]}px, ${curShift[1]}px)`}>
+      <div class="crescent" aria-hidden="true">☾</div>
+      <div class="clock">{clockText}</div>
+      <div class="date">{dateText}</div>
+      <div class="note">
+        Sleep well · {lastBird ? `Last visitor: ${lastBird}` : 'Listening for the dawn chorus'} · Tap anywhere to wake
+      </div>
     </div>
   </button>
 {/if}
@@ -75,6 +97,14 @@
     to {
       opacity: 0.85;
     }
+  }
+
+  .night-inner {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    transition: transform 1.6s ease;
   }
 
   .crescent {

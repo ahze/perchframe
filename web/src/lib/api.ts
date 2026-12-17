@@ -1,11 +1,34 @@
 import type { FrameLayout, FrameNow, FrameProfile, RangeMode, SpeciesFacts, StateResponse, UISettings } from './types';
 
 const factsCache = new Map<string, SpeciesFacts>();
+const MAX_FACTS_CACHE = 256;
+
+export const FALLBACK_BIRD_SVG =
+  "data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 180' fill='none'%3E%3Ccircle cx='120' cy='90' r='64' fill='%2352c788' fill-opacity='0.08'/%3E%3Cpath d='M162 72c-7 0-12 4-15 8-9-6-23-7-36 1-14 9-25 25-39 33l16 3c-5 5-12 10-20 13 18 2 35-2 48-11 4 8 3 16 1 21h14c0-7 2-15 6-22 14-7 24-20 25-34l12-5-10-4c-1-2-1-3-2-3z' fill='%23789688' fill-opacity='0.52'/%3E%3Ccircle cx='155' cy='79' r='2.3' fill='%23e5ece8' fill-opacity='0.8'/%3E%3C/svg%3E";
+
+export function handleBirdImgError(e: Event): void {
+  const img = e.currentTarget as HTMLImageElement | null;
+  if (!img || img.dataset.fallbackApplied === '1') return;
+  img.dataset.fallbackApplied = '1';
+  img.src = FALLBACK_BIRD_SVG;
+}
+
+export function formatTemp(tempF: number, unit?: string, tempC?: number): string {
+  if ((unit || '').trim().toUpperCase() === 'C') {
+    const c = typeof tempC === 'number' ? tempC : Math.round(((tempF - 32) * 5) / 9);
+    return `${c}°C`;
+  }
+  return `${Math.round(tempF)}°F`;
+}
 
 export async function fetchSpeciesFacts(name: string, sci = ''): Promise<SpeciesFacts> {
   const key = `${name.toLowerCase().trim()}|${sci.toLowerCase().trim()}`;
   const hit = factsCache.get(key);
-  if (hit) return hit;
+  if (hit) {
+    factsCache.delete(key);
+    factsCache.set(key, hit);
+    return hit;
+  }
   const q = new URLSearchParams();
   if (name) q.set('name', name);
   if (sci) q.set('sci', sci);
@@ -14,17 +37,39 @@ export async function fetchSpeciesFacts(name: string, sci = ''): Promise<Species
     return { name, sci };
   }
   const data: SpeciesFacts = await res.json();
+  if (factsCache.size >= MAX_FACTS_CACHE) {
+    const oldest = factsCache.keys().next().value;
+    if (oldest !== undefined) factsCache.delete(oldest);
+  }
   factsCache.set(key, data);
   return data;
 }
 
+let activeStateAbort: AbortController | null = null;
+
 export async function fetchState(range: RangeMode, frameId = 'default'): Promise<StateResponse> {
-  const q = new URLSearchParams({ range, frame: frameId });
-  const res = await fetch(`/api/state?${q.toString()}`, { cache: 'no-store' });
-  if (!res.ok) {
-    throw new Error(`state failed: ${res.status}`);
+  if (activeStateAbort) {
+    activeStateAbort.abort();
   }
-  return res.json();
+  const ctrl = new AbortController();
+  activeStateAbort = ctrl;
+  const timer = setTimeout(() => ctrl.abort(), 10000);
+  try {
+    const q = new URLSearchParams({ range, frame: frameId });
+    const res = await fetch(`/api/state?${q.toString()}`, {
+      cache: 'no-store',
+      signal: ctrl.signal
+    });
+    if (!res.ok) {
+      throw new Error(`state failed: ${res.status}`);
+    }
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+    if (activeStateAbort === ctrl) {
+      activeStateAbort = null;
+    }
+  }
 }
 
 export async function saveFrame(fp: FrameProfile, createOnly = false): Promise<FrameProfile> {
@@ -50,7 +95,7 @@ export async function deleteFrame(id: string): Promise<void> {
 
 export async function sendFrameCommand(
   id: string,
-  action: 'view' | 'reload' | 'night' | 'wake' | 'show_bird',
+  action: 'view' | 'reload' | 'night' | 'wake' | 'show_bird' | 'update_app',
   view?: string,
   bird?: string
 ): Promise<void> {
@@ -86,7 +131,21 @@ export async function saveSettings(next: UISettings): Promise<UISettings> {
     body: JSON.stringify(next)
   });
   if (!res.ok) {
-    throw new Error(`save settings failed: ${res.status}`);
+    const err = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+    throw new Error(err.error || `save settings failed: ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function restoreYardBackup(bundle: unknown): Promise<{ ok: boolean; restored_frames?: number }> {
+  const res = await fetch('/api/restore', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(bundle)
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+    throw new Error(err.error || `restore failed: ${res.status}`);
   }
   return res.json();
 }

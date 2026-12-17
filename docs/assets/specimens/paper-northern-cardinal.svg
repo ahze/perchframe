@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <filter id="drop-northern-cardinal" x="-15%" y="-15%" width="135%" height="135%">
+      <feDropShadow dx="4" dy="6" stdDeviation="5" flood-color="#000000" flood-opacity="0.34"/>
+    </filter>
+    <filter id="lift-northern-cardinal" x="-15%" y="-15%" width="135%" height="135%">
+      <feDropShadow dx="2" dy="3" stdDeviation="3" flood-color="#000000" flood-opacity="0.26"/>
+    </filter>
+    <clipPath id="bodyclip-northern-cardinal">
+      <path d="M 263.8 126.9 C 275.6 152.1 287.7 173.4 295.5 194.3 C 339.1 221.5 367.7 264.6 364.1 318.3 C 363.0 367.8 318.1 393.3 265.7 390.6 C 212.0 386.4 192.4 346.3 194.2 295.8 C 196.3 255.4 204.4 220.1 215.2 193.5 C 224.5 165.1 244.2 145.4 261.4 125.3 Z"/>
+    </clipPath>
+  </defs>
+  <g stroke="#24201E" stroke-width="10" stroke-linecap="round"><line x1="258" y1="364" x2="246" y2="416"/><line x1="292" y1="362" x2="284" y2="416"/></g>
+  <path d="M 328.4 329.3 L 426.9 403.4 L 405.8 427.2 L 307.3 357.9 Z" fill="#C63127" filter="url(#drop-northern-cardinal)"/>
+  <path d="M 263.8 126.9 C 275.6 152.1 287.7 173.4 295.5 194.3 C 339.1 221.5 367.7 264.6 364.1 318.3 C 363.0 367.8 318.1 393.3 265.7 390.6 C 212.0 386.4 192.4 346.3 194.2 295.8 C 196.3 255.4 204.4 220.1 215.2 193.5 C 224.5 165.1 244.2 145.4 261.4 125.3 Z" fill="#E03C31" filter="url(#drop-northern-cardinal)"/>
+  <g clip-path="url(#bodyclip-northern-cardinal)"><ellipse cx="212" cy="246" rx="34" ry="34" fill="#1D1A18" filter="url(#lift-northern-cardinal)"/></g>
+  <path d="M 276.0 242.5 C 324.9 237.0 376.1 273.1 393.2 332.1 C 398.9 353.1 389.3 364.7 367.2 369.9 C 317.0 370.7 265.9 344.4 252.9 305.7 C 244.1 273.1 255.7 245.5 278.0 243.0 Z" fill="#B82920" filter="url(#lift-northern-cardinal)"/>
+  <g filter="url(#lift-northern-cardinal)"><polygon points="204.0,219.3 158.6,240.7 203.5,259.4" fill="#F29E0B"/><polygon points="204.6,220.0 158.7,240.7 203.5,240.9" fill="#FDE047" opacity="0.55"/></g>
+  <circle cx="228" cy="232" r="7.5" fill="#141414"/><circle cx="225.5" cy="229.5" r="2.6" fill="#FAF7F0"/>
+</svg>

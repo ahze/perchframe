@@ -9,12 +9,13 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ahze/perchframe/internal/store"
 )
 
 const (
@@ -27,15 +28,19 @@ const (
 var (
 	ErrRateLimited = errors.New("too many failed attempts, try again in 2 minutes")
 	ErrInvalidPIN  = errors.New("incorrect passcode")
+	ErrCorruptAuth = errors.New("passcode file (auth.json) is damaged; set PERCHFRAME_ADMIN_PIN or remove auth.json to reset")
 )
 
 type persisted struct {
+	Schema     int    `json:"schema,omitempty"`
 	SigningKey string `json:"signing_key"`
 	PinSalt    string `json:"pin_salt,omitempty"`
 	PinHash    string `json:"pin_hash,omitempty"`
 }
 
-// Manager handles optional Admin PIN/passcode hashing, rate-limited verification, and HMAC session cookies.
+var knownAuthKeys = store.KnownJSONKeys(persisted{})
+
+// Manager handles optional Admin passcode hashing, rate-limited verification, and HMAC session cookies.
 type Manager struct {
 	path   string
 	envPIN string
@@ -44,51 +49,87 @@ type Manager struct {
 	signingKey []byte
 	pinSalt    string
 	pinHash    string
+	corrupt    bool
+	warning    string
+	extra      map[string]json.RawMessage
 	fails      int
 	blockedTo  time.Time
 }
 
-// NewManager loads or initializes <dataDir>/auth.json.
+// NewManager loads or initializes <dataDir>/auth.json, failing closed if auth.json is corrupt
+// with no valid backup and no PERCHFRAME_ADMIN_PIN override.
 func NewManager(dataDir, envPIN string) *Manager {
 	m := &Manager{
 		path:   filepath.Join(dataDir, "auth.json"),
 		envPIN: strings.TrimSpace(envPIN),
 	}
-	if raw, err := os.ReadFile(m.path); err == nil {
-		var p persisted
-		if json.Unmarshal(raw, &p) == nil {
-			if key, kerr := hex.DecodeString(p.SigningKey); kerr == nil && len(key) == 32 {
-				m.signingKey = key
-			}
-			m.pinSalt = p.PinSalt
-			m.pinHash = p.PinHash
-		}
+	var p persisted
+	res, err := store.ReadJSON(m.path, &p, 0o600)
+	if res.Warning != "" {
+		m.warning = res.Warning
 	}
-	if len(m.signingKey) != 32 {
+	switch res.Source {
+	case store.SourceMissing:
 		m.signingKey = make([]byte, 32)
 		_, _ = rand.Read(m.signingKey)
 		_ = m.saveLocked()
+	case store.SourcePrimary, store.SourceBackup:
+		m.extra = store.ExtractExtra(res.RawMap, knownAuthKeys)
+		m.pinSalt = p.PinSalt
+		m.pinHash = p.PinHash
+		if key, kerr := hex.DecodeString(p.SigningKey); kerr == nil && len(key) == 32 {
+			m.signingKey = key
+		} else {
+			m.signingKey = make([]byte, 32)
+			_, _ = rand.Read(m.signingKey)
+			_ = m.saveLocked()
+		}
+	default:
+		// Corrupt primary AND no valid .bak: fail closed instead of silently clearing the passcode!
+		_ = err
+		m.signingKey = make([]byte, 32)
+		_, _ = rand.Read(m.signingKey)
+		if m.envPIN == "" {
+			m.corrupt = true
+		}
 	}
 	return m
 }
 
-// Enabled reports whether an Admin PIN/passcode is configured (via UI or env).
+// Enabled reports whether an Admin passcode is configured (or locked fail-closed due to corruption).
 func (m *Manager) Enabled() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.pinHash != "" || m.envPIN != ""
+	return m.corrupt || m.pinHash != "" || m.envPIN != ""
 }
 
-// EnvManaged reports whether the PIN is supplied via environment variable.
+// Corrupt reports whether auth.json failed to parse with no valid backup and no env override.
+func (m *Manager) Corrupt() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.corrupt
+}
+
+// Warning returns any startup recovery or corruption message for diagnostics/UI.
+func (m *Manager) Warning() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.warning
+}
+
+// EnvManaged reports whether the passcode is supplied via environment variable.
 func (m *Manager) EnvManaged() bool {
 	return m.envPIN != ""
 }
 
-// SetPIN sets (or clears when empty) the persisted Admin PIN/passcode.
+// SetPIN sets (or clears when empty) the persisted Admin passcode.
 func (m *Manager) SetPIN(pin string) error {
 	trimmed := strings.TrimSpace(pin)
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.corrupt && m.envPIN == "" {
+		return ErrCorruptAuth
+	}
 	if trimmed == "" {
 		m.pinSalt = ""
 		m.pinHash = ""
@@ -98,16 +139,20 @@ func (m *Manager) SetPIN(pin string) error {
 		m.pinSalt = hex.EncodeToString(saltBytes)
 		m.pinHash = hashPIN(m.pinSalt, trimmed)
 	}
+	m.corrupt = false
 	m.fails = 0
 	m.blockedTo = time.Time{}
 	return m.saveLocked()
 }
 
-// Verify checks a candidate PIN against the configured hash or env PIN with brute-force lockout.
+// Verify checks a candidate passcode against the configured hash or env passcode with brute-force lockout.
 func (m *Manager) Verify(pin string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	if m.corrupt && m.envPIN == "" {
+		return ErrCorruptAuth
+	}
 	if m.pinHash == "" && m.envPIN == "" {
 		return nil
 	}
@@ -137,10 +182,13 @@ func (m *Manager) Verify(pin string) error {
 }
 
 // IsAdminRequest reports whether the HTTP request is authorized for admin mutations.
-// When no Admin PIN is configured, all requests are authorized (LAN-open default).
+// When no Admin passcode is configured (and auth.json is healthy), all requests are authorized.
 func (m *Manager) IsAdminRequest(r *http.Request) bool {
 	if !m.Enabled() {
 		return true
+	}
+	if m.Corrupt() && m.envPIN == "" {
+		return false
 	}
 	ck, err := r.Cookie(CookieName)
 	if err != nil || ck.Value == "" {
@@ -151,13 +199,25 @@ func (m *Manager) IsAdminRequest(r *http.Request) bool {
 
 // IssueCookie sets an HttpOnly SameSite=Lax HMAC-signed admin session cookie.
 func (m *Manager) IssueCookie(w http.ResponseWriter) {
+	m.IssueCookieForRequest(w, nil)
+}
+
+// IssueCookieForRequest sets the session cookie, marking Secure=true when served over HTTPS.
+func (m *Manager) IssueCookieForRequest(w http.ResponseWriter, r *http.Request) {
 	exp := time.Now().Add(sessionTTL).Unix()
 	tok := m.signToken(exp)
+	secure := false
+	if r != nil {
+		if r.TLS != nil || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https") {
+			secure = true
+		}
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     CookieName,
 		Value:    tok,
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   secure,
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   int(sessionTTL.Seconds()),
 	})
@@ -177,6 +237,9 @@ func (m *Manager) ClearCookie(w http.ResponseWriter) {
 
 // ValidateToken verifies an HMAC-signed token string and checks expiration.
 func (m *Manager) ValidateToken(tok string) bool {
+	if m.Corrupt() && m.envPIN == "" {
+		return false
+	}
 	parts := strings.Split(tok, ".")
 	if len(parts) != 2 {
 		return false
@@ -206,36 +269,16 @@ func (m *Manager) signToken(exp int64) string {
 
 func (m *Manager) saveLocked() error {
 	p := persisted{
+		Schema:     store.CurrentSchema,
 		SigningKey: hex.EncodeToString(m.signingKey),
 		PinSalt:    m.pinSalt,
 		PinHash:    m.pinHash,
 	}
-	raw, err := json.MarshalIndent(p, "", "  ")
+	raw, err := store.MarshalWithSchemaAndExtra(store.CurrentSchema, p, m.extra)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(m.path), 0o755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(m.path), ".auth-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	if _, err := tmp.Write(raw); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := os.Chmod(tmpName, 0o600); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	return os.Rename(tmpName, m.path)
+	return store.WriteAtomic(m.path, raw, 0o600)
 }
 
 func hashPIN(salt, pin string) string {

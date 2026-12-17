@@ -1,0 +1,16 @@
+[
+  {
+    "detection": {
+      "id": 900000001,
+      "common_name": "Northern Cardinal",
+      "scientific_name": "Cardinalis cardinalis",
+      "confidence": 94,
+      "date": "2026-12-16",
+      "time": "08:12:00",
+      "timestamp": "2026-12-16T13:12:00Z",
+      "source": "Feeder Cam"
+    },
+    "snapshot_url": "http://frigate.lan:5000/api/events/ev1/snapshot.jpg",
+    "external_id": "frigate-ev1"
+  }
+]

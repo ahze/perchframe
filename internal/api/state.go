@@ -111,6 +111,29 @@ func isAllowedBirdSourceScheme(scheme string) bool {
 	}
 }
 
+// allowDetection checks false_positive / dismissed status, ignored species, min_confidence, and critter mode.
+func (s *Server) allowDetection(d birdnet.Detection, ignored []string, minConf int, critterMode string) bool {
+	if strings.EqualFold(d.Verified, "false_positive") || strings.EqualFold(d.Verified, "dismissed") {
+		return false
+	}
+	s.mu.RLock()
+	dismissed := s.dismissedIDs[d.ID]
+	s.mu.RUnlock()
+	if dismissed {
+		return false
+	}
+	if isIgnoredSpecies(ignored, d.CommonName) {
+		return false
+	}
+	if minConf > 0 && d.Confidence > 0 && d.Confidence < minConf && !strings.EqualFold(d.Verified, "correct") && !strings.EqualFold(d.Verified, "confirmed") {
+		return false
+	}
+	if critterMode == "hide" && isCritterSpecies(d.CommonName, d.ScientificName) {
+		return false
+	}
+	return true
+}
+
 func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	now := time.Now()
@@ -123,7 +146,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	frame := s.getFrame(frameID)
 
 	s.mu.RLock()
-	settings := s.settings
+	settings := effectiveSettingsForView(s.settings)
 	loc := s.location
 	frames := s.listFramesLocked()
 	s.mu.RUnlock()
@@ -137,39 +160,28 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	now = s.nowInLocation(loc)
+	now = s.nowInLocationWithFrame(loc, frame.Timezone)
 	todayStr := now.Format("2006-01-02")
 	startDate := ""
-	limit := 250
+	limit := 1000
 	switch rng {
 	case "today":
 		startDate = todayStr
-		if len(settings.IgnoredSpecies) > 0 || frame.CritterMode == "hide" {
-			limit = 1000
-		}
 	case "7d":
 		startDate = now.AddDate(0, 0, -6).Format("2006-01-02")
-		limit = 400
-		if len(settings.IgnoredSpecies) > 0 || frame.CritterMode == "hide" {
-			limit = 1200
-		}
+		limit = 1200
 	case "all":
-		limit = 200
-		if len(settings.IgnoredSpecies) > 0 || frame.CritterMode == "hide" {
-			limit = 1000
-		}
+		limit = 1000
 	}
 
 	dets, err := s.birdnet.FetchDetections(ctx, limit, startDate)
 	online := err == nil
 	if online && !settings.SetupCompleted {
 		s.mu.Lock()
-		if !s.settings.SetupCompleted {
+		if !s.settings.SetupCompleted && !s.settingsCorrupt && s.settingsFutureSchema <= 1 {
 			s.settings.SetupCompleted = true
 			settings.SetupCompleted = true
-			if raw, merr := json.MarshalIndent(s.settings, "", "  "); merr == nil {
-				_ = atomicWriteFile(s.settingsPath, raw)
-			}
+			_ = s.saveSettingsFileLocked()
 		}
 		s.mu.Unlock()
 	}
@@ -210,25 +222,23 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 
 	mediaOrder, activeMediaStyle, rotateInMin := effectiveMediaOrder(frame, now)
 
-	// Tag critters & optionally hide non-bird or user-ignored detections
+	// Tag critters & filter false_positive, dismissed, low-confidence, or user-ignored detections
 	filterAndEnrich := func(raw []birdnet.Detection) []birdnet.Detection {
 		out := make([]birdnet.Detection, 0, len(raw))
 		for i := range raw {
 			d := raw[i]
-			if isIgnoredSpecies(settings.IgnoredSpecies, d.CommonName) {
+			if !s.allowDetection(d, settings.IgnoredSpecies, settings.MinConfidence, frame.CritterMode) {
 				continue
 			}
 			d.IsCritter = isCritterSpecies(d.CommonName, d.ScientificName)
-			if d.IsCritter && frame.CritterMode == "hide" {
-				continue
-			}
 			if _, hasSnap := s.ingest.SnapshotURL(d.ID); hasSnap && activeMediaStyle == media.StylePhoto {
 				d.PhotoURL = fmt.Sprintf("/api/ingest/snapshot/%d", d.ID)
 			} else {
 				d.PhotoURL = media.PhotoURLWithOrder(d.CommonName, d.ScientificName, mediaOrder)
 			}
 			key := strings.ToLower(strings.TrimSpace(d.CommonName))
-			if ll, ok := lifeByName[key]; ok && ll.Count <= 1 && strings.HasPrefix(ll.FirstHeard, todayStr) {
+			highConf := d.Confidence == 0 || d.Confidence >= max(settings.MinConfidence, 75) || strings.EqualFold(d.Verified, "correct") || strings.EqualFold(d.Verified, "confirmed")
+			if ll, ok := lifeByName[key]; ok && ll.Count <= 1 && strings.HasPrefix(ll.FirstHeard, todayStr) && highConf {
 				d.IsLifeBird = true
 			}
 			out = append(out, d)
@@ -303,12 +313,67 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 				IsLifeBird:     d.IsLifeBird,
 				IsRare:         !d.IsLifeBird && !d.IsCritter && ll.Count > 0 && ll.Count <= 2,
 				IsCritter:      d.IsCritter,
+				FromYesterday:  isYesterdayFallback,
 			}
 			aggMap[key] = sp
 		}
 		sp.Count++
 		if d.Confidence > sp.MaxConfidence {
 			sp.MaxConfidence = d.Confidence
+		}
+	}
+
+	// Today-First Sparse Morning Backfill: when 1..3 species have arrived today, backfill up to 4
+	// slots with yesterday's recent visitors badged FromYesterday=true so multi-bird layouts never
+	// cliff-drop from 15 birds to 1 bird + 3 grey placeholder boxes at 6:20 AM.
+	var backfillSpecies []birdnet.SpeciesSummary
+	if rng == "today" && online && len(todaySpeciesSet) >= 1 && len(todaySpeciesSet) < 4 {
+		recentPool := dets
+		hasPriorDay := false
+		for i := range recentPool {
+			if recentPool[i].Date != todayStr {
+				hasPriorDay = true
+				break
+			}
+		}
+		if !hasPriorDay {
+			if recentFetch, rerr := s.birdnet.FetchDetections(ctx, 80, ""); rerr == nil && len(recentFetch) > 0 {
+				normalizeDetectionsTZ(recentFetch, now.Location())
+				recentPool = filterAndEnrich(recentFetch)
+			}
+		}
+		needed := 4 - len(todaySpeciesSet)
+		seenBackfill := make(map[string]bool)
+		for i := range recentPool {
+			if len(backfillSpecies) >= needed {
+				break
+			}
+			d := &recentPool[i]
+			if d.Date == todayStr {
+				continue
+			}
+			key := strings.ToLower(strings.TrimSpace(d.CommonName))
+			if _, todayAlready := aggMap[key]; todayAlready || seenBackfill[key] {
+				continue
+			}
+			seenBackfill[key] = true
+			ll := lifeByName[key]
+			backfillSpecies = append(backfillSpecies, birdnet.SpeciesSummary{
+				CommonName:     d.CommonName,
+				ScientificName: d.ScientificName,
+				SpeciesCode:    d.SpeciesCode,
+				Count:          1,
+				FirstHeard:     ll.FirstHeard,
+				LastHeard:      d.Timestamp,
+				MaxConfidence:  d.Confidence,
+				LastSource:     d.Source,
+				LastTime:       d.Time,
+				LatestID:       d.ID,
+				AudioURL:       d.AudioURL,
+				PhotoURL:       d.PhotoURL,
+				IsCritter:      d.IsCritter,
+				FromYesterday:  true,
+			})
 		}
 	}
 
@@ -356,7 +421,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 			return species[i].MaxConfidence > species[j].MaxConfidence
 		})
 	} else {
-		species = make([]birdnet.SpeciesSummary, 0, len(aggMap))
+		species = make([]birdnet.SpeciesSummary, 0, len(aggMap)+len(backfillSpecies))
 		for _, sp := range aggMap {
 			species = append(species, *sp)
 		}
@@ -366,6 +431,9 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 			}
 			return species[i].MaxConfidence > species[j].MaxConfidence
 		})
+		if len(backfillSpecies) > 0 {
+			species = append(species, backfillSpecies...)
+		}
 	}
 
 	// Populate cached Wikipedia blurbs synchronously; warm missing ones in background without blocking /api/state
@@ -379,9 +447,16 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(missingBlurbs) > 0 {
 		go func(items [][2]string) {
+			if !s.blurbFetchMu.TryLock() {
+				return
+			}
+			defer s.blurbFetchMu.Unlock()
 			bgCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			for _, it := range items {
+				if bgCtx.Err() != nil {
+					return
+				}
 				_ = s.media.GetBlurb(bgCtx, it[0], it[1])
 			}
 		}(missingBlurbs)
@@ -693,7 +768,7 @@ func (s *Server) handleExportEBird(w http.ResponseWriter, r *http.Request) {
 	cw := csv.NewWriter(w)
 	latStr := ""
 	lonStr := ""
-	if loc.Latitude != 0 || loc.Longitude != 0 {
+	if (loc.Latitude != 0 || loc.Longitude != 0) && s.auth.IsAdminRequest(r) {
 		latStr = fmt.Sprintf("%.5f", loc.Latitude)
 		lonStr = fmt.Sprintf("%.5f", loc.Longitude)
 	}
@@ -765,11 +840,17 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.RLock()
 	ignored := append([]string(nil), s.settings.IgnoredSpecies...)
+	minConf := s.settings.MinConfidence
+	stTempUnit := s.settings.TempUnit
 	yardTitle := s.settings.Title
 	loc := s.location
 	s.mu.RUnlock()
 
-	now := s.nowInLocation(loc)
+	tempUnit := normalizeTempUnit(frame.TempUnit)
+	if tempUnit == "" {
+		tempUnit = normalizeTempUnit(stTempUnit)
+	}
+	now := s.nowInLocationWithFrame(loc, frame.Timezone)
 	todayStr := now.Format("2006-01-02")
 
 	critterMode := frame.CritterMode
@@ -796,10 +877,7 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 		normalizeDetectionsTZ(dets, now.Location())
 		for i := range dets {
 			d := dets[i]
-			if isIgnoredSpecies(ignored, d.CommonName) {
-				continue
-			}
-			if critterMode == "hide" && isCritterSpecies(d.CommonName, d.ScientificName) {
+			if !s.allowDetection(d, ignored, minConf, critterMode) {
 				continue
 			}
 			if matched == nil {
@@ -828,12 +906,20 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 	if loc.Latitude != 0 || loc.Longitude != 0 {
 		if wx := s.weather.Get(ctx, loc.Latitude, loc.Longitude); wx.Available {
 			wxInfo = wx
-			headerRight = fmt.Sprintf("%s - %dF %s", now.Format("Mon Jan 2"), wx.TempF, wx.Condition)
+			if strings.EqualFold(tempUnit, "C") {
+				headerRight = fmt.Sprintf("%s - %dC %s", now.Format("Mon Jan 2"), wx.TempC, wx.Condition)
+			} else {
+				headerRight = fmt.Sprintf("%s - %dF %s", now.Format("Mon Jan 2"), wx.TempF, wx.Condition)
+			}
 		}
 	}
 	statsLine := ""
 	if todayCalls > 0 {
-		statsLine = fmt.Sprintf("%d SPECIES TODAY - %d CALLS", len(todaySpecies), todayCalls)
+		callsWord := "CALLS"
+		if todayCalls == 1 {
+			callsWord = "CALL"
+		}
+		statsLine = fmt.Sprintf("%d SPECIES TODAY - %d %s", len(todaySpecies), todayCalls, callsWord)
 	}
 
 	captionTitle := ""
@@ -877,6 +963,7 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 	isNight := frame.NightMode != "off" && isFrameNightNow(now, frame, wxInfo)
 	isPreviewReq := r.URL.Query().Get("preview") == "1"
 
+	unrotatedUnique := append([]birdnet.Detection(nil), uniqueDets...)
 	var activeGridLayout *widgets.FrameLayout
 	layoutSig := ""
 	heroOffset := 0
@@ -896,7 +983,11 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			} else {
-				slideIdx, heroOffset = s.nextEInkSlideState(frame.ID, len(slides), frame.Layout.Order == "random", !isPreviewReq && !isNight)
+				dataSig := "empty"
+				if matched != nil {
+					dataSig = fmt.Sprintf("%d|%s|%s", matched.ID, matched.CommonName, matched.Timestamp)
+				}
+				slideIdx, heroOffset = s.nextEInkSlideState(frame.ID, slides, frame.Layout.Order == "random", !isPreviewReq && !isNight, dataSig, frame.EInkRotateMode, len(uniqueDets))
 			}
 			activeGridLayout = frame.Layout.GridSlideLayout(slideIdx)
 			if len(uniqueDets) > 1 && isSingleAutoHeroSlide(activeGridLayout) {
@@ -932,6 +1023,11 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 
 	sum := sha256.Sum256([]byte(etagKey))
 	etag := `"pf-` + hex.EncodeToString(sum[:8]) + `"`
+	refreshSec := frame.EInkRefreshSec
+	if refreshSec < 60 || refreshSec > 86400 {
+		refreshSec = 900
+	}
+	w.Header().Set("X-PerchFrame-Refresh", strconv.Itoa(refreshSec))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if inm := strings.TrimSpace(r.Header.Get("If-None-Match")); inm != "" && (inm == etag || inm == "W/"+etag) {
 		if rawFrameID != "" && !isPreviewReq {
@@ -1000,6 +1096,18 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 			}
 			gridBirds = append(gridBirds, gb)
 		}
+		logBirds := make([]render.GridBird, 0, len(unrotatedUnique))
+		for _, d := range unrotatedUnique {
+			low := strings.ToLower(strings.TrimSpace(d.CommonName))
+			logBirds = append(logBirds, render.GridBird{
+				CommonName:     d.CommonName,
+				ScientificName: d.ScientificName,
+				Confidence:     d.Confidence,
+				Time:           d.Time,
+				Source:         d.Source,
+				Count:          speciesTodayCount[low],
+			})
+		}
 		wxSun := ""
 		if wxInfo.Sunrise != "" || wxInfo.Sunset != "" {
 			wxSun = strings.TrimSpace("SUN " + wxInfo.Sunrise + " - " + wxInfo.Sunset)
@@ -1020,6 +1128,7 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 			DateText:      now.Format("Mon Jan 2"),
 			WeatherTempF:  wxInfo.TempF,
 			WeatherTempC:  tempC,
+			TempUnit:      tempUnit,
 			WeatherCond:   wxInfo.Condition,
 			WeatherSun:    wxSun,
 			WeatherAvail:  wxInfo.Available,
@@ -1027,6 +1136,7 @@ func (s *Server) handleRenderPNG(w http.ResponseWriter, r *http.Request) {
 			TodayCalls:    todayCalls,
 			HourlyCounts:  hourly,
 			Birds:         gridBirds,
+			LogBirds:      logBirds,
 			CustomOutputs: customOutputs,
 		})
 		if err != nil {
@@ -1142,19 +1252,27 @@ func (s *Server) handleDetectionAction(w http.ResponseWriter, r *http.Request) {
 
 	switch action {
 	case "verify":
-		if err := s.birdnet.VerifyDetection(r.Context(), id); err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
-			return
-		}
+		s.mu.Lock()
+		_ = s.setDismissedIDLocked(id, false)
+		s.mu.Unlock()
+		upstreamErr := s.birdnet.VerifyDetection(r.Context(), id)
 		s.birdnet.InvalidateCache()
-		writeJSON(w, http.StatusOK, map[string]any{"status": "verified", "id": id})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"status":   "verified",
+			"id":       id,
+			"upstream": upstreamErr == nil,
+		})
 	case "dismiss":
-		if err := s.birdnet.DismissDetection(r.Context(), id); err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
-			return
-		}
+		s.mu.Lock()
+		_ = s.setDismissedIDLocked(id, true)
+		s.mu.Unlock()
+		upstreamErr := s.birdnet.DismissDetection(r.Context(), id)
 		s.birdnet.InvalidateCache()
-		writeJSON(w, http.StatusOK, map[string]any{"status": "dismissed", "id": id})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"status":   "dismissed",
+			"id":       id,
+			"upstream": upstreamErr == nil,
+		})
 	default:
 		http.NotFound(w, r)
 	}
@@ -1212,37 +1330,91 @@ func (s *Server) populateGridBirdFacts(ctx context.Context, commonName, sciName 
 	return traits, note
 }
 
-// nextEInkSlideState returns the active slide index and visitor-deck index for an E-Ink frame,
-// advancing per device poll with a 3s duplicate-retry debounce.
-func (s *Server) nextEInkSlideState(frameID string, numSlides int, randomOrder bool, advance bool) (slideIdx, heroIdx int) {
+// nextEInkSlideState returns the active slide index and visitor-deck index for an E-Ink frame.
+// In default "smart" battery mode, quiet wakeups with no new detections keep the same slide and
+// hero index (unless an explicit slide DurationSec window elapsed) so E-Ink returns HTTP 304
+// and skips screen flashes. Unregistered ?frame= query values share the "default" key to prevent map growth.
+func (s *Server) nextEInkSlideState(frameID string, slides []widgets.Slide, randomOrder bool, advance bool, dataSig, rotateMode string, speciesCount int) (slideIdx, heroIdx int) {
+	numSlides := len(slides)
 	if numSlides <= 0 {
 		return 0, 0
 	}
-	if frameID == "" {
-		frameID = "default"
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	idx := s.einkSlideIdx[frameID] % numSlides
-	hIdx := s.einkHeroIdx[frameID]
-	if advance {
-		now := time.Now()
-		if last, ok := s.einkSlideAt[frameID]; !ok || now.Sub(last) >= 3*time.Second {
-			if ok {
-				hIdx++
-				if numSlides > 1 {
-					if randomOrder {
-						step := 1 + int(now.UnixNano()%int64(numSlides-1))
-						idx = (idx + step) % numSlides
-					} else {
-						idx = (idx + 1) % numSlides
-					}
-				}
-			}
-			s.einkSlideIdx[frameID] = idx
-			s.einkHeroIdx[frameID] = hIdx
-			s.einkSlideAt[frameID] = now
+	if frameID == "" {
+		frameID = "default"
+	} else if _, registered := s.frames[frameID]; !registered {
+		frameID = "default"
+	}
+
+	isEligible := func(i int) bool {
+		mb := slides[i].MinBirds
+		return mb <= 0 || speciesCount == 0 || speciesCount >= mb
+	}
+	nextEligible := func(cur int) int {
+		if numSlides <= 1 {
+			return 0
 		}
+		for step := 1; step <= numSlides; step++ {
+			cand := (cur + step) % numSlides
+			if isEligible(cand) {
+				return cand
+			}
+		}
+		return cur % numSlides
+	}
+
+	idx := s.einkSlideIdx[frameID] % numSlides
+	if !isEligible(idx) {
+		idx = nextEligible(idx)
+	}
+	hIdx := s.einkHeroIdx[frameID]
+	if !advance {
+		return idx, hIdx
+	}
+
+	now := time.Now()
+	last, seenBefore := s.einkSlideAt[frameID]
+	if !seenBefore {
+		s.einkSlideIdx[frameID] = idx
+		s.einkHeroIdx[frameID] = hIdx
+		s.einkSlideAt[frameID] = now
+		s.einkLastDataSig[frameID] = dataSig
+		return idx, hIdx
+	}
+	if now.Sub(last) < 3*time.Second {
+		return idx, hIdx
+	}
+
+	prevSig := s.einkLastDataSig[frameID]
+	dataChanged := dataSig != "" && prevSig != "" && dataSig != prevSig
+	durElapsed := false
+	if slides[idx].DurationSec > 0 && now.Sub(last) >= time.Duration(slides[idx].DurationSec)*time.Second {
+		durElapsed = true
+	}
+
+	shouldAdvance := rotateMode == "every_poll" || dataChanged || durElapsed
+	if shouldAdvance {
+		hIdx++
+		if numSlides > 1 {
+			if randomOrder {
+				step := 1 + int(now.UnixNano()%int64(numSlides-1))
+				cand := (idx + step) % numSlides
+				if isEligible(cand) {
+					idx = cand
+				} else {
+					idx = nextEligible(idx)
+				}
+			} else {
+				idx = nextEligible(idx)
+			}
+		}
+		s.einkSlideIdx[frameID] = idx
+		s.einkHeroIdx[frameID] = hIdx
+		s.einkSlideAt[frameID] = now
+	}
+	if dataSig != "" {
+		s.einkLastDataSig[frameID] = dataSig
 	}
 	return idx, hIdx
 }

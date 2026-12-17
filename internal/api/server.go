@@ -9,7 +9,6 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -22,6 +21,7 @@ import (
 	"github.com/ahze/perchframe/internal/ingest"
 	"github.com/ahze/perchframe/internal/media"
 	"github.com/ahze/perchframe/internal/notify"
+	"github.com/ahze/perchframe/internal/store"
 	"github.com/ahze/perchframe/internal/wallpanel"
 	"github.com/ahze/perchframe/internal/weather"
 	"github.com/ahze/perchframe/internal/widgets"
@@ -29,41 +29,60 @@ import (
 
 // Server wires BirdNET-Go, media cache, weather, WallPanel, SSE fan-out, and embedded UI.
 type Server struct {
-	cfg          config.Config
-	birdnet      *birdnet.Client
-	media        *media.Store
-	weather      *weather.Client
-	wallpanel    *wallpanel.Client
-	ingest       *ingest.Store
-	frigate      *frigate.Client
-	notifier     *notify.Dispatcher
-	auth         *auth.Manager
-	widgets      *widgets.Store
-	uiFS         fs.FS
-	uiVersion    string
-	settingsPath string
-	framesDir    string
+	cfg               config.Config
+	birdnet           *birdnet.Client
+	media             *media.Store
+	weather           *weather.Client
+	wallpanel         *wallpanel.Client
+	ingest            *ingest.Store
+	frigate           *frigate.Client
+	notifier          *notify.Dispatcher
+	auth              *auth.Manager
+	widgets           *widgets.Store
+	uiFS              fs.FS
+	uiVersion         string
+	settingsPath      string
+	framesDir         string
+	einkTelemetryPath string
+	dismissedPath     string
 
-	mu            sync.RWMutex
-	settings      UISettings
-	frames        map[string]FrameProfile
-	frameNow      map[string]FrameNow
-	einkLastPoll  map[string]time.Time
-	einkLastWrite map[string]time.Time
-	einkSlideIdx  map[string]int
-	einkHeroIdx   map[string]int
-	einkSlideAt   map[string]time.Time
-	location      birdnet.Location
-	lifeListCount map[string]int // lower common_name -> all-time count
-	lifeListReady bool
-	lastNightMode map[string]bool
+	mu                   sync.RWMutex
+	settings             UISettings
+	settingsExtra        map[string]json.RawMessage
+	settingsCorrupt      bool
+	settingsFutureSchema int
+	persistedBirdNETURL  string
+	persistedGo2RTCURL   string
+	frames               map[string]FrameProfile
+	frameExtra           map[string]map[string]json.RawMessage
+	corruptFrames        map[string]bool
+	frameFutureSchema    map[string]int
+	frameNow             map[string]FrameNow
+	einkLastPoll         map[string]time.Time
+	einkLastWrite        map[string]time.Time
+	einkTelemetry        map[string]einkTelemetry
+	einkTelemetryWrite   time.Time
+	einkSlideIdx         map[string]int
+	einkHeroIdx          map[string]int
+	einkSlideAt          map[string]time.Time
+	einkLastDataSig      map[string]string
+	achievementsCache    map[string]savedAchievement
+	achievementsLoaded   bool
+	dismissedIDs         map[int64]bool
+	storeWarnings        []string
+	lastChimeSpecies     map[string]string
+	location             birdnet.Location
+	lifeListCount        map[string]int // lower common_name -> all-time count
+	lifeListReady        bool
+	lastNightMode        map[string]bool
 
 	// Lock ordering: always acquire s.mu before s.hubMu, never the reverse.
 	hubMu   sync.Mutex
 	clients map[*sseClient]struct{}
 
-	precacheMu sync.Mutex
-	precache   PrecacheStatus
+	precacheMu   sync.Mutex
+	precache     PrecacheStatus
+	blurbFetchMu sync.Mutex
 }
 
 // NewServer creates a PerchFrame HTTP API + UI server.
@@ -76,31 +95,41 @@ func NewServer(cfg config.Config, bn *birdnet.Client, ms *media.Store, wc *weath
 		}
 	}
 	s := &Server{
-		cfg:           cfg,
-		birdnet:       bn,
-		media:         ms,
-		weather:       wc,
-		wallpanel:     wp,
-		ingest:        ingest.NewStore(cfg.DataDir),
-		frigate:       frigate.NewClient(),
-		notifier:      notify.NewDispatcher(),
-		auth:          auth.NewManager(cfg.DataDir, cfg.EditPIN),
-		widgets:       widgets.NewStore(cfg.DataDir),
-		uiFS:          uiFS,
-		uiVersion:     uiVer,
-		settingsPath:  filepath.Join(cfg.DataDir, "settings.json"),
-		framesDir:     filepath.Join(cfg.DataDir, "frames"),
-		frames:        make(map[string]FrameProfile),
-		frameNow:      make(map[string]FrameNow),
-		einkLastPoll:  make(map[string]time.Time),
-		einkLastWrite: make(map[string]time.Time),
-		einkSlideIdx:  make(map[string]int),
-		einkHeroIdx:   make(map[string]int),
-		einkSlideAt:   make(map[string]time.Time),
-		lifeListCount: make(map[string]int),
-		lastNightMode: make(map[string]bool),
-		clients:       make(map[*sseClient]struct{}),
+		cfg:               cfg,
+		birdnet:           bn,
+		media:             ms,
+		weather:           wc,
+		wallpanel:         wp,
+		ingest:            ingest.NewStore(cfg.DataDir),
+		frigate:           frigate.NewClient(),
+		notifier:          notify.NewDispatcher(),
+		auth:              auth.NewManager(cfg.DataDir, cfg.EditPIN),
+		widgets:           widgets.NewStore(cfg.DataDir),
+		uiFS:              uiFS,
+		uiVersion:         uiVer,
+		settingsPath:      filepath.Join(cfg.DataDir, "settings.json"),
+		framesDir:         filepath.Join(cfg.DataDir, "frames"),
+		einkTelemetryPath: filepath.Join(cfg.DataDir, "eink_telemetry.json"),
+		dismissedPath:     filepath.Join(cfg.DataDir, "dismissed_ids.json"),
+		frames:            make(map[string]FrameProfile),
+		frameExtra:        make(map[string]map[string]json.RawMessage),
+		corruptFrames:     make(map[string]bool),
+		frameFutureSchema: make(map[string]int),
+		frameNow:          make(map[string]FrameNow),
+		einkLastPoll:      make(map[string]time.Time),
+		einkLastWrite:     make(map[string]time.Time),
+		einkTelemetry:     make(map[string]einkTelemetry),
+		einkSlideIdx:      make(map[string]int),
+		einkHeroIdx:       make(map[string]int),
+		einkSlideAt:       make(map[string]time.Time),
+		einkLastDataSig:   make(map[string]string),
+		dismissedIDs:      make(map[int64]bool),
+		lastChimeSpecies:  make(map[string]string),
+		lifeListCount:     make(map[string]int),
+		lastNightMode:     make(map[string]bool),
+		clients:           make(map[*sseClient]struct{}),
 		settings: UISettings{
+			Schema:           store.CurrentSchema,
 			SetupCompleted:   false,
 			Title:            cfg.Title,
 			BirdNETURL:       cfg.BirdNETURL,
@@ -109,7 +138,7 @@ func NewServer(cfg config.Config, bn *birdnet.Client, ms *media.Store, wc *weath
 			Theme:            "dark",
 			MediaStyle:       media.StylePaperBIRB,
 			EnabledMedia:     []media.Style{media.StylePaperBIRB, media.StyleClassic, media.StyleIllustrated, media.StylePhoto},
-			DefaultMediaMode: "random",
+			DefaultMediaMode: "priority",
 			PropsMode:        "fun",
 			RotateSec:        30,
 			NightMode:        "off",
@@ -124,9 +153,30 @@ func NewServer(cfg config.Config, bn *birdnet.Client, ms *media.Store, wc *weath
 			AlertOnRare:      true,
 		},
 	}
-	if raw, err := os.ReadFile(s.settingsPath); err == nil {
-		_ = json.Unmarshal(raw, &s.settings)
+	if w := s.auth.Warning(); w != "" {
+		s.storeWarnings = append(s.storeWarnings, w)
 	}
+	if w := s.ingest.Warning(); w != "" {
+		s.storeWarnings = append(s.storeWarnings, w)
+	}
+	var loadedSettings UISettings
+	res, err := store.ReadJSON(s.settingsPath, &loadedSettings, 0o600)
+	if res.Warning != "" {
+		s.storeWarnings = append(s.storeWarnings, res.Warning)
+	}
+	switch res.Source {
+	case store.SourcePrimary, store.SourceBackup:
+		s.settings = loadedSettings
+		s.settingsExtra = store.ExtractExtra(res.RawMap, knownSettingsKeys)
+		if res.Schema > store.CurrentSchema {
+			s.settingsFutureSchema = res.Schema
+		}
+	case store.SourceCorrupt:
+		_ = err
+		s.settingsCorrupt = true
+	}
+	s.persistedBirdNETURL = s.settings.BirdNETURL
+	s.persistedGo2RTCURL = s.settings.Go2RTCURL
 	if cfg.EnvBirdNET {
 		s.settings.BirdNETURL = cfg.BirdNETURL
 	}
@@ -135,41 +185,39 @@ func NewServer(cfg config.Config, bn *birdnet.Client, ms *media.Store, wc *weath
 	}
 	s.normalizeSettings()
 	s.applyConnectionSettings()
+	s.loadEInkTelemetryLocked()
+	s.loadDismissedIDsLocked()
 	s.loadFrames()
 	return s
 }
 
 func atomicWriteFile(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
+	return store.WriteAtomic(path, data, 0o600)
+}
+
+func (s *Server) serverVersion() string {
+	ver := strings.TrimPrefix(strings.TrimSpace(s.cfg.Version), "v")
+	if ver == "" || ver == "dev" {
+		return "0.1.0"
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err := os.Chmod(tmpName, 0o600); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	return os.Rename(tmpName, path)
+	return ver
 }
 
 func (s *Server) nowInLocation(loc birdnet.Location) time.Time {
+	return s.nowInLocationWithFrame(loc, "")
+}
+
+func (s *Server) nowInLocationWithFrame(loc birdnet.Location, frameTZ string) time.Time {
 	now := time.Now()
-	tz := strings.TrimSpace(loc.Timezone)
-	if tz != "" && tz != "Local" {
-		if l, err := time.LoadLocation(tz); err == nil {
-			return now.In(l)
+	for _, cand := range []string{
+		strings.TrimSpace(frameTZ),
+		strings.TrimSpace(s.settings.Timezone),
+		strings.TrimSpace(loc.Timezone),
+	} {
+		if cand != "" && !strings.EqualFold(cand, "Local") {
+			if l, err := time.LoadLocation(cand); err == nil {
+				return now.In(l)
+			}
 		}
 	}
 	return now
@@ -349,6 +397,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/setup", s.handleTRMNLSetup)
 	mux.HandleFunc("/api/display", s.handleTRMNLDisplay)
 	mux.HandleFunc("/api/widgets", s.handleWidgets)
+	mux.HandleFunc("/api/widgets/presets", s.handleWidgetPresets)
 	mux.HandleFunc("/api/widgets/install", s.handleWidgetInstall)
 	mux.HandleFunc("/api/widgets/", s.handleWidgetByID)
 	mux.HandleFunc("/api/summary", s.handleSummary)
@@ -365,18 +414,24 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/auth/unlock", s.handleAuthUnlock)
 	mux.HandleFunc("/api/auth/lock", s.handleAuthLock)
 	mux.HandleFunc("/api/auth/pin", s.handleAuthPIN)
+	mux.HandleFunc("/api/backup.json", s.handleBackup)
+	mux.HandleFunc("/api/restore", s.handleRestore)
 	mux.HandleFunc("/flash", s.handleFlashRedirect)
+	mux.HandleFunc("/flash/version.json", s.handleFlashVersion)
 	mux.HandleFunc("/flash/perchframe-kiosk.apk", s.handleFlashAPK)
 	mux.Handle("/", s.spaHandler())
 	return mux
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	ver := strings.TrimSpace(s.cfg.Version)
-	if ver == "" {
-		ver = "0.1.0"
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "version": ver})
+	s.mu.RLock()
+	warnings := len(s.storeWarnings)
+	s.mu.RUnlock()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":         "ok",
+		"version":        s.serverVersion(),
+		"store_warnings": warnings,
+	})
 }
 
 func (s *Server) handleSpeciesFacts(w http.ResponseWriter, r *http.Request) {
@@ -427,7 +482,8 @@ func requireSameOriginWrite(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	if orig := strings.TrimSpace(r.Header.Get("Origin")); orig != "" {
-		if u, err := url.Parse(orig); err != nil || !strings.EqualFold(u.Host, r.Host) {
+		u, err := url.Parse(orig)
+		if err != nil || !matchesRequestHost(u.Host, r) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "origin mismatch"})
 			return false
 		}
@@ -440,6 +496,20 @@ func requireSameOriginWrite(w http.ResponseWriter, r *http.Request) bool {
 		}
 	}
 	return true
+}
+
+func matchesRequestHost(originHost string, r *http.Request) bool {
+	if strings.EqualFold(originHost, strings.TrimSpace(r.Host)) {
+		return true
+	}
+	if xfh := strings.TrimSpace(r.Header.Get("X-Forwarded-Host")); xfh != "" {
+		first, _, _ := strings.Cut(xfh, ",")
+		first = strings.TrimSpace(first)
+		if first != "" && strings.EqualFold(originHost, first) {
+			return true
+		}
+	}
+	return false
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {

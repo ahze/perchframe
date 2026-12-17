@@ -105,8 +105,16 @@ func (d *Dispatcher) Send(ctx context.Context, webhookURL string, ev Event) erro
 		return err
 	}
 	if key != "" {
+		now := time.Now()
 		d.mu.Lock()
-		d.lastSent[key] = time.Now()
+		if len(d.lastSent) > 256 {
+			for k, ts := range d.lastSent {
+				if now.Sub(ts) > 24*time.Hour {
+					delete(d.lastSent, k)
+				}
+			}
+		}
+		d.lastSent[key] = now
 		d.mu.Unlock()
 	}
 	return nil

@@ -20,6 +20,17 @@ func (s *Server) handleWidgets(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.widgets.PublicList())
 }
 
+func (s *Server) handleWidgetPresets(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"live": widgets.DefaultLiveLayout(),
+		"eink": widgets.DefaultEInkLayout(),
+	})
+}
+
 func (s *Server) handleWidgetInstall(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)

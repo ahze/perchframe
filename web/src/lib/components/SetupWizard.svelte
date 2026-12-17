@@ -305,6 +305,7 @@
         pinInput = '';
         removePinRequested = false;
         probeResult = null;
+        allowUnverifiedNext = false;
         saveError = '';
         copied = false;
         if (settings.setup_completed && !envManagedBirdNET) {
@@ -328,6 +329,7 @@
 
     sourceKind = kind;
     confirmDemoSwitch = false;
+    allowUnverifiedNext = false;
     saveError = '';
     probeResult = null;
     if (kind === 'demo') {
@@ -345,7 +347,7 @@
     }
   }
 
-  async function runProbe() {
+  async function runProbe(): Promise<boolean> {
     probing = true;
     probeResult = null;
     try {
@@ -354,15 +356,17 @@
       if (res.ok) {
         const loc = res.latitude || res.longitude ? ' · weather auto-configured' : '';
         probeResult = { ok: true, msg: `Connected! ${res.species_count ?? 0} species found${loc}.` };
-      } else {
-        const isLocalhost = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(normalized);
-        const hint = isLocalhost
-          ? " — if PerchFrame is running in Docker/Podman, enter your server's LAN IP (e.g. http://192.168.1.50:8080) or use --network host, or pick Demo Yard above."
-          : '';
-        probeResult = { ok: false, msg: `${res.error || 'Could not reach bird source'}${hint}` };
+        return true;
       }
+      const isLocalhost = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(normalized);
+      const hint = isLocalhost
+        ? " — if PerchFrame is running in Docker/Podman, enter your server's LAN IP (e.g. http://192.168.1.50:8080) or use --network host, or pick Demo Yard above."
+        : '';
+      probeResult = { ok: false, msg: `${res.error || 'Could not reach bird source'}${hint}` };
+      return false;
     } catch {
       probeResult = { ok: false, msg: 'Connection test failed.' };
+      return false;
     } finally {
       probing = false;
     }
@@ -462,10 +466,40 @@
     }
   }
 
+  let allowUnverifiedNext = $state(false);
+
+  async function handleNextStep() {
+    if (step === 0 && sourceKind !== 'demo' && !envManagedBirdNET) {
+      if (!probeResult) {
+        const ok = await runProbe();
+        if (ok) {
+          step = 1;
+        } else {
+          allowUnverifiedNext = true;
+        }
+        return;
+      }
+      if (!probeResult.ok && !allowUnverifiedNext) {
+        allowUnverifiedNext = true;
+        return;
+      }
+    }
+    step += 1;
+  }
+
   async function skipWizard() {
     if (!settings.setup_completed) {
       try {
-        await onSave({ ...settings, setup_completed: true });
+        const curUrl = (settings.birdnet_url || '').trim();
+        const hasVerifiedLive =
+          envManagedBirdNET ||
+          Boolean(probeResult?.ok) ||
+          (curUrl !== '' && curUrl !== 'http://127.0.0.1:8080');
+        await onSave({
+          ...settings,
+          setup_completed: true,
+          birdnet_url: hasVerifiedLive ? settings.birdnet_url : 'birdweather://demo'
+        });
       } catch {
         // Allow closing even if server is temporarily unreachable
       }
@@ -587,6 +621,11 @@
             {#if probeResult}
               <div class="probe-msg" class:ok={probeResult.ok} class:err={!probeResult.ok}>
                 {probeResult.ok ? '✓' : '✕'} {probeResult.msg}
+                {#if !probeResult.ok && allowUnverifiedNext}
+                  <div style="margin-top:4px;font-size:12px;opacity:0.9">
+                    Station offline right now? Click <strong>Next →</strong> again to continue anyway, or pick <strong>Demo Yard</strong> above.
+                  </div>
+                {/if}
               </div>
             {/if}
           </div>
@@ -605,7 +644,7 @@
           {/if}
         {:else if step === 1}
           <p class="lead">
-            Choose how PerchFrame looks on your kitchen counter or wall.{settings.setup_completed ? ' (Applies to Default Frame — custom room frames keep their own overrides.)' : ''}
+            Choose how PerchFrame looks on your kitchen counter or wall.{settings.setup_completed ? ' (Applies to House Style — custom room frames keep their own overrides.)' : ''}
           </p>
           <div class="field">
             <label for="yardTitle">Yard Title</label>
@@ -688,7 +727,7 @@
             </div>
           </div>
         {:else if step === 2}
-          <p class="lead">Configure audio, non-bird detections, and quiet hours for your Default Frame (identical to <strong>Yard → Frames</strong>).</p>
+          <p class="lead">Configure audio, non-bird detections, and quiet hours for your House Style (identical to <strong>Yard → Frames</strong>).</p>
 
           <div class="row-between">
             <div>
@@ -721,7 +760,7 @@
           <div class="row-between">
             <div>
               <div class="lbl">Non-Bird Detections</div>
-              <div class="sub">Coyotes, squirrels &amp; frogs heard by BirdNET-Go</div>
+              <div class="sub">Coyotes, squirrels &amp; frogs heard on your bird station</div>
             </div>
             <div class="seg">
               <button type="button" class:active={critterMode === 'hide'} onclick={() => (critterMode = 'hide')}>Hide</button>
@@ -859,10 +898,17 @@
             for zero-touch Wi-Fi discovery and hardware backlight sleep, or add a WallPanel / Fully Kiosk URL under <strong>Yard → Frames</strong>.
           </p>
         {:else}
-          <p class="lead">Everything is ready. Open this address on any tablet, TV browser, or kiosk frame — or <a class="ext-link" href={localFlasherUrl} target="_blank" rel="noopener noreferrer">flash a $30 Android frame from your browser ↗</a>:</p>
+          <p class="lead">Everything is ready. Open this address on any tablet, TV browser, or kiosk frame:</p>
           <div class="inline-row">
             <div class="url-box">{typeof window !== 'undefined' ? window.location.origin : 'http://perchframe:8082'}</div>
             <button type="button" class="action-btn" onclick={copyFrameUrl}>{copied ? 'Copied ✓' : 'Copy'}</button>
+          </div>
+
+          <div class="inline-row" style="flex-wrap:wrap;gap:8px">
+            <a class="action-btn" href={localFlasherUrl} target="_blank" rel="noopener noreferrer">
+              ⚡ Flash an Android Frame ↗
+            </a>
+            <span class="sub">Or pair a TRMNL / Raspberry Pi E-Ink display anytime under <strong>Yard → Frames</strong>.</span>
           </div>
 
           <div class="pin-suggest-box">
@@ -895,7 +941,7 @@
                     pinInput = '';
                   }}
                 >
-                  Remove PIN
+                  Remove Passcode
                 </button>
               {:else if !envManagedPin && removePinRequested}
                 <button
@@ -905,7 +951,7 @@
                     removePinRequested = false;
                   }}
                 >
-                  Keep Existing PIN
+                  Keep Existing Passcode
                 </button>
               {/if}
             </div>
@@ -921,7 +967,7 @@
                 }}
                 placeholder={
                   removePinRequested
-                    ? 'PIN will be removed on Save (or type 4+ chars to set a new one)'
+                    ? 'Passcode will be removed on Save (or type 4+ chars to set a new one)'
                     : hasPin
                       ? 'Enter new passcode (4+ chars) to change — leave blank to keep current'
                       : 'Optional passcode (4+ characters) — leave blank to keep LAN-open'
@@ -954,7 +1000,9 @@
             </button>
           {/if}
           {#if step < STEPS.length - 1}
-            <button type="button" class="action-btn primary" onclick={() => (step += 1)}>Next →</button>
+            <button type="button" class="action-btn primary" disabled={probing} onclick={handleNextStep}>
+              {probing && step === 0 ? 'Testing...' : 'Next →'}
+            </button>
           {:else}
             <button type="button" class="action-btn primary" disabled={saving || pinTooShort} onclick={finish}>
               {saving ? 'Saving...' : replacingLiveWithDemo && confirmDemoSwitch ? 'Confirm Demo Yard' : settings.setup_completed ? 'Save & Finish' : 'Start Watching →'}

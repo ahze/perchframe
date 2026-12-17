@@ -15,9 +15,14 @@ func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
 	if s.auth.IsAdminRequest(r) {
 		return true
 	}
+	msg := "Admin passcode required"
+	if s.auth.Corrupt() {
+		msg = auth.ErrCorruptAuth.Error()
+	}
 	writeJSON(w, http.StatusUnauthorized, map[string]any{
-		"error":         "Admin passcode required",
+		"error":         msg,
 		"auth_required": true,
+		"auth_corrupt":  s.auth.Corrupt(),
 	})
 	return false
 }
@@ -45,7 +50,7 @@ func (s *Server) handleAuthUnlock(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, code, map[string]string{"error": err.Error()})
 		return
 	}
-	s.auth.IssueCookie(w)
+	s.auth.IssueCookieForRequest(w, r)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":             true,
 		"admin_unlocked": true,
@@ -96,7 +101,7 @@ func (s *Server) handleAuthPIN(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if pin != "" {
-		s.auth.IssueCookie(w)
+		s.auth.IssueCookieForRequest(w, r)
 	} else {
 		s.auth.ClearCookie(w)
 	}
