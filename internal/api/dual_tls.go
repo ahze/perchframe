@@ -138,6 +138,11 @@ func buildLocalTLSConfig(dataDir string) (*tls.Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	var certsDir string
+	if strings.TrimSpace(dataDir) != "" {
+		certsDir = filepath.Join(dataDir, "tls-certs")
+		_ = os.MkdirAll(certsDir, 0o700)
+	}
 	const maxSNICache = 64
 	var (
 		cacheMu    sync.Mutex
@@ -158,7 +163,7 @@ func buildLocalTLSConfig(dataDir string) (*tls.Config, error) {
 				return cert, nil
 			}
 			cacheMu.Unlock()
-			cert, err := signHostCert(privKey, sni)
+			cert, err := loadOrSignHostCert(certsDir, privKey, sni)
 			if err != nil {
 				return baseCert, nil
 			}
@@ -176,15 +181,89 @@ func buildLocalTLSConfig(dataDir string) (*tls.Config, error) {
 	}, nil
 }
 
+func sanitizeCertFilename(host string) string {
+	if host == "" {
+		return "_default"
+	}
+	var b strings.Builder
+	for _, r := range strings.ToLower(host) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '.' || r == '-' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	out := strings.Trim(b.String(), ".")
+	if out == "" {
+		return "_default"
+	}
+	if len(out) > 120 {
+		out = out[:120]
+	}
+	return out
+}
+
+func loadPersistedCert(certPath string, priv *ecdsa.PrivateKey) *tls.Certificate {
+	if certPath == "" || priv == nil {
+		return nil
+	}
+	raw, err := os.ReadFile(certPath)
+	if err != nil {
+		return nil
+	}
+	blk, _ := pem.Decode(raw)
+	if blk == nil || blk.Type != "CERTIFICATE" {
+		return nil
+	}
+	leaf, err := x509.ParseCertificate(blk.Bytes)
+	if err != nil {
+		return nil
+	}
+	// Reuse persisted cert only if it matches priv and has at least 30 days remaining.
+	pub, ok := leaf.PublicKey.(*ecdsa.PublicKey)
+	if !ok || !pub.Equal(&priv.PublicKey) {
+		return nil
+	}
+	if time.Now().Add(30 * 24 * time.Hour).After(leaf.NotAfter) {
+		return nil
+	}
+	return &tls.Certificate{
+		Certificate: [][]byte{blk.Bytes},
+		PrivateKey:  priv,
+		Leaf:        leaf,
+	}
+}
+
+func loadOrSignHostCert(certsDir string, priv *ecdsa.PrivateKey, extraHost string) (*tls.Certificate, error) {
+	var certPath string
+	if certsDir != "" {
+		certPath = filepath.Join(certsDir, sanitizeCertFilename(extraHost)+".pem")
+		if existing := loadPersistedCert(certPath, priv); existing != nil {
+			return existing, nil
+		}
+	}
+	cert, err := signHostCert(priv, extraHost)
+	if err != nil {
+		return nil, err
+	}
+	if certPath != "" && len(cert.Certificate) > 0 {
+		pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Certificate[0]})
+		_ = store.WriteAtomic(certPath, pemBytes, 0o600)
+	}
+	return cert, nil
+}
+
 func loadOrCreateBaseKey(dataDir string) (*tls.Certificate, *ecdsa.PrivateKey, error) {
-	var keyPath string
+	var keyPath, certsDir string
 	if strings.TrimSpace(dataDir) != "" {
 		_ = os.MkdirAll(dataDir, 0o755)
 		keyPath = filepath.Join(dataDir, "tls-local-key.pem")
+		certsDir = filepath.Join(dataDir, "tls-certs")
+		_ = os.MkdirAll(certsDir, 0o700)
 		if raw, err := os.ReadFile(keyPath); err == nil {
 			if blk, _ := pem.Decode(raw); blk != nil {
 				if k, err := x509.ParseECPrivateKey(blk.Bytes); err == nil {
-					cert, err := signHostCert(k, "")
+					cert, err := loadOrSignHostCert(certsDir, k, "")
 					if err == nil {
 						return cert, k, nil
 					}
@@ -202,7 +281,7 @@ func loadOrCreateBaseKey(dataDir string) (*tls.Certificate, *ecdsa.PrivateKey, e
 			_ = store.WriteAtomic(keyPath, pemBytes, 0o600)
 		}
 	}
-	cert, err := signHostCert(priv, "")
+	cert, err := loadOrSignHostCert(certsDir, priv, "")
 	if err != nil {
 		return nil, nil, err
 	}

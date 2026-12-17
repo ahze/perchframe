@@ -391,6 +391,7 @@
     screenOn?: () => void;
     reload?: () => void;
     checkForUpdate?: () => void;
+    installUpdate?: (tag: string, apkUrl: string, sha256: string) => void;
   }
 
   function nativeBridge(): NativeBridge | null {
@@ -547,10 +548,17 @@
     if (nb?.getInfo) {
       try {
         const info = JSON.parse(nb.getInfo());
-        if (typeof info?.version === 'string') apkVer = info.version;
+        if (typeof info?.version === 'string') {
+          const sha = typeof info?.sha256 === 'string' && info.sha256 ? ` (${info.sha256})` : '';
+          apkVer = `${info.version}${sha}`;
+        }
       } catch {
         // Ignore
       }
+    }
+    if (!apkVer && typeof window !== 'undefined') {
+      const qVer = new URLSearchParams(window.location.search).get('pf_app_ver') || '';
+      if (qVer) apkVer = qVer;
     }
     const nativeParam =
       nb && !isPreview
@@ -674,7 +682,15 @@
     sse.addEventListener('frame_command', (ev) => {
       try {
         const nb = nativeBridge();
-        const cmd: { action: string; view?: ViewName; bird?: string; value?: number } = JSON.parse((ev as MessageEvent).data);
+        const cmd: {
+          action: string;
+          view?: ViewName;
+          bird?: string;
+          value?: number;
+          version?: string;
+          apk_url?: string;
+          sha256?: string;
+        } = JSON.parse((ev as MessageEvent).data);
         if (cmd.action === 'brightness' && typeof cmd.value === 'number') {
           nb?.setBrightness?.(cmd.value);
           return;
@@ -688,7 +704,33 @@
           return;
         }
         if (cmd.action === 'update_app') {
-          nb?.checkForUpdate?.();
+          wakeFromNightPeek();
+          nb?.screenOn?.();
+          if (nb?.installUpdate && cmd.apk_url) {
+            void reportFrameNow(frameId, {
+              ota_status: `Woke screen and opened ${cmd.version || 'APK'} Install prompt on frame — tap Install on the touchscreen.`
+            });
+            nb.installUpdate(cmd.version || '', cmd.apk_url, cmd.sha256 || '');
+          } else if (nb?.checkForUpdate) {
+            let hasBridgeV3 = Boolean(nb?.installUpdate);
+            if (!hasBridgeV3 && nb?.getInfo) {
+              try {
+                hasBridgeV3 = Number(JSON.parse(nb.getInfo())?.bridge) >= 3;
+              } catch {
+                // Ignore
+              }
+            }
+            void reportFrameNow(frameId, {
+              ota_status: hasBridgeV3
+                ? 'Checking for latest app update on frame touchscreen…'
+                : 'Command received on frame (running pre-v3 APK, which only checks GitHub Releases — empty until v0.1.0 is tagged). Flash once via USB at /flash/ or tag v0.1.0 on GitHub to upgrade to local-server OTA.'
+            });
+            nb.checkForUpdate();
+          } else {
+            void reportFrameNow(frameId, {
+              ota_status: 'Device received command, but is running in a regular browser (or early APK without an OTA bridge).'
+            });
+          }
           return;
         }
         // Keep the Yard control panel open when driving another display of the same frame profile
@@ -854,6 +896,13 @@
       ensureSSEConnected();
       void load(range);
     };
+    const onNativeOtaStatus = (ev: Event) => {
+      if (isPreview) return;
+      const msg = String((ev as CustomEvent<string>).detail || '').trim();
+      if (msg) {
+        void reportFrameNow(frameId, { ota_status: msg });
+      }
+    };
     const winAny = window as unknown as { __perchframeNativeTick?: () => void };
     if (!isPreview) {
       connectSSE();
@@ -876,6 +925,7 @@
       window.addEventListener('pagehide', onUnload);
       window.addEventListener('beforeunload', onUnload);
       window.addEventListener('popstate', onPopState);
+      window.addEventListener('pf-ota-status', onNativeOtaStatus);
     }
     const onPreviewMsg = (ev: MessageEvent) => {
       if (!isPreview || ev.origin !== window.location.origin) return;
@@ -939,6 +989,7 @@
         window.removeEventListener('pagehide', onUnload);
         window.removeEventListener('beforeunload', onUnload);
         window.removeEventListener('popstate', onPopState);
+        window.removeEventListener('pf-ota-status', onNativeOtaStatus);
       }
     };
   });
@@ -969,11 +1020,14 @@
       }}
     />
   {:else}
-  {#if data && !data.birdnet_online && view !== 'gallery'}
+  {#if data && (!data.birdnet_online || loadError) && view !== 'gallery'}
     <div class="offline-banner" role="status" aria-live="polite">
       <span class="live-dot" style="background:#f59e0b"></span>
-      Reconnecting to BirdNET-Go...
+      {loadError ? 'Reconnecting to PerchFrame server…' : 'Reconnecting to BirdNET source…'}
       <button type="button" class="action-btn" onclick={() => load(range)}>Retry</button>
+      {#if loadError}
+        <button type="button" class="action-btn" onclick={() => window.location.reload()}>Reload</button>
+      {/if}
     </div>
   {/if}
 

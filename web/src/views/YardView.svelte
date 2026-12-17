@@ -4,6 +4,7 @@
   import {
     controlFrameHardware,
     deleteFrame,
+    fetchAPKVersions,
     formatTemp,
     getPrecacheStatus,
     handleBirdImgError,
@@ -21,7 +22,7 @@
     unlockAdmin,
     type PrecacheStatus
   } from '../lib/api';
-  import type { DisplayView, EInkDither, EInkFormat, EInkPresetId, FrameLayout, FrameProfile, MediaStyle, StateResponse, ThemeMode, ViewMode } from '../lib/types';
+  import type { APKVersionOption, DisplayView, EInkDither, EInkFormat, EInkPresetId, FrameLayout, FrameProfile, MediaStyle, StateResponse, ThemeMode, ViewMode } from '../lib/types';
   import FrameBuilder from '../lib/components/FrameBuilder.svelte';
   import {
     effectiveDimKind,
@@ -1400,16 +1401,50 @@
     selectFrame(editingFrame.id);
   }
 
+  let apkVersions = $state<APKVersionOption[]>([]);
+  let serverApkShortSha = $derived.by(() => {
+    const srv = apkVersions.find((x) => x.source === 'server') ?? apkVersions[0];
+    return srv?.sha256 ? srv.sha256.slice(0, 8).toLowerCase() : '';
+  });
+
+  let installedApkMatchesServer = $derived.by(() => {
+    const raw = (editingFrame.native_app_version || '').toLowerCase();
+    return Boolean(serverApkShortSha && raw.includes(serverApkShortSha));
+  });
+  let apkVersionsLoaded = $state(false);
+  let selectedApkId = $state('server');
+
+  $effect(() => {
+    if (editingFrame.native_app && !apkVersionsLoaded) {
+      apkVersionsLoaded = true;
+      void fetchAPKVersions().then((list) => {
+        apkVersions = list;
+        if (list.length > 0 && !list.some((x) => x.id === selectedApkId)) {
+          selectedApkId = list[0].id;
+        }
+      });
+    }
+  });
+
   async function remoteCmd(action: 'view' | 'reload' | 'night' | 'wake' | 'update_app', view?: string) {
     cmdError = '';
     try {
-      await sendFrameCommand(editingFrame.id, action, view);
+      let chosenLabel = '';
+      let updateOpts: { version?: string; apk_url?: string; sha256?: string } | undefined;
+      if (action === 'update_app' && selectedApkId !== 'auto') {
+        const opt = apkVersions.find((x) => x.id === selectedApkId);
+        if (opt) {
+          chosenLabel = opt.version + (opt.sha256 ? ` (${opt.sha256.slice(0, 8)})` : '');
+          updateOpts = { version: opt.version, apk_url: opt.apk_url, sha256: opt.sha256 };
+        }
+      }
+      await sendFrameCommand(editingFrame.id, action, view, undefined, updateOpts);
       cmdNote =
         action === 'update_app'
-          ? `Opened app update check on ${editingFrame.name}`
+          ? `Woke ${editingFrame.name} and opened the ${chosenLabel || 'app update'} prompt on its screen — tap Install on the frame to confirm.`
           : `Sent "${view || action}" to ${editingFrame.name}`;
       if (cmdTimer) clearTimeout(cmdTimer);
-      cmdTimer = setTimeout(() => (cmdNote = ''), 2400);
+      cmdTimer = setTimeout(() => (cmdNote = ''), action === 'update_app' ? 6500 : 2400);
     } catch (e) {
       cmdError = formatHardwareError(e, 'Command failed');
     }
@@ -1773,17 +1808,35 @@
                 <div class="hw-source-row">
                   <span class="st-sub">
                     {#if editingFrame.native_app}
-                      Hardware via PerchFrame Android App
+                      PerchFrame Android App
+                      {#if editingFrame.native_app_version}
+                        · <strong style="color:var(--text)">v{editingFrame.native_app_version.replace(/^v/i, '')}</strong>
+                      {/if}
                     {:else}
                       Hardware via WallPanel ({editingFrame.wallpanel_url?.replace(/^https?:\/\//i, '')})
                     {/if}
                   </span>
                   {#if editingFrame.native_app}
-                    <button type="button" class="link-inline" onclick={() => remoteCmd('update_app')}>Check App Update</button>
+                    <div class="apk-ota-controls">
+                      <select class="apk-ver-select" aria-label="Android app version to send" bind:value={selectedApkId}>
+                        {#each apkVersions as opt (opt.id)}
+                          <option value={opt.id}>{opt.label}{opt.sha256 ? ` · ${opt.sha256.slice(0, 8)}` : ''}</option>
+                        {/each}
+                        <option value="auto">Auto-Check Latest</option>
+                      </select>
+                      <button type="button" class="action-btn sm-btn" onclick={() => remoteCmd('update_app')}>
+                        Send Update →
+                      </button>
+                    </div>
                   {:else if editingFrame.wallpanel_url}
                     <button type="button" class="link-inline" onclick={openFrameAdvanced}>Change / Clear →</button>
                   {/if}
                 </div>
+                {#if editingFrame.native_app && editingFrame.current?.ota_status}
+                  <div class="ota-live-echo">
+                    <strong>{editingFrame.name}:</strong> {editingFrame.current.ota_status}
+                  </div>
+                {/if}
                 <div class="brt-hdr">
                   <span class="st-title">Screen Brightness</span>
                   <span class="st-sub">{Math.round((brightnessVal / 255) * 100)}%</span>
@@ -3108,13 +3161,17 @@
                 </div>
               </div>
               <div class="ctrl-group">
-                {#if editingFrame.native_app}
-                  <button class="action-btn sm-btn" onclick={() => remoteCmd('update_app')}>Check App Update</button>
-                {/if}
                 <button class="action-btn sm-btn" onclick={() => runHardware('screen_off')}>Screen Off</button>
                 <button class="action-btn sm-btn" onclick={() => runHardware('wake')}>Screen On</button>
               </div>
             </div>
+
+            {#if cmdError || cmdNote}
+              <div class="status-msg" class:err={Boolean(cmdError)}>
+                <span>{cmdError || cmdNote}</span>
+              </div>
+            {/if}
+
             <div class="detail-hw-grid">
               <div class="detail-hw-col">
                 <div class="brt-hdr">
@@ -3163,6 +3220,41 @@
                 </div>
               </div>
             </div>
+
+            {#if editingFrame.native_app}
+              <div class="apk-shell-box">
+                <div class="apk-shell-info">
+                  <div class="st-title" style="font-size:13px">
+                    Android Kiosk Shell (APK)
+                    {#if editingFrame.native_app_version}
+                      <span class="apk-ver-pill">Installed: v{editingFrame.native_app_version.replace(/^v/i, '')}</span>
+                    {/if}
+                    {#if installedApkMatchesServer}
+                      <span class="auto-hw-pill">✓ Up to date</span>
+                    {/if}
+                  </div>
+                  <div class="st-sub">
+                    PerchFrame UI, Studio, and artwork updates load automatically when your server updates — no APK update needed. Only push a new Kiosk APK over Wi-Fi when upgrading the native Android hardware shell (wakes {editingFrame.name} and opens an <strong>Install</strong> confirmation on its touchscreen without needing a USB cable).
+                  </div>
+                </div>
+                <div class="apk-ota-controls">
+                  <select class="apk-ver-select" aria-label="Android Kiosk APK version" bind:value={selectedApkId}>
+                    {#each apkVersions as opt (opt.id)}
+                      <option value={opt.id}>{opt.label}{opt.sha256 ? ` · ${opt.sha256.slice(0, 8)}` : ''}</option>
+                    {/each}
+                    <option value="auto">Auto-Check Latest</option>
+                  </select>
+                  <button type="button" class="action-btn sm-btn" onclick={() => remoteCmd('update_app')}>
+                    Push to Frame Screen →
+                  </button>
+                </div>
+                {#if editingFrame.current?.ota_status}
+                  <div class="ota-live-echo" style="flex-basis:100%">
+                    <strong>Live reply from {editingFrame.name}:</strong> {editingFrame.current.ota_status}
+                  </div>
+                {/if}
+              </div>
+            {/if}
           </div>
         {/if}
 
@@ -4666,6 +4758,65 @@
     border-radius: 8px;
     background: var(--surface-2);
     border: 1px solid var(--border);
+  }
+
+  .apk-ota-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .apk-ver-select {
+    padding: 5px 9px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font-size: 12px;
+    font-family: inherit;
+    max-width: 280px;
+  }
+
+  .apk-shell-box {
+    margin-top: 10px;
+    padding: 11px 13px;
+    border-radius: 10px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .apk-shell-info {
+    flex: 1 1 320px;
+    min-width: 0;
+  }
+
+  .apk-ver-pill {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--text);
+    vertical-align: middle;
+  }
+
+  .ota-live-echo {
+    padding: 8px 11px;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--accent) 11%, var(--surface));
+    border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--border));
+    color: var(--text);
+    font-size: 12.5px;
+    line-height: 1.45;
   }
 
   .link-inline {

@@ -741,14 +741,18 @@
         <div class="hint">Many Frameo boards ship with wireless ADB open on port 5555. Disabling it closes that port while keeping USB flashing and Wi-Fi app updates working.</div>
       </div>
 
-      <div class="apk-row">
-        <div>
-          APK Package: <code id="apkLabel">Official Release (perchframe-kiosk.apk)</code>
+      <div class="field" style="margin-top:12px">
+        <div class="label-row">
+          <label for="apkVersionSelect">App Version</label>
+          <label class="file-lbl">
+            <input id="apkFileInput" type="file" accept=".apk" />
+            + Use local .apk file…
+          </label>
         </div>
-        <label class="file-lbl">
-          <input id="apkFileInput" type="file" accept=".apk" />
-          Use local .apk file…
-        </label>
+        <select id="apkVersionSelect">
+          <option value="./perchframe-kiosk.apk" id="apkBundledOption">Bundled Release — perchframe-kiosk.apk</option>
+        </select>
+        <div class="hint" id="apkHint">Signed Android 7–16 Kiosk APK flashed directly in your browser.</div>
       </div>
     </section>
 
@@ -826,7 +830,6 @@
     const tzInput = document.getElementById("tzInput");
     const wifiAdbSelect = document.getElementById("wifiAdbSelect");
     const apkFileInput = document.getElementById("apkFileInput");
-    const apkLabel = document.getElementById("apkLabel");
     const flashBtn = document.getElementById("flashBtn");
     const errorBox = document.getElementById("errorBox");
     const successBox = document.getElementById("successBox");
@@ -909,6 +912,24 @@
       serverUrlInput.value = prefillServer;
     }
 
+    const apkVersionSelect = document.getElementById("apkVersionSelect");
+    const apkBundledOption = document.getElementById("apkBundledOption");
+    const apkHint = document.getElementById("apkHint");
+    let customApkBytes = null;
+
+    function selectedCliApkUrl() {
+      const scriptOrigin = preferredServerOrigin();
+      const baseDir = `${scriptOrigin}${window.location.pathname.replace(/\/?$/, "/")}`;
+      const val = apkVersionSelect ? apkVersionSelect.value : "./perchframe-kiosk.apk";
+      if (!val || val === "__custom__" || val === "./perchframe-kiosk.apk") {
+        return `${baseDir}perchframe-kiosk.apk`;
+      }
+      if (val.startsWith("/")) {
+        return `${scriptOrigin}${val}`;
+      }
+      return val;
+    }
+
     let liveServerDetected = false;
 
     function preferredServerOrigin() {
@@ -936,14 +957,15 @@
         const tz = tzInput.value || "America/New_York";
         const wadb = wifiAdbSelect ? wifiAdbSelect.value : "disable";
 
+        const cliApkUrl = selectedCliApkUrl();
         const shCmd =
-          `APK_URL="${baseDir}perchframe-kiosk.apk" WIFI_ADB="${wadb}" ` +
+          `APK_URL="${cliApkUrl}" WIFI_ADB="${wadb}" ` +
           `curl -fsSL "${baseDir}setup-frame.sh" | bash -s -- "${srv}" "${tz}"`;
         const psArgs = [
           srv ? `-ServerUrl "${srv}"` : "",
           `-Timezone "${tz}"`,
           `-WifiAdb "${wadb}"`,
-          `-ApkUrl "${baseDir}perchframe-kiosk.apk"`
+          `-ApkUrl "${cliApkUrl}"`
         ].filter(Boolean).join(" ");
         const psCmd = `irm "${baseDir}setup-frame.ps1" -OutFile setup-frame.ps1; powershell -ExecutionPolicy Bypass -File .\\setup-frame.ps1 ${psArgs}`;
 
@@ -1044,6 +1066,41 @@
 
     tzInput.addEventListener("change", renderCliBanner);
     if (wifiAdbSelect) wifiAdbSelect.addEventListener("change", renderCliBanner);
+    if (apkVersionSelect) apkVersionSelect.addEventListener("change", renderCliBanner);
+
+    (async () => {
+      try {
+        const res = await fetch("/api/apk/versions", { cache: "no-store" });
+        if (res.ok && apkVersionSelect) {
+          const payload = await res.json();
+          const versions = Array.isArray(payload.versions) ? payload.versions : [];
+          if (versions.length > 0) {
+            apkVersionSelect.innerHTML = "";
+            for (const v of versions) {
+              const opt = document.createElement("option");
+              opt.value = v.apk_url || "./perchframe-kiosk.apk";
+              const shortSha = v.sha256 ? ` · ${String(v.sha256).slice(0, 8)}` : "";
+              opt.textContent = `${v.label}${shortSha}`;
+              apkVersionSelect.appendChild(opt);
+            }
+            return;
+          }
+        }
+      } catch {
+        // Static site (perchframe.org/flash/) without Go backend
+      }
+      try {
+        const mres = await fetch("./apk-meta.json", { cache: "no-store" });
+        if (mres.ok && apkBundledOption) {
+          const meta = await mres.json();
+          if (meta && meta.apk_version) {
+            apkBundledOption.textContent = `Bundled Release — v${meta.apk_version} (build ${meta.apk_version_code || 100})`;
+          }
+        }
+      } catch {
+        // Ignore
+      }
+    })();
 
     // Optional real hardware photos (drop into ./photos/step-1.jpg .. step-4.jpg and add keys here)
     const STEP_PHOTOS = {};
@@ -1068,13 +1125,24 @@
       renderCliBanner();
     }
 
-    let customApkBytes = null;
     apkFileInput.addEventListener("change", async () => {
       const f = apkFileInput.files && apkFileInput.files[0];
       if (!f) return;
       const buf = await f.arrayBuffer();
       customApkBytes = new Uint8Array(buf);
-      apkLabel.textContent = `${f.name} (${(customApkBytes.byteLength / 1024).toFixed(1)} KB)`;
+      if (apkVersionSelect) {
+        let customOpt = apkVersionSelect.querySelector('option[value="__custom__"]');
+        if (!customOpt) {
+          customOpt = document.createElement("option");
+          customOpt.value = "__custom__";
+          apkVersionSelect.prepend(customOpt);
+        }
+        customOpt.textContent = `Local file: ${f.name} (${(customApkBytes.byteLength / 1024).toFixed(1)} KB)`;
+        apkVersionSelect.value = "__custom__";
+      }
+      if (apkHint) {
+        apkHint.textContent = `Loaded custom APK from disk: ${f.name} (${(customApkBytes.byteLength / 1024).toFixed(1)} KB).`;
+      }
     });
 
     function resetSteps() {
@@ -1109,12 +1177,16 @@
     }
 
     async function loadApkBytes() {
-      if (customApkBytes) return customApkBytes;
-      appendLog("Fetching signed perchframe-kiosk.apk...");
-      const res = await fetch("./perchframe-kiosk.apk", { cache: "no-cache" });
+      const chosen = apkVersionSelect ? apkVersionSelect.value : "./perchframe-kiosk.apk";
+      if (chosen === "__custom__" && customApkBytes) {
+        return customApkBytes;
+      }
+      const targetUrl = chosen && chosen !== "__custom__" ? chosen : "./perchframe-kiosk.apk";
+      appendLog(`Fetching signed APK (${targetUrl})...`);
+      const res = await fetch(targetUrl, { cache: "no-cache" });
       if (!res.ok) {
         throw new Error(
-          `Could not download ./perchframe-kiosk.apk (HTTP ${res.status}). Click "Use local .apk file…" above to select perchframe-kiosk.apk manually.`
+          `Could not download ${targetUrl} (HTTP ${res.status}). Click "+ Use local .apk file…" above to select perchframe-kiosk.apk manually.`
         );
       }
       const buf = await res.arrayBuffer();

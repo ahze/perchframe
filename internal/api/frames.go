@@ -31,6 +31,8 @@ type FrameNow struct {
 	Style     string `json:"style,omitempty"`
 	Layout    string `json:"layout,omitempty"`
 	Night     bool   `json:"night,omitempty"`
+	OTAStatus string `json:"ota_status,omitempty"`
+	OTAAt     string `json:"ota_at,omitempty"`
 	UpdatedAt string `json:"updated_at,omitempty"`
 }
 
@@ -978,8 +980,17 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	isNative := r.URL.Query().Get("native") == "1"
 	isPreview := r.URL.Query().Get("preview") == "1"
 	apkVer := strings.TrimSpace(r.URL.Query().Get("apk"))
-	if len(apkVer) > 24 {
-		apkVer = apkVer[:24]
+	if apkVer == "" && isNative {
+		if ua := r.UserAgent(); strings.Contains(ua, "PerchFrame-Kiosk/") {
+			after := ua[strings.Index(ua, "PerchFrame-Kiosk/")+len("PerchFrame-Kiosk/"):]
+			if sp := strings.IndexAny(after, " \t;)"); sp >= 0 {
+				after = after[:sp]
+			}
+			apkVer = strings.TrimSpace(after)
+		}
+	}
+	if len(apkVer) > 32 {
+		apkVer = apkVer[:32]
 	}
 	if isNative && !isPreview && frameID != "default" && (strings.HasPrefix(frameID, "frame-") || s.auth.IsAdminRequest(r)) {
 		s.ensureNativeFrame(frameID, r.URL.Query().Get("name"))
@@ -1375,7 +1386,15 @@ echo "PerchFrame Inky frame '$FRAME_ID' (script v$PF_SCRIPT_VERSION) installed a
 		nowState.Bird = strings.TrimSpace(nowState.Bird)
 		nowState.Style = strings.TrimSpace(nowState.Style)
 		nowState.Layout = strings.TrimSpace(nowState.Layout)
-		nowState.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+		nowState.OTAStatus = strings.TrimSpace(nowState.OTAStatus)
+		if len(nowState.OTAStatus) > 360 {
+			nowState.OTAStatus = nowState.OTAStatus[:360]
+		}
+		nowUTC := time.Now().UTC()
+		nowState.UpdatedAt = nowUTC.Format(time.RFC3339)
+		if nowState.OTAStatus != "" {
+			nowState.OTAAt = nowState.UpdatedAt
+		}
 
 		s.mu.Lock()
 		if id != "default" {
@@ -1387,6 +1406,21 @@ echo "PerchFrame Inky frame '$FRAME_ID' (script v$PF_SCRIPT_VERSION) installed a
 		}
 		if s.frameNow == nil {
 			s.frameNow = make(map[string]FrameNow)
+		}
+		if prev, ok := s.frameNow[id]; ok {
+			if nowState.View == "" {
+				nowState.View = prev.View
+				nowState.Bird = prev.Bird
+				nowState.Style = prev.Style
+				nowState.Layout = prev.Layout
+				nowState.Night = prev.Night
+			}
+			if nowState.OTAStatus == "" && prev.OTAStatus != "" {
+				if t, err := time.Parse(time.RFC3339, prev.OTAAt); err == nil && nowUTC.Sub(t) < 5*time.Minute {
+					nowState.OTAStatus = prev.OTAStatus
+					nowState.OTAAt = prev.OTAAt
+				}
+			}
 		}
 		s.frameNow[id] = nowState
 		s.mu.Unlock()
@@ -1404,9 +1438,12 @@ echo "PerchFrame Inky frame '$FRAME_ID' (script v$PF_SCRIPT_VERSION) installed a
 			return
 		}
 		var cmd struct {
-			Action string `json:"action"` // "view" | "reload" | "night" | "wake" | "show_bird"
-			View   string `json:"view,omitempty"`
-			Bird   string `json:"bird,omitempty"`
+			Action  string `json:"action"` // "view" | "reload" | "night" | "wake" | "show_bird" | "update_app"
+			View    string `json:"view,omitempty"`
+			Bird    string `json:"bird,omitempty"`
+			Version string `json:"version,omitempty"`
+			APKURL  string `json:"apk_url,omitempty"`
+			SHA256  string `json:"sha256,omitempty"`
 		}
 		if err := decodeJSON(w, r, &cmd); err != nil {
 			http.Error(w, "invalid json", http.StatusBadRequest)
@@ -1426,7 +1463,20 @@ echo "PerchFrame Inky frame '$FRAME_ID' (script v$PF_SCRIPT_VERSION) installed a
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bird name required"})
 				return
 			}
-		case "reload", "night", "wake", "update_app":
+		case "update_app":
+			cmd.Version = strings.TrimSpace(cmd.Version)
+			cmd.APKURL = strings.TrimSpace(cmd.APKURL)
+			cmd.SHA256 = strings.ToLower(strings.TrimSpace(cmd.SHA256))
+			if cmd.APKURL != "" {
+				allowed := cmd.APKURL == "/flash/perchframe-kiosk.apk" ||
+					strings.HasPrefix(cmd.APKURL, "/flash/apk?tag=") ||
+					strings.HasPrefix(cmd.APKURL, "https://github.com/ahze/perchframe/releases/download/")
+				if !allowed {
+					writeJSON(w, http.StatusBadRequest, map[string]string{"error": "untrusted apk_url"})
+					return
+				}
+			}
+		case "reload", "night", "wake":
 		default:
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid action"})
 			return

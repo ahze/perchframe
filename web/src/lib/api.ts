@@ -1,4 +1,4 @@
-import type { FrameLayout, FrameNow, FrameProfile, RangeMode, SpeciesFacts, StateResponse, UISettings } from './types';
+import type { APKVersionOption, FrameLayout, FrameNow, FrameProfile, RangeMode, SpeciesFacts, StateResponse, UISettings } from './types';
 
 const factsCache = new Map<string, SpeciesFacts>();
 const MAX_FACTS_CACHE = 256;
@@ -97,11 +97,15 @@ export async function sendFrameCommand(
   id: string,
   action: 'view' | 'reload' | 'night' | 'wake' | 'show_bird' | 'update_app',
   view?: string,
-  bird?: string
+  bird?: string,
+  updateOpts?: { version?: string; apk_url?: string; sha256?: string }
 ): Promise<void> {
   const payload: Record<string, string> = { action };
   if (view) payload.view = view;
   if (bird) payload.bird = bird;
+  if (updateOpts?.version) payload.version = updateOpts.version;
+  if (updateOpts?.apk_url) payload.apk_url = updateOpts.apk_url;
+  if (updateOpts?.sha256) payload.sha256 = updateOpts.sha256;
   const res = await fetch(`/api/frames/${encodeURIComponent(id)}/command`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -109,6 +113,17 @@ export async function sendFrameCommand(
   });
   if (!res.ok) {
     throw new Error(`frame command failed: ${res.status}`);
+  }
+}
+
+export async function fetchAPKVersions(): Promise<APKVersionOption[]> {
+  try {
+    const res = await fetch('/api/apk/versions', { cache: 'no-store' });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { versions?: APKVersionOption[] };
+    return Array.isArray(data.versions) ? data.versions : [];
+  } catch {
+    return [];
   }
 }
 
