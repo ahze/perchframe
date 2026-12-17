@@ -131,39 +131,56 @@
     },
     field_guide: {
       label: 'Field Guide',
-      desc: 'Hero portrait paired with species traits & recent log',
+      desc: 'Full-height hero portrait paired with species traits & recent log',
       previewBoxes: [
-        { x: 0, y: 0, w: 6, h: 7 },
-        { x: 6, y: 0, w: 6, h: 4 },
-        { x: 6, y: 4, w: 6, h: 3 },
-        { x: 0, y: 7, w: 12, h: 1 }
+        { x: 0, y: 0, w: 6, h: 8 },
+        { x: 6, y: 0, w: 6, h: 5 },
+        { x: 6, y: 5, w: 6, h: 3 }
       ],
       build: () =>
         makeSlide('Field Guide', [
-          { id: 't1', type: 'bird_hero', x: 0, y: 0, w: 6, h: 7, z: 1, surface: 'frameless', frameless: true, show_header: false, config: { slot: 'auto', show_name: true, show_sci: true, show_badge: true } },
-          { id: 't2', type: 'field_guide', x: 6, y: 0, w: 6, h: 4, z: 2, surface: 'card', frameless: false, show_header: true, config: { show_traits: true, show_note: true } },
-          { id: 't3', type: 'recent_log', x: 6, y: 4, w: 6, h: 3, z: 2, surface: 'card', frameless: false, show_header: true, config: { limit: '5', show_time: true } },
-          { id: 't4', type: 'yard_tally', x: 0, y: 7, w: 12, h: 1, z: 2, surface: 'card', frameless: false, show_header: false, config: { show_brand: true } }
+          { id: 't1', type: 'bird_hero', x: 0, y: 0, w: 6, h: 8, z: 1, surface: 'frameless', frameless: true, show_header: false, config: { slot: 'auto', show_name: true, show_sci: true, show_badge: true } },
+          { id: 't2', type: 'field_guide', x: 6, y: 0, w: 6, h: 5, z: 2, surface: 'card', frameless: false, show_header: true, config: { show_traits: true, show_note: true } },
+          { id: 't3', type: 'recent_log', x: 6, y: 5, w: 6, h: 3, z: 2, surface: 'card', frameless: false, show_header: true, config: { limit: '4', show_time: true } }
         ])
     },
     last4: {
-      label: 'Last 4 Birds',
-      desc: 'Four unique recent visitors side by side',
+      label: 'Recent Quartet (2×2)',
+      desc: 'Four unique recent visitors in a roomy 2×2 showcase',
       previewBoxes: [
-        { x: 0, y: 0, w: 3, h: 7 },
-        { x: 3, y: 0, w: 3, h: 7 },
-        { x: 6, y: 0, w: 3, h: 7 },
-        { x: 9, y: 0, w: 3, h: 7 },
-        { x: 0, y: 7, w: 12, h: 1 }
+        { x: 0, y: 0, w: 6, h: 4 },
+        { x: 6, y: 0, w: 6, h: 4 },
+        { x: 0, y: 4, w: 6, h: 4 },
+        { x: 6, y: 4, w: 6, h: 4 }
       ],
-      build: () =>
-        makeSlide('Last 4 Birds', [
-          { id: 't1', type: 'bird_hero', x: 0, y: 0, w: 3, h: 7, z: 1, surface: 'frameless', frameless: true, show_header: false, config: { slot: 'auto', show_name: true, show_sci: true, show_badge: true } },
-          { id: 't2', type: 'bird_hero', x: 3, y: 0, w: 3, h: 7, z: 1, surface: 'frameless', frameless: true, show_header: false, config: { slot: 'auto', show_name: true, show_sci: true, show_badge: true } },
-          { id: 't3', type: 'bird_hero', x: 6, y: 0, w: 3, h: 7, z: 1, surface: 'frameless', frameless: true, show_header: false, config: { slot: 'auto', show_name: true, show_sci: true, show_badge: true } },
-          { id: 't4', type: 'bird_hero', x: 9, y: 0, w: 3, h: 7, z: 1, surface: 'frameless', frameless: true, show_header: false, config: { slot: 'auto', show_name: true, show_sci: true, show_badge: true } },
-          { id: 't5', type: 'yard_tally', x: 0, y: 7, w: 12, h: 1, z: 2, surface: 'card', frameless: false, show_header: false, config: { show_brand: true } }
-        ])
+      build: () => ({
+        ...makeSlide('Recent Quartet', [
+          { id: 't1', type: 'bird_hero', x: 0, y: 0, w: 6, h: 4, z: 1, surface: 'frameless', frameless: true, show_header: false, config: { slot: 'auto', show_name: true, show_sci: false, show_badge: true } },
+          { id: 't2', type: 'bird_hero', x: 6, y: 0, w: 6, h: 4, z: 1, surface: 'frameless', frameless: true, show_header: false, config: { slot: 'auto', show_name: true, show_sci: false, show_badge: true } },
+          { id: 't3', type: 'bird_hero', x: 0, y: 4, w: 6, h: 4, z: 1, surface: 'frameless', frameless: true, show_header: false, config: { slot: 'auto', show_name: true, show_sci: false, show_badge: true } },
+          { id: 't4', type: 'bird_hero', x: 6, y: 4, w: 6, h: 4, z: 1, surface: 'frameless', frameless: true, show_header: false, config: { slot: 'auto', show_name: true, show_sci: false, show_badge: true } }
+        ]),
+        min_birds: 2
+      })
+    },
+    eink_snapshot: {
+      label: 'Yard Snapshot (2-Up)',
+      desc: 'Top two visitors paired with dawn chorus chart & yard tally',
+      previewBoxes: [
+        { x: 0, y: 0, w: 6, h: 5 },
+        { x: 6, y: 0, w: 6, h: 5 },
+        { x: 0, y: 5, w: 8, h: 3 },
+        { x: 8, y: 5, w: 4, h: 3 }
+      ],
+      build: () => ({
+        ...makeSlide('Yard Snapshot', [
+          { id: 't1', type: 'bird_hero', x: 0, y: 0, w: 6, h: 5, z: 1, surface: 'frameless', frameless: true, show_header: false, config: { slot: '1', show_name: true, show_sci: false, show_badge: true } },
+          { id: 't2', type: 'bird_hero', x: 6, y: 0, w: 6, h: 5, z: 1, surface: 'frameless', frameless: true, show_header: false, config: { slot: '2', show_name: true, show_sci: false, show_badge: true } },
+          { id: 't3', type: 'hourly_chart', x: 0, y: 5, w: 8, h: 3, z: 2, surface: 'card', frameless: false, show_header: true, config: { show_labels: true } },
+          { id: 't4', type: 'yard_tally', x: 8, y: 5, w: 4, h: 3, z: 2, surface: 'card', frameless: false, show_header: false, config: { show_brand: true } }
+        ]),
+        min_birds: 2
+      })
     },
     dashboard: {
       label: 'Yard Dashboard',
@@ -218,37 +235,36 @@
   const REEL_PACKS: Array<{ id: string; label: string; desc: string; einkOk: boolean; build: () => FrameSlide[] }> = [
     {
       id: 'classic_mix',
-      label: 'Default 6-Slide Reel',
-      desc: 'Gallery, Field Guide, Last 4 Birds, Shadowbox, Journal & Species',
+      label: 'Default 4-Slide Ambient Reel',
+      desc: 'Gallery (repeats), Field Guide, Recent Quartet & Shadowbox',
       einkOk: false,
       build: () => [
         { ...PRESETS.og_fullbleed.build(), repeat_every: 1 },
         PRESETS.field_guide.build(),
         PRESETS.last4.build(),
-        makeBuiltinSlide('shadowbox'),
-        makeBuiltinSlide('journal'),
-        makeBuiltinSlide('species')
+        makeBuiltinSlide('shadowbox')
       ]
     },
     {
       id: 'eink_trio',
-      label: 'E-Ink Trio (3 Slides)',
-      desc: 'Field Guide, Last 4 Birds & Yard Dashboard without live clocks',
+      label: 'E-Ink Duo (Battery Smart)',
+      desc: 'Field Guide & 2-up Yard Snapshot without live clocks',
       einkOk: true,
       build: () =>
-        [PRESETS.field_guide.build(), PRESETS.last4.build(), PRESETS.dashboard.build()].map((s) => ({
+        [PRESETS.field_guide.build(), PRESETS.eink_snapshot.build()].map((s) => ({
           ...s,
-          overlay: { ...s.overlay, show_time: false }
+          duration_sec: 0,
+          overlay: { ...s.overlay, floating: false, show_time: false }
         }))
     },
     {
       id: 'art_showcase',
       label: 'Art Showcase (3 Slides)',
-      desc: 'Gallery Hero, Last 4 Birds & 13.3" Wall Art',
+      desc: 'Gallery Hero, Recent Quartet & 13.3" Wall Art',
       einkOk: true,
       build: () =>
         [PRESETS.og_fullbleed.build(), PRESETS.last4.build(), PRESETS.wall13.build()].map((s) =>
-          frame.device_type === 'eink' ? { ...s, overlay: { ...s.overlay, show_time: false } } : s
+          frame.device_type === 'eink' ? { ...s, overlay: { ...s.overlay, floating: false, show_time: false } } : s
         )
     },
     {
@@ -1649,7 +1665,7 @@
           }}
         ></button>
       {/if}
-      <!-- LEFT RAIL: ALWAYS-VISIBLE KEYNOTE SLIDE NAVIGATOR -->
+      <!-- LEFT RAIL: ALWAYS-VISIBLE FRAME STUDIO SLIDE NAVIGATOR -->
       {#if !previewMode}
         <aside
           class="st-rail"
@@ -2235,7 +2251,7 @@
         </div>
       </section>
 
-      <!-- RIGHT RAIL: CONTEXT-AWARE KEYNOTE FORMAT INSPECTOR (SLIDE vs WIDGET) -->
+      <!-- RIGHT RAIL: CONTEXT-AWARE FRAME STUDIO FORMAT INSPECTOR (SLIDE vs WIDGET) -->
       {#if !previewMode}
         <aside class="st-inspector" class:drawer-open={inspectorDrawerOpen}>
           {#if isCustomSlide}
@@ -2302,7 +2318,7 @@
                 </div>
 
                 {#if frame.device_type === 'eink'}
-                  <div class="insp-note">Advances automatically on each E-Ink wakeup.</div>
+                  <div class="insp-note">Smart wake: advances on new bird arrivals (HTTP 304 when quiet) to save battery.</div>
                 {:else}
                   <label class="fld">
                     <span>Hold Duration</span>
@@ -2409,25 +2425,27 @@
                   </div>
 
                   {#if activeSlide.overlay.enabled}
-                    <div class="fld">
-                      <span>Bar Style</span>
-                      <div class="seg full-seg">
-                        <button
-                          type="button"
-                          class:active={!activeSlide.overlay.floating}
-                          onclick={() => mutateActiveSlide((sl) => { sl.overlay = { ...sl.overlay, floating: false }; })}
-                        >
-                          Docked
-                        </button>
-                        <button
-                          type="button"
-                          class:active={Boolean(activeSlide.overlay.floating)}
-                          onclick={() => mutateActiveSlide((sl) => { sl.overlay = { ...sl.overlay, floating: true }; })}
-                        >
-                          Floating
-                        </button>
+                    {#if frame.device_type !== 'eink'}
+                      <div class="fld">
+                        <span>Bar Style</span>
+                        <div class="seg full-seg">
+                          <button
+                            type="button"
+                            class:active={!activeSlide.overlay.floating}
+                            onclick={() => mutateActiveSlide((sl) => { sl.overlay = { ...sl.overlay, floating: false }; })}
+                          >
+                            Docked
+                          </button>
+                          <button
+                            type="button"
+                            class:active={Boolean(activeSlide.overlay.floating)}
+                            onclick={() => mutateActiveSlide((sl) => { sl.overlay = { ...sl.overlay, floating: true }; })}
+                          >
+                            Floating
+                          </button>
+                        </div>
                       </div>
-                    </div>
+                    {/if}
 
                     <div class="pill-toggles">
                       <button
@@ -2524,7 +2542,9 @@
                   <span>Surface</span>
                   <div class="seg full-seg">
                     <button type="button" class:active={tileSurface(selectedTile) === 'card'} onclick={() => setTileSurface('card')}>Card</button>
-                    <button type="button" class:active={tileSurface(selectedTile) === 'glass'} onclick={() => setTileSurface('glass')}>Glass</button>
+                    {#if frame.device_type !== 'eink'}
+                      <button type="button" class:active={tileSurface(selectedTile) === 'glass'} onclick={() => setTileSurface('glass')}>Glass</button>
+                    {/if}
                     <button type="button" class:active={tileSurface(selectedTile) === 'frameless'} onclick={() => setTileSurface('frameless')}>Clear</button>
                   </div>
                 </div>
@@ -2696,7 +2716,7 @@
     cursor: default;
   }
 
-  /* TOP KEYNOTE TOOLBAR */
+  /* TOP FRAME STUDIO TOOLBAR */
   .st-top {
     position: relative;
     z-index: 110;
@@ -3097,7 +3117,7 @@
     color: var(--muted);
   }
 
-  /* 3-PANE KEYNOTE WORKSPACE BODY */
+  /* 3-PANE FRAME STUDIO WORKSPACE BODY */
   .st-body {
     flex: 1;
     min-height: 0;
@@ -3877,7 +3897,7 @@
     z-index: 35 !important;
   }
 
-  /* KEYNOTE 8-HANDLE SELECTION FRAME */
+  /* FRAME STUDIO 8-HANDLE SELECTION FRAME */
   .kh {
     position: absolute;
     width: 10px;
@@ -4179,7 +4199,7 @@
     color: var(--accent);
   }
 
-  /* RIGHT KEYNOTE FORMAT INSPECTOR */
+  /* RIGHT FRAME STUDIO FORMAT INSPECTOR */
   .st-inspector {
     display: flex;
     flex-direction: column;

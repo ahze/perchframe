@@ -14,15 +14,19 @@ extra_css = [
 nav = [
   { "Home" = "index.md" },
   { "Get Started" = "getting-started.md" },
-  { "Displays" = [
-    { "Android Photo Frames ($30 Kiosk)" = "displays/android-frames.md" },
-    { "TVs & Wall Monitors" = "displays/tv-and-monitors.md" },
-    { "E-Ink & TRMNL Panels" = "displays/eink-and-trmnl.md" },
-  ] },
-  { "Integrations" = [
+  { "Hardware Guide" = "hardware-guide.md" },
+  { "Guides" = [
+    { "Frame Studio & Reels" = "guides/frame-studio.md" },
+    { "Themes, Art & Yard Photos" = "guides/themes-and-artwork.md" },
     { "Sources, Frigate & Alerts" = "integrations.md" },
-    { "Custom Art Packs" = "custom-art-packs.md" },
-    { "Security & Access Control" = "security.md" },
+    { "Custom Art Packs (pack.json)" = "custom-art-packs.md" },
+    { "Security & Guest Lock" = "security.md" },
+    { "Troubleshooting & FAQ" = "guides/troubleshooting.md" },
+  ] },
+  { "Displays" = [
+    { "Android Photo Frames & Tablets" = "displays/android-frames.md" },
+    { "E-Ink & TRMNL Panels" = "displays/eink-and-trmnl.md" },
+    { "TVs & Wall Monitors" = "displays/tv-and-monitors.md" },
   ] },
   { "Web Flasher" = "/flash/" },
   { "Live Demo" = "/demo/" },

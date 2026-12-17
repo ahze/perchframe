@@ -4,7 +4,7 @@
   import ShadowboxView from '../../views/ShadowboxView.svelte';
   import JournalView from '../../views/JournalView.svelte';
   import SpeciesView from '../../views/SpeciesView.svelte';
-  import { fetchSpeciesFacts, weatherGlyph } from '../api';
+  import { fetchSpeciesFacts, formatTemp, handleBirdImgError, weatherGlyph } from '../api';
   import { effectiveSlideRepeatEvery, expandReelPlayback, photoUrlForStyle, resolveViewArtwork } from '../sky';
 
   interface Props {
@@ -64,7 +64,10 @@
   });
 
   let playbackSteps = $derived(
-    expandReelPlayback(baseSlides, layout)
+    expandReelPlayback(baseSlides, layout, {
+      speciesCount: data.species.length,
+      hideInteractive: Boolean(dockHidden)
+    })
   );
 
   let lastForcedSlideSync = '';
@@ -286,10 +289,24 @@
     const kind = activeSlide?.kind && activeSlide.kind !== 'custom' ? activeSlide.kind : 'gallery';
     onNowChange?.({ view: kind, bird: target?.common_name ?? '' });
     if (!target) return;
+    let cancelled = false;
     fetchSpeciesFacts(target.common_name, target.scientific_name)
-      .then((f) => (topFacts = f))
+      .then((f) => {
+        if (!cancelled) topFacts = f;
+      })
       .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   });
+
+  let effTempUnit = $derived(data.frame.temp_unit || data.settings.temp_unit || 'F');
+  let slideHasHeroTile = $derived((activeSlide?.tiles ?? []).some((t) => t.type === 'bird_hero'));
+
+  function trimTime(tm?: string): string {
+    const s = (tm || '').trim();
+    return /^\d{2}:\d{2}:\d{2}$/.test(s) ? s.slice(0, 5) : s;
+  }
 
   let sortedTiles = $derived([...(activeSlide?.tiles ?? [])].sort((a, b) => (a.z ?? 1) - (b.z ?? 1)));
   let resolvedArt = $derived(resolveViewArtwork(data, 'gallery'));
@@ -473,12 +490,14 @@
               <span class="yard-title">{data.settings.title || 'Backyard Birds'}</span>
               {#if !data.birdnet_online}
                 <span class="ov-meta">· Reconnecting…</span>
-              {:else if activeSlide.overlay.floating}
-                <span class="ov-meta">· {data.species_today} species · {data.detections_today} calls</span>
+              {:else}
+                <span class="ov-meta">· {data.species_today} species · {data.detections_today} {data.detections_today === 1 ? 'call' : 'calls'}</span>
               {/if}
             </div>
             {#if data.is_yesterday_fallback}
-              <div class="ov-pill subtle-pill">From yesterday · waiting for dawn</div>
+              <div class="ov-pill subtle-pill">
+                {(data.local_hour ?? 8) < 10 ? "Yesterday's visitors · waiting for morning song" : 'Quiet so far today · showing recent visitors'}
+              </div>
             {/if}
           {/if}
         </div>
@@ -488,7 +507,7 @@
               {#if activeSlide.overlay.show_weather && data.weather?.available}
                 <span class="ov-wx">
                   <span>{weatherGlyph(data.weather.icon)}</span>
-                  <strong>{Math.round(data.weather.temp_f)}°</strong>
+                  <strong>{formatTemp(data.weather.temp_f, effTempUnit, data.weather.temp_c)}</strong>
                   <span class="ov-cond">{data.weather.condition}</span>
                 </span>
               {/if}
@@ -520,17 +539,20 @@
             {@const bird = pickBird(t)}
             {#if bird}
               {@const birdSrc = photoUrlForStyle(bird.photo_url, activeStyle, resolvedArt.packs)}
-              {@const isFullBleedPhoto = activeStyle === 'photo' && t.w >= 10 && t.h >= 7}
+              {@const isFullBleedHero = t.w >= 10 && t.h >= 7}
+              {@const isFullBleedPhoto = activeStyle === 'photo' && isFullBleedHero}
               {@const isColumnHero = t.w <= 4}
               {@const underFloat = Boolean(activeSlide?.overlay?.enabled && activeSlide?.overlay?.floating && t.y === 0)}
               <button
                 type="button"
                 class="hero-btn"
+                class:large-hero={isFullBleedHero}
                 class:full-bleed-photo={isFullBleedPhoto}
                 class:col-hero={isColumnHero}
                 class:under-float={underFloat && !isFullBleedPhoto}
                 class:is-photo={activeStyle === 'photo'}
                 class:is-classic={activeStyle === 'classic'}
+                class:from-yesterday={Boolean(bird.from_yesterday)}
                 onclick={() => onOpenModal(bird)}
               >
                 <div class="hero-art">
@@ -544,11 +566,23 @@
                       localHour={data.local_hour}
                     />
                   {:else}
-                    <img src={birdSrc} alt={bird.common_name} draggable={false} />
+                    <img src={birdSrc} alt={bird.common_name} draggable={false} onerror={handleBirdImgError} />
                   {/if}
                 </div>
                 {#if cfgBool(t, 'show_name', true) || cfgBool(t, 'show_sci', true) || cfgBool(t, 'show_badge', true)}
                   <div class="hero-caption">
+                    {#if bird.is_life_bird || bird.is_rare || bird.from_yesterday}
+                      <div class="hero-badges">
+                        {#if bird.is_life_bird}
+                          <span class="hero-pin life">★ New Life Bird</span>
+                        {:else if bird.is_rare}
+                          <span class="hero-pin rare">✦ Uncommon Visitor</span>
+                        {/if}
+                        {#if bird.from_yesterday}
+                          <span class="hero-pin yesterday">Yesterday</span>
+                        {/if}
+                      </div>
+                    {/if}
                     {#if cfgBool(t, 'show_name', true)}
                       <h2 class="hero-name">{bird.common_name}</h2>
                     {/if}
@@ -556,13 +590,20 @@
                       <div class="hero-sub">
                         {[
                           cfgBool(t, 'show_sci', true) ? bird.scientific_name : '',
-                          cfgBool(t, 'show_badge', true) ? `${bird.max_confidence}% · ${bird.last_time || ''}`.replace(/ · $/, '') : ''
+                          cfgBool(t, 'show_badge', true)
+                            ? [
+                                bird.from_yesterday ? 'Yesterday' : bird.count > 1 ? `${bird.count} visits` : 'Heard',
+                                trimTime(bird.last_time)
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')
+                            : ''
                         ]
                           .filter(Boolean)
                           .join(' · ')}
                       </div>
                     {/if}
-                    {#if t.w >= 6 && t.h >= 6 && data.frame.has_audio !== false && bird.audio_url && activeSlide?.overlay?.show_controls !== false}
+                    {#if !dockHidden && t.w >= 6 && t.h >= 6 && data.frame.has_audio !== false && bird.audio_url && activeSlide?.overlay?.show_controls !== false}
                       <span
                         role="button"
                         tabindex="0"
@@ -598,33 +639,38 @@
               </div>
             {/if}
           {:else if t.type === 'bird_strip'}
+            {@const stripList = stripBirds(t)}
             {#if t.show_header}<div class="kicker">Recent Birds</div>{/if}
-            <div class="strip-row">
-              {#each stripBirds(t) as b (b.common_name)}
-                {@const stripSrc = photoUrlForStyle(b.photo_url, activeStyle, resolvedArt.packs)}
-                <button type="button" class="strip-item" onclick={() => onOpenModal(b)}>
-                  <div class="strip-art">
-                    {#if activeStyle === 'paperbirb'}
-                      <PaperBird
-                        src={stripSrc}
-                        alt={b.common_name}
-                        speciesName={b.common_name}
-                        propsMode={data.frame.props_mode}
-                        weather={data.weather}
-                        localHour={data.local_hour}
-                        compact
-                      />
-                    {:else}
-                      <img src={stripSrc} alt={b.common_name} draggable={false} />
+            {#if stripList.length === 0}
+              <div class="sub">Waiting for more visitors today…</div>
+            {:else}
+              <div class="strip-row">
+                {#each stripList as b (b.common_name)}
+                  {@const stripSrc = photoUrlForStyle(b.photo_url, activeStyle, resolvedArt.packs)}
+                  <button type="button" class="strip-item" onclick={() => onOpenModal(b)}>
+                    <div class="strip-art">
+                      {#if activeStyle === 'paperbirb'}
+                        <PaperBird
+                          src={stripSrc}
+                          alt={b.common_name}
+                          speciesName={b.common_name}
+                          propsMode={data.frame.props_mode}
+                          weather={data.weather}
+                          localHour={data.local_hour}
+                          compact
+                        />
+                      {:else}
+                        <img src={stripSrc} alt={b.common_name} draggable={false} onerror={handleBirdImgError} />
+                      {/if}
+                    </div>
+                    <div class="strip-name">{b.common_name}</div>
+                    {#if cfgBool(t, 'show_time', true) && b.last_time}
+                      <div class="sub">{trimTime(b.last_time)}</div>
                     {/if}
-                  </div>
-                  <div class="strip-name">{b.common_name}</div>
-                  {#if cfgBool(t, 'show_time', true) && b.last_time}
-                    <div class="sub">{b.last_time}</div>
-                  {/if}
-                </button>
-              {/each}
-            </div>
+                  </button>
+                {/each}
+              </div>
+            {/if}
           {:else if t.type === 'clock'}
             {#if t.show_header}<div class="kicker">Local Time</div>{/if}
             <div class="big-val">{cfgBool(t, 'hour24', false) ? clock24Text : clockText}</div>
@@ -632,9 +678,9 @@
           {:else if t.type === 'weather'}
             {#if t.show_header}<div class="kicker">Weather</div>{/if}
             {#if data.weather?.available}
-              {@const useC = String(t.config?.unit ?? 'F').toUpperCase() === 'C'}
+              {@const useUnit = String(t.config?.unit ?? effTempUnit).toUpperCase()}
               <div class="big-val">
-                {useC ? `${Math.round(((data.weather.temp_f - 32) * 5) / 9)}°C` : `${Math.round(data.weather.temp_f)}°F`} {data.weather.condition}
+                {formatTemp(data.weather.temp_f, useUnit, data.weather.temp_c)} {data.weather.condition}
               </div>
               {#if cfgBool(t, 'show_sun', true) && (data.weather.sunrise || data.weather.sunset)}
                 <div class="sub">Sunrise {data.weather.sunrise} · Sunset {data.weather.sunset}</div>
@@ -647,12 +693,14 @@
             {#if t.show_header}<div class="kicker">Field Guide</div>{/if}
             {#if fgBird}
               <div class="fg-wrap">
-                <div class="fg-hdr">
-                  <div class="fg-title">{fgBird.common_name}</div>
-                  {#if fgBird.scientific_name}
-                    <div class="fg-sci">{fgBird.scientific_name}</div>
-                  {/if}
-                </div>
+                {#if !slideHasHeroTile}
+                  <div class="fg-hdr">
+                    <div class="fg-title">{fgBird.common_name}</div>
+                    {#if fgBird.scientific_name}
+                      <div class="fg-sci">{fgBird.scientific_name}</div>
+                    {/if}
+                  </div>
+                {/if}
                 {#if topFacts && cfgBool(t, 'show_traits', true)}
                   <div class="fg-traits">
                     {#if topFacts.habitat}
@@ -670,8 +718,8 @@
                   <blockquote class="fg-note">{topFacts.note}</blockquote>
                 {/if}
                 <div class="fg-foot">
-                  <span>{fgBird.count} {fgBird.count === 1 ? 'visit' : 'visits'} · Peak {fgBird.max_confidence}%</span>
-                  {#if fgBird.audio_url && data.frame.has_audio !== false}
+                  <span>{fgBird.from_yesterday ? 'Heard yesterday' : `${fgBird.count} ${fgBird.count === 1 ? 'visit' : 'visits'} today`}</span>
+                  {#if !slideHasHeroTile && !dockHidden && fgBird.audio_url && data.frame.has_audio !== false}
                     <button
                       type="button"
                       class="fg-play"
@@ -693,9 +741,9 @@
             <div class="log-list">
               {#each uniqueBirds.slice(0, cfgInt(t, 'limit', 5)) as b (b.common_name)}
                 <button type="button" class="log-row" onclick={() => onOpenModal(b)}>
-                  <span>{b.common_name}{b.count > 1 ? ` (${b.count}×)` : ''}</span>
+                  <span class="log-name">{b.common_name}{b.count > 1 && !b.from_yesterday ? ` (${b.count}×)` : ''}</span>
                   {#if cfgBool(t, 'show_time', true)}
-                    <span class="sub">{b.last_time || ''}</span>
+                    <span class="sub log-time">{b.from_yesterday ? 'Yesterday' : trimTime(b.last_time)}</span>
                   {/if}
                 </button>
               {/each}
@@ -1198,13 +1246,62 @@
   .hero-name {
     margin: 0;
     font-family: var(--serif);
-    font-size: clamp(18px, 2.2vw, 32px);
+    font-size: clamp(20px, 2.4vw, 34px);
     line-height: 1.1;
+  }
+
+  .hero-btn.large-hero .hero-name {
+    font-size: clamp(26px, 3.5vw, 46px);
+  }
+
+  .hero-btn.large-hero .hero-sub {
+    font-size: clamp(13px, 1.3vw, 17px);
+  }
+
+  .hero-btn.from-yesterday .hero-art {
+    opacity: 0.88;
+  }
+
+  .hero-badges {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    margin-bottom: 5px;
+    flex-wrap: wrap;
+  }
+
+  .hero-pin {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+  }
+
+  .hero-pin.life {
+    background: rgba(235, 184, 68, 0.22);
+    border: 1px solid rgba(235, 184, 68, 0.55);
+    color: #f3c862;
+  }
+
+  .hero-pin.rare {
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+    color: var(--accent);
+  }
+
+  .hero-pin.yesterday {
+    background: color-mix(in srgb, var(--surface) 80%, transparent);
+    border: 1px solid var(--border);
+    color: var(--muted);
   }
 
   .hero-sub {
     margin-top: 3px;
-    font-size: 12px;
+    font-size: 13px;
     color: var(--muted);
     font-style: italic;
   }
@@ -1293,6 +1390,19 @@
     padding: 2px 0;
     font-family: inherit;
     text-align: left;
+    min-width: 0;
+  }
+
+  .log-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .log-time {
+    flex-shrink: 0;
+    margin-top: 0;
   }
 
   .bars {
@@ -1443,7 +1553,7 @@
     padding-top: 0;
   }
   :global(body.ui-scaled) .fg-title {
-    font-size: clamp(17px, 1.9vw, 22px);
+    font-size: clamp(20px, 2.3vw, 28px);
   }
   :global(body.ui-scaled) .fg-sci {
     font-size: 12.5px;
@@ -1481,14 +1591,11 @@
   :global(body.ui-scaled) .hero-caption {
     margin-top: 6px;
   }
-  :global(body.ui-scaled) .hero-name {
-    font-size: clamp(17px, 2vw, 26px);
-  }
   :global(body.ui-scaled) .log-list {
     gap: 2px;
   }
   :global(body.ui-scaled) .log-row {
-    font-size: 11.5px;
+    font-size: 12.5px;
     padding: 1px 0;
   }
 

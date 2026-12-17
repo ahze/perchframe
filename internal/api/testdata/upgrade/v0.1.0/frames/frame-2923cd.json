@@ -1,0 +1,25 @@
+{
+  "id": "frame-2923cd",
+  "name": "Sister Kitchen",
+  "sync_from": "default",
+  "inherit_artwork": true,
+  "default_view": "gallery",
+  "theme": "paper",
+  "media_style": "paperbirb",
+  "media_mode": "priority",
+  "media_priority": [
+    "paperbirb",
+    "illustrated"
+  ],
+  "media_rotate_hours": 4,
+  "props_mode": "fun",
+  "critter_mode": "hide",
+  "rotate_sec": 40,
+  "night_mode": "custom",
+  "night_start": 22,
+  "night_end": 7,
+  "chime": false,
+  "has_audio": true,
+  "lock_frame": true,
+  "ui_scale": 115
+}

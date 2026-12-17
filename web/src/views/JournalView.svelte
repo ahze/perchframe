@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Detection, MediaStyle, SpeciesFacts, SpeciesSummary, StateResponse } from '../lib/types';
-  import { fetchSpeciesFacts } from '../lib/api';
+  import { fetchSpeciesFacts, handleBirdImgError } from '../lib/api';
   import { photoUrlForStyle, resolveViewArtwork, thumbUrl } from '../lib/sky';
   import PaperBird from '../lib/components/PaperBird.svelte';
 
@@ -94,6 +94,12 @@
       cancelled = true;
     };
   });
+  function formatDetTime(det: Detection): string {
+    if (det.date && data.today_date && det.date !== data.today_date) {
+      return `Prev · ${det.time}`;
+    }
+    return det.time;
+  }
 </script>
 
 <section class="journal" class:in-reel={inReel} class:dock-hidden={dockHidden}>
@@ -110,7 +116,7 @@
             localHour={data.local_hour}
           />
         {:else}
-          <img class:contain={isContainedArt} src={journalPhoto(selected.photo_url)} alt={selected.common_name} />
+          <img class:contain={isContainedArt} src={journalPhoto(selected.photo_url)} alt={selected.common_name} onerror={handleBirdImgError} />
         {/if}
         <div class="conf-badge">{selected.confidence}% match</div>
         {#if selected.is_life_bird}
@@ -124,14 +130,14 @@
             <div class="sci">{selected.scientific_name}</div>
           </button>
           <div class="hero-badges">
-            <span class="meta-tag surface">{selected.source} · {selected.time}</span>
+            <span class="meta-tag surface">{selected.source} · {formatDetTime(selected)}</span>
             <button type="button" class="action-btn" onclick={() => matchedSpecies && onOpenModal(matchedSpecies)}>
               Calls &amp; Verify
             </button>
           </div>
         </div>
         <p class="blurb">
-          {matchedSpecies?.blurb || 'Detected live by BirdNET-Go on your backyard microphone.'}
+          {matchedSpecies?.blurb || 'Detected live on your backyard bird station.'}
         </p>
         {#if facts && (facts.habitat || facts.diet || facts.season)}
           <div class="fact-pills">
@@ -169,13 +175,13 @@
           class:selected={selected?.id === det.id}
           onclick={() => (selectedId = det.id)}
         >
-          <img class="thumb" class:contain={isContainedArt} class:plate={activeStyle === 'illustrated' || activeStyle === 'classic'} src={thumbUrl(journalPhoto(det.photo_url), 480)} alt={det.common_name} loading="lazy" />
+          <img class="thumb" class:contain={isContainedArt} class:plate={activeStyle === 'illustrated' || activeStyle === 'classic'} src={thumbUrl(journalPhoto(det.photo_url), 480)} alt={det.common_name} loading="lazy" onerror={handleBirdImgError} />
           <div class="info">
             <div class="name">{det.common_name}</div>
             <div class="sub">{det.source}</div>
           </div>
           <div class="right">
-            <div class="time">{det.time}</div>
+            <div class="time">{formatDetTime(det)}</div>
             <div class="conf">{det.confidence}%</div>
           </div>
         </button>
@@ -611,5 +617,27 @@
     .name {
       font-size: 15px;
     }
+  }
+
+  :global(body.ui-scaled) .journal {
+    padding: 14px 18px 68px;
+    gap: 14px;
+  }
+
+  :global(body.ui-scaled) .journal.dock-hidden {
+    padding-bottom: 16px;
+  }
+
+  :global(body.ui-scaled) .journal .hero-body {
+    padding: 12px 16px 14px;
+    gap: 6px;
+  }
+
+  :global(body.ui-scaled) .journal h1 {
+    font-size: 24px;
+  }
+
+  :global(body.ui-scaled) .journal .feed-row {
+    padding: 7px 10px;
   }
 </style>

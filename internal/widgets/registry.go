@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ahze/perchframe/internal/store"
 )
 
 var validWidgetID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{1,47}$`)
@@ -355,11 +357,7 @@ func (s *Store) InstallFromURL(ctx context.Context, rawURL string) (Manifest, er
 			return Manifest{}, err
 		}
 		norm, _ := json.MarshalIndent(m, "", "  ")
-		tmp := filepath.Join(targetDir, "widget.json.tmp")
-		if err := os.WriteFile(tmp, norm, 0o644); err != nil {
-			return Manifest{}, err
-		}
-		if err := os.Rename(tmp, filepath.Join(targetDir, "widget.json")); err != nil {
+		if err := store.WriteAtomic(filepath.Join(targetDir, "widget.json"), norm, 0o644); err != nil {
 			return Manifest{}, err
 		}
 		s.mu.Lock()

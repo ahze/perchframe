@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ahze/perchframe/internal/store"
 )
 
 // WrapDualTLSListener multiplexes plain HTTP and self-signed HTTPS on the same
@@ -136,23 +138,39 @@ func buildLocalTLSConfig(dataDir string) (*tls.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	var cache sync.Map
+	const maxSNICache = 64
+	var (
+		cacheMu    sync.Mutex
+		cache      = make(map[string]*tls.Certificate, maxSNICache)
+		cacheOrder = make([]string, 0, maxSNICache)
+	)
 	return &tls.Config{
 		MinVersion: tls.VersionTLS12,
 		NextProtos: []string{"h2", "http/1.1"},
 		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 			sni := strings.ToLower(strings.TrimSpace(hello.ServerName))
-			if sni == "" {
+			if sni == "" || len(sni) > 253 || !isSafeHostHeader(sni) {
 				return baseCert, nil
 			}
-			if v, ok := cache.Load(sni); ok {
-				return v.(*tls.Certificate), nil
+			cacheMu.Lock()
+			if cert, ok := cache[sni]; ok {
+				cacheMu.Unlock()
+				return cert, nil
 			}
+			cacheMu.Unlock()
 			cert, err := signHostCert(privKey, sni)
 			if err != nil {
 				return baseCert, nil
 			}
-			cache.Store(sni, cert)
+			cacheMu.Lock()
+			if len(cache) >= maxSNICache {
+				evict := cacheOrder[0]
+				cacheOrder = cacheOrder[1:]
+				delete(cache, evict)
+			}
+			cache[sni] = cert
+			cacheOrder = append(cacheOrder, sni)
+			cacheMu.Unlock()
 			return cert, nil
 		},
 	}, nil
@@ -181,7 +199,7 @@ func loadOrCreateBaseKey(dataDir string) (*tls.Certificate, *ecdsa.PrivateKey, e
 	if keyPath != "" {
 		if der, err := x509.MarshalECPrivateKey(priv); err == nil {
 			pemBytes := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der})
-			_ = os.WriteFile(keyPath, pemBytes, 0o600)
+			_ = store.WriteAtomic(keyPath, pemBytes, 0o600)
 		}
 	}
 	cert, err := signHostCert(priv, "")

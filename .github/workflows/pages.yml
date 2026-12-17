@@ -5,7 +5,9 @@ on:
     branches: [main]
     paths:
       - "docs/**"
+      - "web/**"
       - "android/**"
+      - "scripts/build-site.sh"
       - "zensical.toml"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
@@ -27,6 +29,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -45,12 +52,17 @@ jobs:
             exit 1
           fi
           bash build-apk.sh
-      - name: Install Zensical
-        run: pip install zensical
-      - name: Build perchframe.org site
+      - name: Install frontend dependencies & Zensical
         run: |
-          zensical build
-          cp android/build/perchframe-kiosk.apk _site/flash/perchframe-kiosk.apk
+          npm --prefix web ci
+          pip install zensical
+      - name: Build perchframe.org and demo.perchframe.org sites
+        run: bash scripts/build-site.sh
+      - name: Upload standalone demo.perchframe.org bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: demo-perchframe-org
+          path: _demo_site
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Upload Pages artifact

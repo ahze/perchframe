@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ahze/perchframe/internal/birdnet"
+	"github.com/ahze/perchframe/internal/store"
 )
 
 var (
@@ -98,13 +99,16 @@ func (s *Server) evaluateAchievements(
 		}
 	}
 
-	// Species group checks across all known yard species
+	// Species group checks across all known yard species (require >=75% confidence or >=2 detections so a single 50% false-positive noise spike doesn't unlock Night Owl / Raptor Watch)
 	var corvids []string
 	owlName := ""
 	raptorName := ""
 	woodpeckerName := ""
 	royaltyName := ""
 	for _, sp := range allNames {
+		if sp.MaxConfidence > 0 && sp.MaxConfidence < 75 && sp.Count < 2 {
+			continue
+		}
 		low := strings.ToLower(sp.CommonName)
 		if reCorvid.MatchString(low) {
 			corvids = append(corvids, sp.CommonName)
@@ -369,11 +373,30 @@ func (s *Server) evaluateAchievements(
 
 	diskPath := filepath.Join(filepath.Dir(s.framesDir), "achievements.json")
 	s.mu.Lock()
-	saved := make(map[string]savedAchievement)
-	hadExistingFile := false
-	if raw, err := os.ReadFile(diskPath); err == nil {
-		hadExistingFile = true
-		_ = json.Unmarshal(raw, &saved)
+	if !s.achievementsLoaded {
+		s.achievementsCache = make(map[string]savedAchievement)
+		var loaded map[string]savedAchievement
+		res, err := store.ReadJSON(diskPath, &loaded, 0o600)
+		if err == nil && (res.Source == store.SourcePrimary || res.Source == store.SourceBackup) {
+			s.achievementsCache = loaded
+			s.achievementsLoaded = true
+		} else if res.Source == store.SourceMissing {
+			s.achievementsLoaded = true
+		}
+		if res.Warning != "" {
+			s.storeWarnings = append(s.storeWarnings, res.Warning)
+		}
+	}
+	saved := s.achievementsCache
+	if saved == nil {
+		saved = make(map[string]savedAchievement)
+		s.achievementsCache = saved
+	}
+	hadExistingFile := len(saved) > 0
+	if !hadExistingFile {
+		if _, stErr := os.Stat(diskPath); stErr == nil {
+			hadExistingFile = true
+		}
 	}
 	dirty := false
 	todayLabel := now.Format("Jan 2, 2006")
@@ -405,13 +428,15 @@ func (s *Server) evaluateAchievements(
 	}
 	if dirty {
 		if raw, err := json.MarshalIndent(saved, "", "  "); err == nil {
-			_ = atomicWriteFile(diskPath, raw)
+			_ = store.WriteAtomic(diskPath, raw, 0o600)
 		}
 	}
 	s.mu.Unlock()
 
 	if len(newlyUnlocked) > 0 && s.clients != nil {
-		s.broadcast("badge_unlocked", newlyUnlocked[0])
+		for _, unlocked := range newlyUnlocked {
+			s.broadcast("badge_unlocked", unlocked)
+		}
 	}
 	return out
 }

@@ -1,0 +1,33 @@
+{
+  "id": "trmnl-a1b2",
+  "name": "Study TRMNL",
+  "default_view": "gallery",
+  "theme": "paper",
+  "inherit_artwork": true,
+  "media_style": "illustrated",
+  "media_mode": "priority",
+  "media_priority": [
+    "illustrated",
+    "paperbirb",
+    "photo"
+  ],
+  "media_rotate_hours": 4,
+  "props_mode": "off",
+  "critter_mode": "hide",
+  "rotate_sec": 300,
+  "night_mode": "custom",
+  "night_start": 22,
+  "night_end": 6,
+  "chime": false,
+  "has_audio": false,
+  "device_type": "eink",
+  "eink_preset": "trmnl",
+  "eink_width": 800,
+  "eink_height": 480,
+  "eink_dither": "1bit",
+  "eink_format": "bmp",
+  "eink_refresh_sec": 900,
+  "eink_battery_v": 4.12,
+  "eink_rssi": -61,
+  "last_poll_at": "2026-12-16T18:00:00Z"
+}

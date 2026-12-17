@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <filter id="drop-blue-jay" x="-15%" y="-15%" width="135%" height="135%">
+      <feDropShadow dx="4" dy="6" stdDeviation="5" flood-color="#000000" flood-opacity="0.34"/>
+    </filter>
+    <filter id="lift-blue-jay" x="-15%" y="-15%" width="135%" height="135%">
+      <feDropShadow dx="2" dy="3" stdDeviation="3" flood-color="#000000" flood-opacity="0.26"/>
+    </filter>
+    <clipPath id="bodyclip-blue-jay">
+      <path d="M 261.3 125.2 C 275.0 154.9 287.9 172.6 295.9 195.3 C 337.3 219.4 366.7 265.9 365.9 319.9 C 364.2 368.1 317.8 392.8 266.5 388.0 C 213.1 387.2 190.7 345.7 192.6 292.1 C 194.0 255.6 205.7 220.6 213.9 193.0 C 227.5 163.3 243.3 142.3 260.5 125.4 Z"/>
+    </clipPath>
+  </defs>
+  <g stroke="#24201E" stroke-width="10" stroke-linecap="round"><line x1="258" y1="364" x2="246" y2="416"/><line x1="292" y1="362" x2="284" y2="416"/></g>
+  <path d="M 328.3 331.0 L 426.3 403.7 L 404.8 425.9 L 308.4 359.4 Z" fill="#234F8C" filter="url(#drop-blue-jay)"/>
+  <path d="M 261.3 125.2 C 275.0 154.9 287.9 172.6 295.9 195.3 C 337.3 219.4 366.7 265.9 365.9 319.9 C 364.2 368.1 317.8 392.8 266.5 388.0 C 213.1 387.2 190.7 345.7 192.6 292.1 C 194.0 255.6 205.7 220.6 213.9 193.0 C 227.5 163.3 243.3 142.3 260.5 125.4 Z" fill="#3B7DD8" filter="url(#drop-blue-jay)"/>
+  <g clip-path="url(#bodyclip-blue-jay)"><ellipse cx="236" cy="336" rx="74" ry="76" fill="#ECE8E1" filter="url(#lift-blue-jay)"/></g>
+  <g clip-path="url(#bodyclip-blue-jay)"><ellipse cx="222" cy="242" rx="34" ry="30" fill="#F5EFE4"/><path d="M 204.9 270.5 Q 257.3 284.5 286.0 233.0" stroke="#1B1F24" stroke-width="12" fill="none" stroke-linecap="round"/></g>
+  <path d="M 277.4 241.1 C 322.7 234.9 376.5 272.7 391.7 330.9 C 398.1 355.8 388.3 367.3 364.8 368.3 C 315.1 373.6 267.4 344.2 255.6 304.1 C 244.7 275.6 252.6 245.5 278.8 241.9 Z" fill="#265EA8" filter="url(#lift-blue-jay)"/>
+  <path d="M 282.5 294.3 Q 326.2 284.6 365.8 304.5" stroke="#F8FAFC" stroke-width="10" stroke-linecap="round" fill="none" opacity="0.92"/>
+  <g filter="url(#lift-blue-jay)"><polygon points="202.2,226.7 164.9,240.9 202.4,253.7" fill="#2A2E33"/><polygon points="202.4,226.5 163.2,239.2 202.1,239.6" fill="#64748B" opacity="0.55"/></g>
+  <circle cx="228" cy="232" r="7.5" fill="#141414"/><circle cx="225.5" cy="229.5" r="2.6" fill="#FAF7F0"/>
+</svg>

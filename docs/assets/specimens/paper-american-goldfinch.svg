@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <filter id="drop-american-goldfinch" x="-15%" y="-15%" width="135%" height="135%">
+      <feDropShadow dx="4" dy="6" stdDeviation="5" flood-color="#000000" flood-opacity="0.34"/>
+    </filter>
+    <filter id="lift-american-goldfinch" x="-15%" y="-15%" width="135%" height="135%">
+      <feDropShadow dx="2" dy="3" stdDeviation="3" flood-color="#000000" flood-opacity="0.26"/>
+    </filter>
+    <clipPath id="bodyclip-american-goldfinch">
+      <path d="M 248.7 166.6 C 289.2 165.7 312.0 190.2 322.1 224.2 C 359.6 250.4 374.1 290.7 362.1 334.6 C 355.5 377.1 308.1 395.4 259.2 389.4 C 210.5 384.0 190.9 346.9 193.5 297.1 C 194.9 251.0 211.6 168.8 248.7 167.9 Z"/>
+    </clipPath>
+  </defs>
+  <g stroke="#24201E" stroke-width="10" stroke-linecap="round"><line x1="258" y1="364" x2="246" y2="416"/><line x1="292" y1="362" x2="284" y2="416"/></g>
+  <path d="M 328.3 328.6 L 426.4 403.6 L 402.1 424.7 L 309.0 358.4 Z" fill="#1D1A18" filter="url(#drop-american-goldfinch)"/>
+  <path d="M 248.7 166.6 C 289.2 165.7 312.0 190.2 322.1 224.2 C 359.6 250.4 374.1 290.7 362.1 334.6 C 355.5 377.1 308.1 395.4 259.2 389.4 C 210.5 384.0 190.9 346.9 193.5 297.1 C 194.9 251.0 211.6 168.8 248.7 167.9 Z" fill="#EAB308" filter="url(#drop-american-goldfinch)"/>
+  <g clip-path="url(#bodyclip-american-goldfinch)"><path d="M 177.7 114.0 L 330.4 116.2 L 318.3 227.3 C 281.4 240.4 222.4 239.3 174.9 226.8 Z" fill="#1D1A18" filter="url(#lift-american-goldfinch)"/></g>
+  <path d="M 278.9 242.5 C 322.7 237.5 376.6 272.8 393.0 333.4 C 396.9 354.4 387.0 364.9 365.5 367.6 C 317.7 370.1 266.3 344.6 254.6 302.1 C 247.1 274.1 255.2 245.9 277.9 244.0 Z" fill="#211E1C" filter="url(#lift-american-goldfinch)"/>
+  <path d="M 282.6 294.6 Q 326.9 284.8 363.8 303.9" stroke="#FEF08A" stroke-width="10" stroke-linecap="round" fill="none" opacity="0.92"/>
+  <g filter="url(#lift-american-goldfinch)"><polygon points="201.6,226.5 163.4,239.8 202.7,253.1" fill="#F59E0B"/><polygon points="202.9,226.4 163.3,239.8 201.4,239.5" fill="#FDE68A" opacity="0.55"/></g>
+  <circle cx="228" cy="232" r="7.5" fill="#141414"/><circle cx="225.5" cy="229.5" r="2.6" fill="#FAF7F0"/>
+</svg>

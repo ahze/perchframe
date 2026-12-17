@@ -244,22 +244,51 @@ func (s *Server) handleNotifyTest(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) recordAndBroadcastDetection(det birdnet.Detection) {
 	s.birdnet.InvalidateCache()
+	if strings.EqualFold(det.Verified, "false_positive") || strings.EqualFold(det.Verified, "dismissed") {
+		return
+	}
 	s.mu.Lock()
-	if isIgnoredSpecies(s.settings.IgnoredSpecies, det.CommonName) {
+	if s.dismissedIDs[det.ID] || isIgnoredSpecies(s.settings.IgnoredSpecies, det.CommonName) {
+		s.mu.Unlock()
+		return
+	}
+	minConf := s.settings.MinConfidence
+	if minConf > 0 && det.Confidence > 0 && det.Confidence < minConf && !strings.EqualFold(det.Verified, "correct") && !strings.EqualFold(det.Verified, "confirmed") {
 		s.mu.Unlock()
 		return
 	}
 	key := strings.ToLower(strings.TrimSpace(det.CommonName))
 	prevCount := s.lifeListCount[key]
 	ready := s.lifeListReady
-	s.lifeListCount[key] = prevCount + 1
+	highConfForMilestone := det.Confidence == 0 || det.Confidence >= max(minConf, 75) || strings.EqualFold(det.Verified, "correct") || strings.EqualFold(det.Verified, "confirmed")
+	if highConfForMilestone {
+		s.lifeListCount[key] = prevCount + 1
+	}
+	nowLocal := s.nowInLocation(s.location)
+	todayStr := nowLocal.Format("2006-01-02")
+	firstOfSpeciesToday := false
+	if s.lastChimeSpecies == nil {
+		s.lastChimeSpecies = make(map[string]string)
+	}
+	if s.lastChimeSpecies[key] != todayStr {
+		s.lastChimeSpecies[key] = todayStr
+		firstOfSpeciesToday = true
+		if len(s.lastChimeSpecies) > 512 {
+			for k, d := range s.lastChimeSpecies {
+				if d != todayStr {
+					delete(s.lastChimeSpecies, k)
+				}
+			}
+		}
+	}
 	webhookURL := strings.TrimSpace(s.settings.AlertWebhookURL)
 	alertLife := s.settings.AlertOnLifeBird
 	alertRare := s.settings.AlertOnRare
 	s.mu.Unlock()
 
-	det.IsLifeBird = ready && prevCount == 0
-	isRare := ready && prevCount > 0 && prevCount <= 3
+	det.IsLifeBird = ready && prevCount == 0 && highConfForMilestone
+	isRare := ready && prevCount > 0 && prevCount <= 3 && highConfForMilestone
+	det.ShouldChime = firstOfSpeciesToday || det.IsLifeBird || isRare
 	s.broadcast("detection", det)
 
 	if webhookURL == "" {

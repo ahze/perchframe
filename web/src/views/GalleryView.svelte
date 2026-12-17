@@ -1,7 +1,7 @@
 <script lang="ts">
   import { fade } from 'svelte/transition';
   import type { MediaStyle, SpeciesFacts, SpeciesSummary, StateResponse } from '../lib/types';
-  import { fetchSpeciesFacts, weatherGlyph } from '../lib/api';
+  import { fetchSpeciesFacts, formatTemp, handleBirdImgError, weatherGlyph } from '../lib/api';
   import { photoUrlForStyle, resolveViewArtwork, skyPhase } from '../lib/sky';
   import PaperBird from '../lib/components/PaperBird.svelte';
 
@@ -218,6 +218,7 @@
               src={activePhotoUrl}
               alt={current.common_name}
               draggable="false"
+              onerror={handleBirdImgError}
             />
           </div>
         {:else}
@@ -229,6 +230,7 @@
             src={activePhotoUrl}
             alt={current.common_name}
             draggable="false"
+            onerror={handleBirdImgError}
           />
         {/if}
       {/key}
@@ -294,7 +296,7 @@
         {#if data.weather.available}
           <span class="weather-chip">
             <span>{weatherGlyph(data.weather.icon)}</span>
-            <strong>{data.weather.temp_f}°</strong>
+            <strong>{formatTemp(data.weather.temp_f, data.temp_unit, data.weather.temp_c)}</strong>
             <span class="cond">{data.weather.condition}</span>
           </span>
         {/if}
@@ -323,6 +325,8 @@
             <span class="meta-tag gold">★ New Life Bird!</span>
           {:else if current.is_rare}
             <span class="meta-tag rare">✦ Uncommon Visitor</span>
+          {:else if current.from_yesterday && !data.is_yesterday_fallback}
+            <span class="meta-tag">From yesterday</span>
           {/if}
           {#if current.is_critter && data.frame.critter_mode !== 'show'}
             <span class="meta-tag critter">✦ Yard Critter</span>
@@ -960,6 +964,10 @@
     color: var(--text);
   }
 
+  .gallery.has-panel .digest-card {
+    right: 382px;
+  }
+
   .digest-hdr {
     display: flex;
     justify-content: space-between;
@@ -1399,6 +1407,10 @@
     .gallery.has-panel .actions {
       display: flex;
     }
+
+    .gallery.has-panel .digest-card {
+      right: 30px;
+    }
   }
 
   @media (max-width: 680px) {
@@ -1449,5 +1461,25 @@
       justify-content: space-between;
       align-items: center;
     }
+  }
+
+  :global(body.ui-scaled) .gallery .top-bar {
+    top: 16px;
+    left: 20px;
+    right: 20px;
+  }
+
+  :global(body.ui-scaled) .gallery .bottom-bar {
+    left: 22px;
+    right: 22px;
+    bottom: 72px;
+  }
+
+  :global(body.ui-scaled) .gallery.dock-hidden .bottom-bar {
+    bottom: 20px;
+  }
+
+  :global(body.ui-scaled) .gallery.has-panel .bottom-bar {
+    right: 356px;
   }
 </style>

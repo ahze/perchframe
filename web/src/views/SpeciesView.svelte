@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
+  import { handleBirdImgError } from '../lib/api';
   import type { MediaStyle, RangeMode, SpeciesSummary, StateResponse } from '../lib/types';
   import { photoUrlForStyle, resolveViewArtwork, thumbUrl } from '../lib/sky';
   import PaperBird from '../lib/components/PaperBird.svelte';
@@ -17,18 +18,19 @@
   let { state: data, styleOverride, inReel = false, dockHidden = false, range, onRangeChange, onOpenModal }: Props = $props();
 
   const REEL_PAGE_SIZE = 6;
-  let reelPage = $state(0);
+  let reelTick = $state(Math.floor(Date.now() / 10000));
   let reelPageCount = $derived(Math.max(1, Math.ceil(data.species.length / REEL_PAGE_SIZE)));
-  let safeReelPage = $derived(reelPage % reelPageCount);
+  let safeReelPage = $derived(reelTick % reelPageCount);
   let visibleSpecies = $derived(
     inReel ? data.species.slice(safeReelPage * REEL_PAGE_SIZE, (safeReelPage + 1) * REEL_PAGE_SIZE) : data.species
   );
 
   let reelTimer: ReturnType<typeof setInterval> | null = null;
   onMount(() => {
+    reelTick = Math.floor(Date.now() / 10000);
     reelTimer = setInterval(() => {
       if (inReel && reelPageCount > 1) {
-        reelPage = (reelPage + 1) % reelPageCount;
+        reelTick = Math.floor(Date.now() / 10000);
       }
     }, 10000);
   });
@@ -66,7 +68,13 @@
     activeStyle === 'paperbirb' || activeStyle === 'illustrated' || activeStyle === 'classic'
   );
   let titleLabel = $derived(
-    range === 'today' ? "Today's Visitors" : range === '7d' ? 'Past 7 Days' : `Yard Life List (${data.life_list_count})`
+    range === 'today'
+      ? data.is_yesterday_fallback
+        ? "Yesterday's Visitors"
+        : "Today's Visitors"
+      : range === '7d'
+        ? 'Past 7 Days'
+        : `Yard Life List (${data.life_list_count})`
   );
 </script>
 
@@ -115,13 +123,15 @@
               compact={true}
             />
           {:else}
-            <img class:contain={isContainedArt} src={thumbUrl(speciesPhoto(sp.photo_url), 480)} alt={sp.common_name} loading="lazy" />
+            <img class:contain={isContainedArt} src={thumbUrl(speciesPhoto(sp.photo_url), 480)} alt={sp.common_name} loading="lazy" onerror={handleBirdImgError} />
           {/if}
           <div class="count">{sp.count}×</div>
           {#if sp.is_life_bird}
             <div class="life">★ Life Bird</div>
           {:else if sp.is_rare}
             <div class="rare-pill">✦ Uncommon</div>
+          {:else if sp.from_yesterday && !data.is_yesterday_fallback}
+            <div class="yest-pill">Yesterday</div>
           {:else if sp.is_critter && data.frame.critter_mode !== 'show'}
             <div class="critter-pill">✦ Critter</div>
           {/if}
@@ -296,6 +306,20 @@
     z-index: 4;
   }
 
+  .yest-pill {
+    position: absolute;
+    left: 10px;
+    top: 10px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: rgba(15, 23, 20, 0.78);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    color: #dbe4df;
+    font-size: 11px;
+    font-weight: 700;
+    z-index: 4;
+  }
+
   .empty-card {
     grid-column: 1 / -1;
     padding: 36px 20px;
@@ -425,5 +449,23 @@
     .body {
       padding: 8px 12px 10px;
     }
+  }
+
+  :global(body.ui-scaled) .species-view {
+    padding: 14px 18px 68px;
+    gap: 10px;
+  }
+
+  :global(body.ui-scaled) .species-view.dock-hidden {
+    padding-bottom: 16px;
+  }
+
+  :global(body.ui-scaled) .species-view .grid {
+    grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+    gap: 12px;
+  }
+
+  :global(body.ui-scaled) .species-view .img-stage {
+    height: 128px;
   }
 </style>

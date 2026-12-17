@@ -1,0 +1,86 @@
+{
+  "id": "default",
+  "name": "House Style",
+  "default_view": "gallery",
+  "theme": "paper",
+  "media_style": "paperbirb",
+  "media_mode": "priority",
+  "media_priority": [
+    "paperbirb",
+    "illustrated",
+    "classic",
+    "photo"
+  ],
+  "media_rotate_hours": 4,
+  "props_mode": "natural",
+  "critter_mode": "badge",
+  "rotate_sec": 40,
+  "night_mode": "sun",
+  "night_start": 21,
+  "night_end": 6,
+  "chime": true,
+  "has_audio": true,
+  "layout": {
+    "cols": 12,
+    "rows": 8,
+    "order": "sequence",
+    "framed_mat": false,
+    "overlay": {
+      "enabled": true,
+      "floating": true,
+      "show_title": true,
+      "show_time": true,
+      "show_weather": true
+    },
+    "tiles": [
+      {
+        "id": "t1",
+        "type": "bird_hero",
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8,
+        "z": 1,
+        "surface": "frameless",
+        "frameless": true
+      }
+    ],
+    "slides": [
+      {
+        "id": "s1",
+        "kind": "custom",
+        "name": "Gallery",
+        "repeat_every": 1,
+        "framed_mat": false,
+        "overlay": {
+          "enabled": true,
+          "floating": true,
+          "show_title": true,
+          "show_time": true,
+          "show_weather": true
+        },
+        "tiles": [
+          {
+            "id": "t1",
+            "type": "bird_hero",
+            "x": 0,
+            "y": 0,
+            "w": 12,
+            "h": 8,
+            "z": 1,
+            "surface": "frameless",
+            "frameless": true
+          }
+        ]
+      },
+      {
+        "id": "s2",
+        "kind": "shadowbox",
+        "name": "Shadowbox",
+        "framed_mat": false,
+        "overlay": {},
+        "tiles": null
+      }
+    ]
+  }
+}

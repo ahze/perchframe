@@ -333,6 +333,16 @@ func TestFlashEndpointAndDualTLSListener(t *testing.T) {
 		t.Fatalf("expected TLS peer certificate on same-port HTTPS")
 	}
 
+	respVer, err := http.Get("http://" + addr + "/flash/version.json")
+	if err != nil {
+		t.Fatalf("HTTP GET /flash/version.json: %v", err)
+	}
+	verBody, _ := io.ReadAll(respVer.Body)
+	_ = respVer.Body.Close()
+	if respVer.StatusCode != http.StatusOK || !strings.Contains(string(verBody), `"apk_url":"/flash/perchframe-kiosk.apk"`) {
+		t.Fatalf("expected /flash/version.json metadata, got status=%d body=%q", respVer.StatusCode, string(verBody))
+	}
+
 	respAPK, err := httpsClient.Get("https://" + addr + "/flash/perchframe-kiosk.apk")
 	if err != nil {
 		t.Fatalf("HTTPS GET /flash/perchframe-kiosk.apk: %v", err)

@@ -42,23 +42,25 @@ type GridData struct {
 	DateText      string
 	WeatherTempF  int
 	WeatherTempC  int
+	TempUnit      string
 	WeatherCond   string
 	WeatherSun    string
 	WeatherAvail  bool
 	TodaySpecies  int
 	TodayCalls    int
 	HourlyCounts  []int
-	Birds         []GridBird // ordered most-recent unique species first
+	Birds         []GridBird // ordered most-recent unique species first (rotated by heroOffset)
+	LogBirds      []GridBird // unrotated chronological unique/recent birds for recent_log
 	CustomOutputs map[string]widgets.RenderedCustom
 }
 
 // ComposeGrid renders a 12x8 FrameLayout to PNG or BMP with resolution-scaled typography and optional dithering.
 func ComposeGrid(gd GridData) ([]byte, string, error) {
 	width, height := gd.Width, gd.Height
-	if width < 200 || width > 1600 {
+	if width < 200 || width > 2400 {
 		width = 800
 	}
-	if height < 200 || height > 1600 {
+	if height < 200 || height > 2400 {
 		height = 480
 	}
 	dither := NormalizeDither(gd.Dither)
@@ -107,7 +109,11 @@ func ComposeGrid(gd GridData) ([]byte, string, error) {
 			rightParts = append(rightParts, gd.DateText)
 		}
 		if layout.Overlay.ShowWeather && gd.WeatherAvail {
-			rightParts = append(rightParts, fmt.Sprintf("%dF %s", gd.WeatherTempF, gd.WeatherCond))
+			if strings.EqualFold(strings.TrimSpace(gd.TempUnit), "C") {
+				rightParts = append(rightParts, fmt.Sprintf("%dC %s", gd.WeatherTempC, gd.WeatherCond))
+			} else {
+				rightParts = append(rightParts, fmt.Sprintf("%dF %s", gd.WeatherTempF, gd.WeatherCond))
+			}
 		}
 		rightStr := strings.Join(rightParts, " - ")
 		rightLimit := areaX1 - 4
@@ -350,9 +356,11 @@ func ComposeGrid(gd GridData) ([]byte, string, error) {
 					}
 				}
 				ny := iy1 - labelH + 2
-				drawText(canvas, sx0, ny, b.CommonName, baseScale, fg, sx1)
+				stripBoxW := max(20, sx1-sx0)
+				drawText(canvas, sx0, ny, fitText(b.CommonName, baseScale, stripBoxW), baseScale, fg, sx1)
 				if showTime && b.Time != "" {
-					drawText(canvas, sx0, ny+7*baseScale+3, b.Time, baseScale, muted, sx1)
+					tm := trimClockSeconds(b.Time)
+					drawText(canvas, sx0, ny+7*baseScale+3, fitText(tm, baseScale, stripBoxW), baseScale, muted, sx1)
 				}
 			}
 
@@ -373,8 +381,12 @@ func ComposeGrid(gd GridData) ([]byte, string, error) {
 				drawText(canvas, ix0, cy, "UNAVAILABLE", baseScale, muted, ix1)
 				continue
 			}
+			defaultUnit := "F"
+			if strings.EqualFold(strings.TrimSpace(gd.TempUnit), "C") {
+				defaultUnit = "C"
+			}
 			tempStr := fmt.Sprintf("%dF %s", gd.WeatherTempF, gd.WeatherCond)
-			if strings.EqualFold(cfgString(t.Config, "unit", "F"), "C") {
+			if strings.EqualFold(cfgString(t.Config, "unit", defaultUnit), "C") {
 				tempStr = fmt.Sprintf("%dC %s", gd.WeatherTempC, gd.WeatherCond)
 			}
 			drawText(canvas, ix0, cy, tempStr, titleScale, fg, ix1)
@@ -405,23 +417,28 @@ func ComposeGrid(gd GridData) ([]byte, string, error) {
 
 		case "recent_log":
 			cy := drawHeader("LAST SEEN")
-			if len(gd.Birds) == 0 {
+			logList := gd.Birds
+			if len(gd.LogBirds) > 0 {
+				logList = gd.LogBirds
+			}
+			if len(logList) == 0 {
 				drawText(canvas, ix0, cy, "WAITING FOR BIRDS", baseScale, muted, ix1)
 				continue
 			}
 			limit := cfgInt(t.Config, "limit", 5)
 			showTime := cfgBool(t.Config, "show_time", true)
 			rowH := 7*baseScale + 6*baseScale
-			for i := 0; i < min(limit, len(gd.Birds)); i++ {
+			for i := 0; i < min(limit, len(logList)); i++ {
 				if cy+7*baseScale > iy1 {
 					break
 				}
-				b := gd.Birds[i]
+				b := logList[i]
 				rightLim := ix1
 				if showTime && b.Time != "" {
-					tw := measureText(b.Time, baseScale)
+					tm := trimClockSeconds(b.Time)
+					tw := measureText(tm, baseScale)
 					if ix1-tw > ix0+60 {
-						drawText(canvas, ix1-tw, cy, b.Time, baseScale, muted, ix1)
+						drawText(canvas, ix1-tw, cy, tm, baseScale, muted, ix1)
 						rightLim = ix1 - tw - 10
 					}
 				}
@@ -429,7 +446,7 @@ func ComposeGrid(gd GridData) ([]byte, string, error) {
 				if b.Count > 1 {
 					label = fmt.Sprintf("%s (%dX)", b.CommonName, b.Count)
 				}
-				drawText(canvas, ix0, cy, label, baseScale, fg, rightLim)
+				drawText(canvas, ix0, cy, fitText(label, baseScale, max(20, rightLim-ix0)), baseScale, fg, rightLim)
 				cy += rowH
 			}
 
@@ -486,7 +503,23 @@ func ComposeGrid(gd GridData) ([]byte, string, error) {
 			}
 
 		case "yard_tally":
-			line := fmt.Sprintf("%d SPECIES TODAY - %d CALLS", gd.TodaySpecies, gd.TodayCalls)
+			callsWord := "CALLS"
+			if gd.TodayCalls == 1 {
+				callsWord = "CALL"
+			}
+			if t.H >= 2 && iy1-iy0 >= 28*baseScale {
+				// Stacked high-legibility KPI block for 2-row+ tiles (e.g. Yard Snapshot)
+				spLine := fmt.Sprintf("%d SPECIES", gd.TodaySpecies)
+				clLine := fmt.Sprintf("%d %s TODAY", gd.TodayCalls, callsWord)
+				drawText(canvas, ix0, iy0+2*baseScale, fitText(spLine, titleScale, max(20, ix1-ix0)), titleScale, fg, ix1)
+				ny := iy0 + 2*baseScale + 7*titleScale + 6*baseScale
+				drawText(canvas, ix0, ny, fitText(clLine, baseScale, max(20, ix1-ix0)), baseScale, muted, ix1)
+				if cfgBool(t.Config, "show_brand", true) && iy1-7*baseScale > ny+9*baseScale {
+					drawText(canvas, ix0, iy1-7*baseScale, "PERCHFRAME", baseScale, muted, ix1)
+				}
+				continue
+			}
+			line := fmt.Sprintf("%d SPECIES TODAY - %d %s", gd.TodaySpecies, gd.TodayCalls, callsWord)
 			cy := iy0 + max(0, ((iy1-iy0)-7*baseScale)/2)
 			rLim := ix1
 			if cfgBool(t.Config, "show_brand", true) {
@@ -656,4 +689,12 @@ func cfgString(cfg map[string]any, key, fallback string) string {
 		}
 	}
 	return fallback
+}
+
+func trimClockSeconds(tm string) string {
+	s := strings.TrimSpace(tm)
+	if len(s) == 8 && s[2] == ':' && s[5] == ':' {
+		return s[:5]
+	}
+	return s
 }

@@ -189,6 +189,13 @@
     loadedIsPortraitPlate = !loadedIsSvg && img.naturalHeight > img.naturalWidth;
   }
 
+  import { handleBirdImgError } from '../api';
+
+  function hideBrokenProp(e: Event) {
+    const el = e.currentTarget as HTMLImageElement | null;
+    if (el) el.style.display = 'none';
+  }
+
   function handleLoad(e: Event) {
     syncImgKind(e.currentTarget as HTMLImageElement, src);
   }
@@ -212,6 +219,7 @@
           alt=""
           aria-hidden="true"
           style:transform={anchorTransform(catalog, speciesName, backProp.anchor)}
+          onerror={hideBrokenProp}
         />
       {/if}
     {:else}
@@ -264,6 +272,7 @@
     {alt}
     loading="lazy"
     onload={handleLoad}
+    onerror={handleBirdImgError}
   />
 
   {#if showProps}
@@ -275,6 +284,7 @@
           alt=""
           aria-hidden="true"
           style:transform={anchorTransform(catalog, speciesName, notesProp.anchor)}
+          onerror={hideBrokenProp}
         />
       {/if}
       {#if frontFunProp}
@@ -284,6 +294,7 @@
           alt=""
           aria-hidden="true"
           style:transform={anchorTransform(catalog, speciesName, frontFunProp.anchor)}
+          onerror={hideBrokenProp}
         />
       {/if}
     {:else}

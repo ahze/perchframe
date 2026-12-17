@@ -4,10 +4,13 @@
   import {
     controlFrameHardware,
     deleteFrame,
+    formatTemp,
     getPrecacheStatus,
+    handleBirdImgError,
     lockAdmin,
     probeBirdNET,
     refreshArtCache,
+    restoreYardBackup,
     saveFrame,
     saveSettings,
     sendFrameCommand,
@@ -141,6 +144,8 @@
     studioOpen?: boolean;
     studioSlideIdx?: number;
     yardTheme?: YardThemeId;
+    serverUpdated?: boolean;
+    onSafeReload?: () => void;
     onYardThemeChange?: (id: YardThemeId) => void;
     onTabChange?: (tab: YardTab) => void;
     onSelectFrame?: (id: string) => void;
@@ -159,6 +164,8 @@
     studioOpen: routeStudioOpen = false,
     studioSlideIdx: routeStudioSlideIdx = 0,
     yardTheme = 'system',
+    serverUpdated = false,
+    onSafeReload,
     onYardThemeChange,
     onTabChange,
     onSelectFrame,
@@ -168,6 +175,69 @@
     onReload,
     onOpenSetup
   }: Props = $props();
+
+  const DEMO_ROUTE_BASE = (() => {
+    if (typeof window !== 'undefined') {
+      const m = window.location.pathname.match(/^(.*\/demo)(?:\/|$)/);
+      if (m) return m[1];
+    }
+    if (import.meta.env.BASE_URL === './') return '';
+    return null;
+  })();
+
+  function buildPreviewSrc(viewName: string, frameId: string): string {
+    if (DEMO_ROUTE_BASE !== null) {
+      return `${DEMO_ROUTE_BASE}/?view=${encodeURIComponent(viewName)}&frame=${encodeURIComponent(frameId)}&preview=1`;
+    }
+    return `/${viewName}?frame=${encodeURIComponent(frameId)}&preview=1`;
+  }
+  const COMMON_TIMEZONES = [
+    'America/New_York',
+    'America/Chicago',
+    'America/Denver',
+    'America/Los_Angeles',
+    'America/Phoenix',
+    'America/Toronto',
+    'America/Vancouver',
+    'Europe/London',
+    'Europe/Berlin',
+    'Europe/Paris',
+    'Europe/Oslo',
+    'Australia/Sydney',
+    'Asia/Tokyo'
+  ];
+  const browserTz = (() => {
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+    } catch {
+      return '';
+    }
+  })();
+  let backupBusy = $state(false);
+  let backupMsg = $state('');
+  let backupErr = $state('');
+  let backupFileInput = $state<HTMLInputElement | null>(null);
+
+  async function handleRestoreFile(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    backupBusy = true;
+    backupMsg = '';
+    backupErr = '';
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const res = await restoreYardBackup(parsed);
+      backupMsg = `Restored configuration${typeof res.restored_frames === 'number' ? ` (${res.restored_frames} frames)` : ''} ✓`;
+      onReload();
+    } catch (err) {
+      backupErr = err instanceof Error ? err.message : 'Failed to restore backup file';
+    } finally {
+      backupBusy = false;
+    }
+  }
 
   let activeTab = $state<YardTab>('overview');
   let selectedFrameId = $state('');
@@ -325,7 +395,7 @@
   function frameKindLabel(f: FrameProfile): string {
     if (f.device_type === 'eink') return 'E-Ink';
     if (f.native_app) return 'Android Kiosk';
-    if (f.id === 'default') return 'Default Profile';
+    if (f.id === 'default') return 'House Style';
     return 'Live Display';
   }
 
@@ -364,7 +434,11 @@
           id: `${src.id}-copy-${Math.floor(Date.now() % 10000)}`,
           name: baseName,
           sync_from: '',
-          wallpanel_url: ''
+          wallpanel_url: '',
+          current: undefined,
+          online: false,
+          native_app: false,
+          last_poll_at: ''
         },
         true
       );
@@ -1023,7 +1097,8 @@
     const fp = data.frames.find((x) => x.id === id) ?? (editingFrame.id === id ? editingFrame : null);
     if (fp?.device_type === 'eink') return einkPullUrl(fp);
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
-    return id === 'default' ? origin : `${origin}/?frame=${encodeURIComponent(id)}`;
+    const prefix = DEMO_ROUTE_BASE || '';
+    return id === 'default' ? (prefix ? `${origin}${prefix}/` : origin) : `${origin}${prefix}/?frame=${encodeURIComponent(id)}`;
   }
 
   function patchFrame(partial: Partial<FrameProfile>): Promise<boolean> {
@@ -1083,7 +1158,7 @@
   let vMode = $derived(effectiveViewMode(editingFrame));
   let cViews = $derived(enabledCycleViews(editingFrame));
   let galleryUsed = $derived(vMode === 'single' ? editingFrame.default_view === 'gallery' : cViews.includes('gallery'));
-  let previewUrl = $derived(`/gallery?frame=${encodeURIComponent(editingFrame.id)}&preview=1`);
+  let previewUrl = $derived(buildPreviewSrc('gallery', editingFrame.id));
   let isInheritedArt = $derived(editingFrame.id !== 'default' && Boolean(editingFrame.inherit_artwork));
   let dispArtMode = $derived(isInheritedArt ? (defaultFrameObj.media_mode ?? 'priority') : editingFrame.media_mode);
   let dispRotateHrs = $derived(isInheritedArt ? (defaultFrameObj.media_rotate_hours || 4) : (editingFrame.media_rotate_hours || 4));
@@ -1224,9 +1299,16 @@
     cmdError = '';
     const isPull = newFrameKind === 'pull';
     try {
+      const cleanBase: FrameProfile = {
+        ...data.frame,
+        current: undefined,
+        online: false,
+        native_app: false,
+        last_poll_at: ''
+      };
       const payload: FrameProfile = isPull
         ? {
-            ...data.frame,
+            ...cleanBase,
             id: name,
             name,
             layout: undefined,
@@ -1242,15 +1324,16 @@
             theme: 'paper',
             media_style: 'paperbirb',
             media_priority: ['paperbirb', 'illustrated', 'photo'],
-            inherit_artwork: true,
+            inherit_artwork: false,
             has_audio: false,
             chime: false
           }
         : {
-            ...data.frame,
+            ...cleanBase,
             id: name,
             name,
             sync_from: '',
+            inherit_artwork: false,
             wallpanel_url: '',
             device_type: ''
           };
@@ -1309,11 +1392,14 @@
     selectFrame(editingFrame.id);
   }
 
-  async function remoteCmd(action: 'view' | 'reload' | 'night' | 'wake', view?: string) {
+  async function remoteCmd(action: 'view' | 'reload' | 'night' | 'wake' | 'update_app', view?: string) {
     cmdError = '';
     try {
       await sendFrameCommand(editingFrame.id, action, view);
-      cmdNote = `Sent "${view || action}" to ${editingFrame.name}`;
+      cmdNote =
+        action === 'update_app'
+          ? `Opened app update check on ${editingFrame.name}`
+          : `Sent "${view || action}" to ${editingFrame.name}`;
       if (cmdTimer) clearTimeout(cmdTimer);
       cmdTimer = setTimeout(() => (cmdNote = ''), 2400);
     } catch (e) {
@@ -1512,6 +1598,15 @@
       </div>
     </header>
 
+    {#if serverUpdated}
+      <div class="status-msg" style="display:flex;align-items:center;justify-content:space-between;gap:12px">
+        <span>A newer version of PerchFrame is ready on your server. Reload when you finish editing.</span>
+        <button type="button" class="action-btn sm-btn primary" onclick={() => onSafeReload?.()}>
+          Reload Now
+        </button>
+      </div>
+    {/if}
+
     {#if data.has_pin && !data.admin_unlocked && (activeTab === 'frames' || activeTab === 'integrations')}
       <div class="lock-gate">
         <div class="card lock-card">
@@ -1675,7 +1770,9 @@
                       Hardware via WallPanel ({editingFrame.wallpanel_url?.replace(/^https?:\/\//i, '')})
                     {/if}
                   </span>
-                  {#if !editingFrame.native_app && editingFrame.wallpanel_url}
+                  {#if editingFrame.native_app}
+                    <button type="button" class="link-inline" onclick={() => remoteCmd('update_app')}>Check App Update</button>
+                  {:else if editingFrame.wallpanel_url}
                     <button type="button" class="link-inline" onclick={openFrameAdvanced}>Change / Clear →</button>
                   {/if}
                 </div>
@@ -1743,7 +1840,7 @@
               </div>
               <div class="kpis">
                 <div class="kpi">
-                  <div class="num">{Math.round(data.weather.temp_f)}°F</div>
+                  <div class="num">{formatTemp(data.weather.temp_f, data.temp_unit, data.weather.temp_c)}</div>
                   <div class="lbl">Current</div>
                 </div>
                 <div class="kpi">
@@ -1832,7 +1929,7 @@
               </div>
               {#if newFrameKind === 'push'}
                 <div class="st-sub" style="margin-top:8px">
-                  Setting up a $30 Android photo frame over USB?
+                  Setting up an Android photo frame or tablet over USB?
                   <a class="link-btn" style="text-decoration:none" href={localFlasherUrl} target="_blank" rel="noopener noreferrer">⚡ Flash in Browser ↗</a>
                   — it discovers PerchFrame over Wi-Fi and registers itself here automatically.
                 </div>
@@ -1852,7 +1949,7 @@
             {#each [...data.frames].sort((a, b) => Number(a.id === 'default') - Number(b.id === 'default') || Number(Boolean(b.native_app)) - Number(Boolean(a.native_app)) || Number(Boolean(b.online)) - Number(Boolean(a.online))) as f (f.id)}
               {@const followers = data.frames.filter((x) => x.sync_from === f.id)}
               {@const effView = f.current?.view && (f.current.view === 'gallery' || f.current.view === 'shadowbox' || f.current.view === 'journal' || f.current.view === 'species') ? f.current.view : f.default_view}
-              {@const cardSrc = `/${effView}?frame=${encodeURIComponent(f.id)}&preview=1${f.current?.bird ? `&bird=${encodeURIComponent(f.current.bird)}` : ''}`}
+              {@const cardSrc = buildPreviewSrc(effView, f.id)}
               {@const isOnline = f.id !== 'default' && Boolean(f.online || f.id === data.frame_id)}
               <div class="fleet-card">
                 <button type="button" class="fleet-card-top" aria-label={`Configure ${f.name}`} onclick={() => selectFrame(f.id)}>
@@ -1884,7 +1981,7 @@
                       {#if f.id !== 'default'}
                         <span class="dot-sm" class:on={isOnline}></span>
                       {/if}
-                      <strong>{f.name}</strong>
+                      <strong class="fleet-name-text" title={f.name}>{f.name}</strong>
                       {#if f.id !== 'default'}
                         <button
                           type="button"
@@ -1918,7 +2015,7 @@
                   </div>
                   <div class="fleet-card-actions">
                     <div class="ctrl-group">
-                      {#if f.id !== 'default'}
+                      {#if f.id !== 'default' && f.device_type !== 'eink'}
                         <button class="action-btn sm-btn" onclick={() => sendCardCmd(f.id, f.name, 'wake')}>Wake</button>
                         <button class="action-btn sm-btn" onclick={() => sendCardCmd(f.id, f.name, 'night')}>Night</button>
                       {/if}
@@ -2100,52 +2197,37 @@
               {#if editingFrame.device_type !== 'eink'}
               <div class="sync-row">
                 <div>
-                  <div class="st-title">Display Settings Source</div>
+                  <div class="st-title">{editingFrame.id === 'default' ? 'House Style Template' : 'Room Display Profile'}</div>
                   <div class="st-sub">
                     {#if linkedSource}
-                      Following <strong>{linkedSource.name}</strong> — Reel &amp; Bird Artwork stay in sync while Theme, UI Scale, Critters, Night Schedule &amp; Kiosk stay independent.
+                      Mirroring <strong>{linkedSource.name}</strong> — Reel &amp; Bird Artwork follow {linkedSource.name} while Theme, UI Scale, Timezone, Night Schedule &amp; Kiosk stay independent.
                     {:else if linkedFollowers.length > 0}
-                      Changes to Reel &amp; Bird Artwork here automatically sync to <strong>{linkedFollowers.map((x) => x.name).join(', ')}</strong>.
+                      Changes to Reel &amp; Bird Artwork here also update <strong>{linkedFollowers.map((x) => x.name).join(', ')}</strong>.
                     {:else if editingFrame.id === 'default'}
-                      This is your Yard's Default Frame — other room displays can follow it.
+                      Shared starting style for browsers without a <code>?frame=</code> parameter and newly added displays.
                     {:else}
-                      Follow Default Frame so you only design your Reel once, or switch to Custom for this room.
+                      Independent room profile — customize Reel, Artwork, Theme, and Night Schedule strictly for {editingFrame.name}.
                     {/if}
                   </div>
                 </div>
                 <div class="ctrl-group">
-                  {#if editingFrame.id !== 'default'}
-                    <div class="seg">
-                      <button
-                        type="button"
-                        class:active={Boolean(linkedSource)}
-                        onclick={() => !linkedSource && linkFrameTo('default')}
-                      >
-                        Follow Default
-                      </button>
-                      <button
-                        type="button"
-                        class:active={!linkedSource}
-                        onclick={() => linkedSource && linkFrameTo('')}
-                      >
-                        Custom
-                      </button>
-                    </div>
-                  {/if}
                   {#if linkedSource}
+                    <button type="button" class="action-btn sm-btn" onclick={() => linkFrameTo('')}>
+                      Make Independent
+                    </button>
                     <button type="button" class="action-btn primary sm-btn" onclick={() => selectFrame(linkedSource.id)}>
                       Edit {linkedSource.name} →
                     </button>
                   {:else if editingFrame.id !== 'default' && data.frames.filter((x) => x.id !== editingFrame.id && x.id !== 'default' && !x.sync_from && x.device_type !== 'eink').length > 0}
                     <select
                       class="hour-sel"
-                      aria-label="Follow another frame"
+                      aria-label="Mirror another room frame"
                       value={editingFrame.sync_from ?? ''}
                       onchange={(e) => linkFrameTo((e.currentTarget as HTMLSelectElement).value)}
                     >
-                      <option value="">Custom for this room</option>
-                      {#each data.frames.filter((x) => x.id !== editingFrame.id && !x.sync_from && x.device_type !== 'eink') as src (src.id)}
-                        <option value={src.id}>Follow {src.name}</option>
+                      <option value="">Independent room</option>
+                      {#each data.frames.filter((x) => x.id !== editingFrame.id && x.id !== 'default' && !x.sync_from && x.device_type !== 'eink') as src (src.id)}
+                        <option value={src.id}>Mirror {src.name}</option>
                       {/each}
                     </select>
                   {/if}
@@ -3018,6 +3100,9 @@
                 </div>
               </div>
               <div class="ctrl-group">
+                {#if editingFrame.native_app}
+                  <button class="action-btn sm-btn" onclick={() => remoteCmd('update_app')}>Check App Update</button>
+                {/if}
                 <button class="action-btn sm-btn" onclick={() => runHardware('screen_off')}>Screen Off</button>
                 <button class="action-btn sm-btn" onclick={() => runHardware('wake')}>Screen On</button>
               </div>
@@ -3295,6 +3380,40 @@
           <div class="seg">
             <button class:active={!editingFrame.tv_mat} onclick={() => patchFrame({ tv_mat: false })}>Off</button>
             <button class:active={Boolean(editingFrame.tv_mat)} onclick={() => patchFrame({ tv_mat: true })}>Framed Mat</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="st-title">Frame Timezone &amp; Units</div>
+            <div class="st-sub">Optional local timezone and temperature override for remote family gift frames</div>
+          </div>
+          <div class="ctrl-group" style="flex-wrap:wrap">
+            <input
+              class="hour-sel"
+              style="min-width:170px"
+              type="text"
+              list="pf-tz-list"
+              placeholder={data.timezone || browserTz || 'Station timezone'}
+              value={editingFrame.timezone ?? ''}
+              aria-label="Frame IANA timezone"
+              onchange={(e) => patchFrame({ timezone: (e.currentTarget as HTMLInputElement).value.trim() })}
+            />
+            <datalist id="pf-tz-list">
+              {#each COMMON_TIMEZONES as tz}
+                <option value={tz}></option>
+              {/each}
+            </datalist>
+            {#if browserTz && editingFrame.timezone !== browserTz}
+              <button type="button" class="action-btn sm-btn" onclick={() => patchFrame({ timezone: browserTz })}>
+                Use {browserTz}
+              </button>
+            {/if}
+            {#if editingFrame.timezone}
+              <button type="button" class="action-btn sm-btn" onclick={() => patchFrame({ timezone: '' })}>
+                Reset
+              </button>
+            {/if}
           </div>
         </div>
       </div>
@@ -3657,7 +3776,19 @@
                         <circle cx="12" cy="12" r="4" />
                         <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2" />
                       {:else if b.icon === 'owl'}
-                        <path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z" />
+                        <circle cx="9" cy="10" r="2.5" />
+                        <circle cx="15" cy="10" r="2.5" />
+                        <circle cx="9" cy="10" r="0.8" fill="currentColor" />
+                        <circle cx="15" cy="10" r="0.8" fill="currentColor" />
+                        <path d="M12 12.5l-1.5 2h3z" />
+                        <path d="M5 7c1.5-2.5 4-3.5 7-3.5s5.5 1 7 3.5v9a6 6 0 0 1-14 0z" />
+                      {:else if b.icon === 'crow'}
+                        <path d="M18 7c-2.5 0-4.3 1.2-5.4 2.8-2.8-1.5-6.8-1.2-10.1 1.7l4.2 1c-1.5 1.6-3.2 3-5.2 3.8 4.8.4 9.2-.8 12.5-3.4.9 2.2.8 4.4.3 6.1h3.5c.1-2.2.7-4.5 1.9-6.5 2.4-1.4 3.8-3.4 3.8-5.5l-2.8-1.1z" />
+                      {:else if b.icon === 'hawk'}
+                        <path d="M2 9c4-3 7.5-3.2 10-.5 2.5-2.7 6-2.5 10 .5-3.5 1.2-6.2 3.2-8.2 6l-1.8 4-1.8-4C8.2 12.2 5.5 10.2 2 9z" />
+                      {:else if b.icon === 'spark'}
+                        <path d="M12 2l2.2 6.3L20.5 10.5l-6.3 2.2L12 19l-2.2-6.3L3.5 10.5l6.3-2.2z" />
+                        <path d="M19 3v3M17.5 4.5h3M5 17v3M3.5 18.5h3" />
                       {:else if b.icon === 'mic'}
                         <rect x="9" y="2" width="6" height="11" rx="3" />
                         <path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8" />
@@ -3811,6 +3942,56 @@
                 <span class="st-sub">{activeStreamCount}/{data.streams.length} live</span>
               </div>
             {/if}
+
+            <div class="setting-row">
+              <div>
+                <div class="st-title">Temperature Unit</div>
+                <div class="st-sub">Controls weather readouts across wall frames, E-Ink snapshots, and Yard</div>
+              </div>
+              <div class="seg">
+                <button
+                  type="button"
+                  class:active={(data.settings.temp_unit || data.temp_unit || 'F') !== 'C'}
+                  onclick={async () => {
+                    await saveSettings({ ...data.settings, temp_unit: 'F' });
+                    onReload();
+                  }}
+                >
+                  °F
+                </button>
+                <button
+                  type="button"
+                  class:active={(data.settings.temp_unit || data.temp_unit || 'F') === 'C'}
+                  onclick={async () => {
+                    await saveSettings({ ...data.settings, temp_unit: 'C' });
+                    onReload();
+                  }}
+                >
+                  °C
+                </button>
+              </div>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="st-title">Minimum Match Confidence</div>
+                <div class="st-sub">Filters out low-confidence background noise before birds appear on wall frames</div>
+              </div>
+              <div class="seg">
+                {#each [{ v: 0, l: 'All' }, { v: 60, l: '60%+' }, { v: 70, l: '70%+' }, { v: 80, l: '80%+' }] as opt (opt.v)}
+                  <button
+                    type="button"
+                    class:active={(data.settings.min_confidence ?? 0) === opt.v}
+                    onclick={async () => {
+                      await saveSettings({ ...data.settings, min_confidence: opt.v });
+                      onReload();
+                    }}
+                  >
+                    {opt.l}
+                  </button>
+                {/each}
+              </div>
+            </div>
           </div>
         </div>
 
@@ -3920,7 +4101,7 @@
                         }
                       }}
                     >
-                      <img class="ignored-thumb" src={speciesThumbUrl(name)} alt="" loading="lazy" />
+                      <img class="ignored-thumb" src={speciesThumbUrl(name)} alt="" loading="lazy" onerror={handleBirdImgError} />
                       <span>{name}</span>
                       <span class="ignored-x">✕</span>
                     </button>
@@ -4035,7 +4216,7 @@
         <div class="card">
           <div class="panel-hdr">
             <h2>Access Control &amp; Security</h2>
-            <span>{data.has_pin ? 'PIN Protected' : 'LAN Open'}</span>
+            <span>{data.has_pin ? 'Passcode Protected' : 'LAN Open'}</span>
           </div>
           <div class="settings">
             <div class="setting-row col-row">
@@ -4044,7 +4225,7 @@
                 <div class="st-sub">
                   {data.env_managed_pin
                     ? 'Managed via PERCHFRAME_ADMIN_PIN environment variable.'
-                    : 'Optional. Protects Yard settings, frame controls, and Verify/Dismiss actions. Display views and paired frames stay open.'}
+                    : 'Optional. Protects Yard settings, frame controls, backups, and Verify/Dismiss actions. Display views and paired frames stay open.'}
                 </div>
               </div>
               {#if !data.env_managed_pin}
@@ -4061,7 +4242,7 @@
                     disabled={pinBusy || newPinInput.trim().length < 4}
                     onclick={() => handleSavePIN(newPinInput.trim())}
                   >
-                    {data.has_pin ? 'Update PIN' : 'Enable PIN'}
+                    {data.has_pin ? 'Update Passcode' : 'Enable Passcode'}
                   </button>
                   {#if data.has_pin}
                     <button class="action-btn danger" disabled={pinBusy} onclick={() => handleSavePIN('')}>Remove</button>
@@ -4071,6 +4252,45 @@
               {#if pinMsg}<div class="cmd-ok">{pinMsg}</div>{/if}
               {#if pinErr}<div class="cmd-err">{pinErr}</div>{/if}
             </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="panel-hdr">
+            <h2>Backup &amp; Restore</h2>
+            <span>Zero-Lock-In JSON</span>
+          </div>
+          <div class="settings">
+            <div class="setting-row">
+              <div>
+                <div class="st-title">Yard Configuration &amp; Frame Layouts</div>
+                <div class="st-sub">
+                  Export all settings, custom multi-slide reels, room frame profiles, badges, and webhook sightings as a portable JSON bundle.
+                </div>
+              </div>
+              <div class="ctrl-group">
+                <a class="action-btn" href="/api/backup.json" download>
+                  Download Backup
+                </a>
+                <input
+                  bind:this={backupFileInput}
+                  type="file"
+                  accept="application/json,.json"
+                  style="display:none"
+                  onchange={handleRestoreFile}
+                />
+                <button
+                  type="button"
+                  class="action-btn"
+                  disabled={backupBusy}
+                  onclick={() => backupFileInput?.click()}
+                >
+                  {backupBusy ? 'Restoring...' : 'Restore Backup…'}
+                </button>
+              </div>
+            </div>
+            {#if backupMsg}<div class="cmd-ok">{backupMsg}</div>{/if}
+            {#if backupErr}<div class="cmd-err">{backupErr}</div>{/if}
           </div>
         </div>
       </div>
@@ -5877,17 +6097,32 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 10px;
     font-family: var(--serif);
-    font-size: 20px;
+    font-size: 18px;
+    line-height: 1.25;
+    min-height: 24px;
     color: var(--text);
   }
 
   .fleet-name-wrap {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
+    gap: 7px;
     min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .fleet-name-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .fleet-name-wrap .dot-sm,
+  .fleet-name-wrap .inline-rename-ico {
+    flex-shrink: 0;
   }
 
   .fleet-badges {
@@ -6052,7 +6287,8 @@
     padding: 12px 14px 14px;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    flex: 1 1 auto;
+    gap: 8px;
   }
 
   .fleet-card-meta {
@@ -6060,6 +6296,14 @@
     align-items: center;
     gap: 6px;
     min-height: 22px;
+    min-width: 0;
+  }
+
+  .fleet-card-meta .st-sub {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .sync-pill {
@@ -6070,14 +6314,16 @@
     background: rgba(88, 214, 141, 0.15);
     color: var(--accent);
     border: 1px solid rgba(88, 214, 141, 0.35);
+    flex-shrink: 0;
   }
 
   .fleet-card-actions {
+    margin-top: auto;
     display: flex;
     justify-content: space-between;
     align-items: center;
     gap: 8px;
-    padding-top: 8px;
+    padding-top: 10px;
     border-top: 1px solid var(--border);
   }
 

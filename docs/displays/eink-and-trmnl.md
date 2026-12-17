@@ -4,15 +4,18 @@ PerchFrame includes a pure-Go 12×8 grid compositor and native **TRMNL BYOS** se
 
 ## 1. Create an E-Ink Frame in Yard
 
-Open **Yard → Frames → + Add Frame**, choose **E-Ink & Snapshot**, and pick a **Hardware Preset** (presets apply immediately on selection and remember your device choice):
+Open **Yard → Frames → + Add Frame**, select **E-Ink & Snapshot**, enter a **Name** (e.g. *Study Desk* or *Hallway E-Ink*), and click **Create →**.
 
-- **Inky 7.3" Spectra 6** (`800×480` · Full-Color PNG for Pimoroni's Python Spectra 6 driver)
-- **Inky 13.3" Spectra 6** (`1600×1200` · Full-Color PNG for Pimoroni's Python Spectra 6 driver)
-- **Inky 7.3" Legacy 7-Color** (`800×480` · Server-side ACeP 7-color dithered PNG)
-- **TRMNL 7.5"** (`800×480` · 1-bit Atkinson B&W PNG)
-- **ESP32 / Waveshare** (`800×480` · 1-bit uncompressed BMP)
-- **Kindle / Portrait** (`800×1066` · 1-bit PNG)
-- **Custom Panel** (`200`–`1600` px width/height, `1-bit B&W` / `7-Color` / `Full Color`, `PNG` or `BMP`)
+Your new frame opens directly with **E-Ink Hardware** and **Setup & URL** expanded so any custom or commercial panel works without friction:
+
+- **Custom Resolution / Any Panel** *(default)* — Enter any width and height (`200`–`1600` px, `800×480` out of the box), pick **Color & Dithering** (`1-bit B&W`, `7-Color`, or `Full Color`), and choose **Image Format** (`PNG` or uncompressed `BMP`).
+- **One-Click Hardware Presets** — Or pick a preset to pre-fill exact panel specs:
+  - **TRMNL 7.5"** (`800×480` · 1-bit Atkinson B&W PNG)
+  - **Inky 7.3" Spectra 6** (`800×480` · Full-Color PNG for Pimoroni's Python Spectra 6 driver)
+  - **Inky 13.3" Spectra 6** (`1600×1200` · Full-Color PNG for Pimoroni's Python Spectra 6 driver)
+  - **Inky 7.3" Legacy 7-Color** (`800×480` · Server-side ACeP 7-color dithered PNG)
+  - **ESP32 / Waveshare** (`800×480` · 1-bit uncompressed BMP)
+  - **Kindle / Portrait** (`800×1066` · 1-bit PNG)
 
 > **Why Spectra 6 uses `Full Color`:** Pimoroni's `inky` Python driver (`inky.auto`) applies its own calibrated Spectra 6 dithering on the Raspberry Pi, so sending a clean `Full Color` PNG avoids double-dithering artifacts. Raw ESP32, Waveshare, TRMNL, and Legacy 7-Color scripts use PerchFrame's server-side `1-bit B&W` or `7-Color` dithering directly.
 

@@ -4,7 +4,7 @@ PerchFrame works cleanly on living-room TVs, Raspberry Pi monitors, and mini-PC 
 
 ## Recommended Frame Settings
 
-Create a dedicated frame profile under **Yard → Frames → + Add Frame → Live Screen** (e.g., *Living Room TV*) and configure:
+Create a dedicated frame profile under **Yard → Frames → + Add Frame → Live Display** (e.g., *Living Room TV*) and configure:
 
 - **UI Scale:** `115%` or `130%` — enlarges captions, weather pills, and field notes for across-the-room reading.
 - **TV Art Mode (Museum Mat):** `Framed Mat` — adds a gallery mat border and subtle shadow around the display so it looks like framed wall art.

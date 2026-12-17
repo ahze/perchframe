@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +34,7 @@ type Detection struct {
 	PhotoURL       string `json:"photo_url"`
 	IsLifeBird     bool   `json:"is_life_bird,omitempty"`
 	IsCritter      bool   `json:"is_critter,omitempty"`
+	ShouldChime    bool   `json:"should_chime,omitempty"`
 }
 
 // SpeciesSummary is an aggregated species entry from BirdNET-Go analytics.
@@ -53,6 +56,7 @@ type SpeciesSummary struct {
 	IsLifeBird     bool   `json:"is_life_bird,omitempty"`
 	IsRare         bool   `json:"is_rare,omitempty"`
 	IsCritter      bool   `json:"is_critter,omitempty"`
+	FromYesterday  bool   `json:"from_yesterday,omitempty"`
 }
 
 // Location holds coordinates auto-discovered from BirdNET-Go /api/v2/settings.
@@ -84,6 +88,10 @@ type Client struct {
 func NewClient(baseURL, go2rtcURL string) *Client {
 	streamTransport := http.DefaultTransport.(*http.Transport).Clone()
 	streamTransport.ResponseHeaderTimeout = 10 * time.Second
+	streamTransport.DialContext = (&net.Dialer{
+		Timeout:   10 * time.Second,
+		KeepAlive: 15 * time.Second,
+	}).DialContext
 	return &Client{
 		baseURL:     strings.TrimRight(baseURL, "/"),
 		go2rtcURL:   strings.TrimRight(go2rtcURL, "/"),
@@ -145,7 +153,21 @@ func (c *Client) SetURLs(birdnetURL, go2rtcURL string) {
 func Probe(ctx context.Context, targetURL string) (speciesCount int, loc Location, err error) {
 	if isBirdWeatherURL(targetURL) {
 		tmp := NewClient(targetURL, "")
-		dets, derr := tmp.fetchBirdWeatherDetections(ctx, birdWeatherStation(targetURL))
+		st := birdWeatherStation(targetURL)
+		if st != "" && st != "demo" {
+			if _, numErr := strconv.Atoi(st); numErr == nil {
+				dets, stLoc, gerr := tmp.fetchBirdWeatherPublicStation(ctx, st)
+				if gerr != nil {
+					return 0, Location{}, gerr
+				}
+				seen := make(map[string]struct{}, len(dets))
+				for _, d := range dets {
+					seen[d.CommonName] = struct{}{}
+				}
+				return len(seen), stLoc, nil
+			}
+		}
+		dets, derr := tmp.fetchBirdWeatherDetections(ctx, st)
 		if derr != nil {
 			return 0, Location{}, derr
 		}
@@ -153,7 +175,10 @@ func Probe(ctx context.Context, targetURL string) (speciesCount int, loc Locatio
 		for _, d := range dets {
 			seen[d.CommonName] = struct{}{}
 		}
-		return len(seen), Location{Latitude: 42.443, Longitude: -76.501, Timezone: "America/New_York"}, nil
+		if st == "demo" {
+			return len(seen), Location{Latitude: 42.443, Longitude: -76.501, Timezone: "America/New_York"}, nil
+		}
+		return len(seen), Location{}, nil
 	}
 	if isBirdNETPiURL(targetURL) {
 		tmp := NewClient(targetURL, "")
@@ -182,6 +207,13 @@ func Probe(ctx context.Context, targetURL string) (speciesCount int, loc Locatio
 // FetchLocation reads latitude, longitude, and timezone from BirdNET-Go /api/v2/settings.
 func (c *Client) FetchLocation(ctx context.Context) (Location, error) {
 	if isBirdWeatherURL(c.BaseURL()) {
+		st := birdWeatherStation(c.BaseURL())
+		if st != "" && st != "demo" {
+			if _, stLoc, err := c.fetchBirdWeatherPublicStation(ctx, st); err == nil && (stLoc.Latitude != 0 || stLoc.Longitude != 0 || stLoc.Timezone != "") {
+				return stLoc, nil
+			}
+			return Location{}, nil
+		}
 		return Location{Latitude: 42.443, Longitude: -76.501, Timezone: "America/New_York"}, nil
 	}
 	if isBirdNETPiURL(c.BaseURL()) {
@@ -248,8 +280,19 @@ func (c *Client) FetchDetections(ctx context.Context, limit int, startDate strin
 	if err != nil {
 		return nil, err
 	}
+	now := time.Now()
 	c.cache.mu.Lock()
-	c.cache.dets[cacheKey] = detCacheEntry{dets: append([]Detection(nil), out...), at: time.Now()}
+	if len(c.cache.dets) > 32 {
+		for k, ent := range c.cache.dets {
+			if now.Sub(ent.at) > 30*time.Second {
+				delete(c.cache.dets, k)
+			}
+		}
+		if len(c.cache.dets) > 32 {
+			c.cache.dets = make(map[string]detCacheEntry)
+		}
+	}
+	c.cache.dets[cacheKey] = detCacheEntry{dets: append([]Detection(nil), out...), at: now}
 	c.cache.mu.Unlock()
 	return out, nil
 }
@@ -343,6 +386,22 @@ func (c *Client) FetchSpeciesSummary(ctx context.Context) ([]SpeciesSummary, err
 
 // FetchStreams queries optional go2rtc /api/streams for live mic health.
 func (c *Client) FetchStreams(ctx context.Context) []StreamStatus {
+	c.cache.mu.Lock()
+	if !c.cache.streamsAt.IsZero() && time.Since(c.cache.streamsAt) < 15*time.Second {
+		cp := append([]StreamStatus(nil), c.cache.streams...)
+		c.cache.mu.Unlock()
+		return cp
+	}
+	c.cache.mu.Unlock()
+
+	save := func(out []StreamStatus) []StreamStatus {
+		c.cache.mu.Lock()
+		c.cache.streams = append([]StreamStatus(nil), out...)
+		c.cache.streamsAt = time.Now()
+		c.cache.mu.Unlock()
+		return out
+	}
+
 	if g2 := c.Go2RTCURL(); g2 != "" {
 		var raw map[string]struct {
 			Producers []any `json:"producers"`
@@ -359,7 +418,7 @@ func (c *Client) FetchStreams(ctx context.Context) []StreamStatus {
 					Active: len(v.Producers) > 0 && len(v.Consumers) > 0,
 				})
 			}
-			return out
+			return save(out)
 		}
 	}
 
@@ -406,7 +465,7 @@ func (c *Client) FetchStreams(ctx context.Context) []StreamStatus {
 		}
 		out = append(out, StreamStatus{Name: name, Active: s.Enabled})
 	}
-	return out
+	return save(out)
 }
 
 // fetchCSRF obtains a fresh BirdNET-Go CSRF cookie token required for mutating v2 calls.
@@ -541,7 +600,9 @@ func (c *Client) readSSEOnce(ctx context.Context, streamClient *http.Client, onD
 			return nil
 		}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL()+"/api/v2/detections/stream", nil)
+	readCtx, cancelRead := context.WithCancel(ctx)
+	defer cancelRead()
+	req, err := http.NewRequestWithContext(readCtx, http.MethodGet, c.BaseURL()+"/api/v2/detections/stream", nil)
 	if err != nil {
 		return err
 	}
@@ -555,9 +616,15 @@ func (c *Client) readSSEOnce(ctx context.Context, streamClient *http.Client, onD
 		return fmt.Errorf("sse status %d", resp.StatusCode)
 	}
 
+	// Watchdog forces reconnect if a 3 AM half-open Wi-Fi/NAT drop stalls the TCP stream silently.
+	const sseIdleTimeout = 90 * time.Second
+	watchdog := time.AfterFunc(sseIdleTimeout, cancelRead)
+	defer watchdog.Stop()
+
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 512*1024)
 	for scanner.Scan() {
+		watchdog.Reset(sseIdleTimeout)
 		line := strings.TrimSpace(scanner.Text())
 		if !strings.HasPrefix(line, "data:") {
 			continue

@@ -8,9 +8,9 @@ PerchFrame works with any of the following primary sources (and you can switch a
 
 | Source | Best For | What to Enter in Setup | Notes |
 | :--- | :--- | :--- | :--- |
-| **BirdNET-Go** *(recommended)* | Real-time backyard audio with live SSE updates, call playback & Verify/Dismiss | Your BirdNET-Go address (e.g. `http://192.168.1.10:8080` or `birdnet.lan:8080`) | Set latitude, longitude, and timezone in BirdNET-Go so PerchFrame auto-configures Backyard Weather and `Sunset–Sunrise` quiet hours. |
-| **BirdNET-Pi** | Existing Raspberry Pi BirdNET-Pi stations | Hostname/IP (`birdnetpi.local` or `192.168.1.20`), `birdnetpi://...`, or `birdnetpi+https://...` | Polls detections every 25s (no recorded audio clips or GPS coordinates — use `Custom` fixed night hours instead of `Sunset–Sunrise`). |
-| **BirdWeather** | Following a BirdWeather PUC or public community station | Numeric Station ID (e.g. `12345`) or `birdweather://12345` | Pulls the latest 60 station detections (no audio playback; weather defaults to Ithaca, NY). |
+| **BirdNET-Go** *(recommended)* | Real-time backyard audio with live SSE updates, call playback & Verify/Dismiss | Your [BirdNET-Go](https://github.com/tphakala/birdnet-go) address (e.g. `http://192.168.1.10:8080` or `birdnet.lan:8080`) | Set latitude, longitude, and timezone in BirdNET-Go so PerchFrame auto-configures Backyard Weather and `Sunset–Sunrise` quiet hours. |
+| **BirdNET-Pi** | Existing Raspberry Pi [BirdNET-Pi](https://github.com/Nachtzuster/BirdNET-Pi) stations | Hostname/IP (`birdnetpi.local` or `192.168.1.20`), `birdnetpi://...`, or `birdnetpi+https://...` | Polls detections every 25s (no recorded audio clips or GPS coordinates — use `Custom` fixed night hours instead of `Sunset–Sunrise`). |
+| **BirdWeather** | Following a BirdWeather PUC or public community station | Numeric Station ID (e.g. `12345`) or `birdweather://12345` | Pulls the latest 60 station detections and auto-reads public station coordinates & timezone for Backyard Weather (no recorded call audio). |
 | **Demo Yard** | Exploring PerchFrame immediately with zero hardware | Click **Demo Yard** (`birdweather://demo`) | Built-in simulated backyard visitors, hourly dawn chorus, and weather. |
 
 > You can also layer **Frigate NVR** (`label=bird` feeder camera snapshots) and **Generic HTTP Ingest** (`POST /api/ingest`) on top of any source — see [Integrations & Sources](integrations.md).
@@ -19,23 +19,11 @@ PerchFrame works with any of the following primary sources (and you can switch a
 
 ## Step 2: Deploy PerchFrame
 
-Multi-OS container images (**Linux** and **FreeBSD**) are published through [Daemonless](https://daemonless.io), alongside single static binaries on [GitHub Releases](https://github.com/ahze/perchframe/releases).
+Multi-OS container images (**Linux** and **FreeBSD**) are published through [Daemonless](https://daemonless.io) (and deployable via [Fjord](https://github.com/daemonless/fjord)), alongside single static binaries on [GitHub Releases](https://github.com/ahze/perchframe/releases).
 
-### Option A: Docker / Podman (Linux & FreeBSD)
+### Option A: Podman / Docker (FreeBSD & Linux)
 
-On Linux hosts, `--network host` is recommended so PerchFrame can advertise `_perchframe._tcp` mDNS on your LAN for zero-touch Android Kiosk discovery (and reach a local BirdNET-Go on `127.0.0.1:8080`):
-
-```sh
-podman run -d \
-  --name perchframe \
-  --restart unless-stopped \
-  --network host \
-  -v perchframe-data:/data \
-  -e TZ=America/New_York \
-  ghcr.io/daemonless/perchframe:latest
-```
-
-On macOS, Windows, or isolated bridge networks (or FreeBSD Podman jails without host networking), publish port `8082` instead and use your BirdNET-Go server's LAN IP (`http://192.168.1.10:8080`, not `127.0.0.1`):
+The multi-OS `ghcr.io/daemonless/perchframe:latest` image runs with the exact same command on both **FreeBSD** and **Linux**:
 
 ```sh
 podman run -d \
@@ -47,7 +35,9 @@ podman run -d \
   ghcr.io/daemonless/perchframe:latest
 ```
 
-### Option B: Docker Compose (`compose.yaml`)
+> **Optional LAN mDNS Auto-Discovery:** Swap `-p 8082:8082` for `--network host` if you want multicast `_perchframe._tcp` mDNS auto-discovery on the host LAN (otherwise click **`+ Use This Server`** in `https://<your-host>:8082/flash/` during Android USB flashing to pre-fill your server URL automatically).
+
+### Option B: Compose (`compose.yaml`)
 
 ```yaml
 services:
@@ -55,11 +45,8 @@ services:
     image: ghcr.io/daemonless/perchframe:latest
     container_name: perchframe
     restart: unless-stopped
-    # Recommended on Linux for mDNS (_perchframe._tcp) Android auto-discovery.
-    # On macOS / Windows, remove network_mode: host and uncomment ports below.
-    network_mode: host
-    # ports:
-    #   - "8082:8082"
+    ports:
+      - "8082:8082"
     environment:
       - TZ=America/New_York
       - PERCHFRAME_TITLE=Backyard Birds
@@ -194,47 +181,39 @@ Open `http://<your-server-ip>:8082/` in a browser on your computer or phone. On 
 4. **Ready:** Copy your display URL, optionally set a suggested **Admin Passcode** (`4+` characters to protect `Yard` settings and remote frame controls on shared Wi-Fi while keeping wall frames and Today/Badges open, or leave blank for LAN-open), and click **Start Watching →** (even if you finish setup late at night, PerchFrame wakes the display for a 5-minute preview before dimming to the Night Clock).
 
 <figure class="doc-shot">
-  <img src="/screenshots/gallery.png" alt="PerchFrame Gallery view" />
-  <figcaption>Live Gallery view with field plate art, backyard weather, sunrise/sunset, and call playback.</figcaption>
+  <img src="screenshots/gallery.png" alt="PerchFrame Gallery view" />
+  <figcaption>Live Gallery view with PaperBIRB art, backyard weather, sunrise/sunset, and call playback.</figcaption>
 </figure>
 
 ---
 
 ## Step 4: Pair Your Displays
 
-PerchFrame drives as many rooms and screens as you want from one server — each with its own Reel, artwork, theme, UI scale, and Night Schedule (or linked to **Default Frame** via **Follow Default**):
+PerchFrame drives as many rooms and screens as you want from one server — each with its own independent Reel, artwork, theme, timezone, UI scale, and Night Schedule (seeded from your **House Style** template):
 
-- **$30 Android Photo Frames (Onn / Frameo / Tablets):** Plug the frame into USB and flash our `94 KB` MIT-licensed **PerchFrame Kiosk APK** right from Chrome, Edge, or Brave at [**perchframe.org/flash/**](/flash/) (no `adb` install needed). It disables stock Frameo, discovers PerchFrame automatically over Wi-Fi via mDNS (`_perchframe._tcp.`), registers itself in **Yard → Frames**, and unlocks native hardware brightness, volume, and Screen Off/On controls. See the [Android Photo Frames Guide](displays/android-frames.md).
-- **Living Room TVs & Wall Monitors:** Create a profile in **Yard → Frames → + Add Frame → Live Screen**, open `http://<server>:8082/?frame=living-room-tv`, and enable **TV Art Mode (Framed Mat)** + **Non-Touch Kiosk (Hide Dock)**. See [TVs & Wall Monitors](displays/tv-and-monitors.md).
-- **E-Ink & TRMNL Panels:** Create an **E-Ink & Snapshot** frame in **Yard → Frames → + Add Frame** to get native TRMNL BYOS (`/api/setup` & `/api/display`), a 1-click Raspberry Pi Inky installer (`/api/frames/<id>/setup.sh`), or direct `/api/render.png` and `/api/render.bmp` pull URLs. See [E-Ink & TRMNL Panels](displays/eink-and-trmnl.md).
+- **Android Photo Frames & Tablets (Onn / Pexar / Akimart / Aeezo / Fire / Lenovo):** Plug the frame into USB and flash our `97 KB` MIT-licensed **PerchFrame Kiosk APK** right from Chrome, Edge, or Brave at [**perchframe.org/flash/**](flash/) — or directly from your local server at `https://<your-server>:8082/flash/` (with a 1-click **`+ Use This Server`** button and offline support). It disables stock Frameo, closes factory Wi-Fi ADB (`:5555`) by default, discovers PerchFrame automatically over Wi-Fi via mDNS (`_perchframe._tcp.`), registers itself in **Yard → Frames**, and unlocks native brightness, volume, and Screen Off/On controls. See the [Android Photo Frames Guide](displays/android-frames.md) and [Hardware Guide](hardware-guide.md).
+- **Living Room TVs & Wall Monitors:** Create a profile in **Yard → Frames → + Add Frame → Live Display**, open `http://<server>:8082/?frame=living-room-tv`, and enable **TV Art Mode (Framed Mat)** + **Non-Touch Kiosk (Hide Dock)**. See [TVs & Wall Monitors](displays/tv-and-monitors.md).
+- **E-Ink & TRMNL Panels:** Create an **E-Ink & Snapshot** frame in **Yard → Frames → + Add Frame** (any custom resolution `200–1600px` or hardware preset) to get native TRMNL BYOS (`/api/setup` & `/api/display`), a 1-click Raspberry Pi Inky installer (`/api/frames/<id>/setup.sh`), ESPHome YAML, or direct `/api/render.png` and `/api/render.bmp` pull URLs. See [E-Ink & TRMNL Panels](displays/eink-and-trmnl.md).
 
 ---
 
-## Step 5: Customize Reels in Keynote Studio & Manage Your Yard
+## Step 5: Customize Reels in Frame Studio & Manage Your Yard
 
 Open the **Yard** tab from your phone or desktop to manage displays, design multi-slide reels, and configure integrations:
 
-<figure class="doc-shot">
-  <img src="/screenshots/yard.png" alt="PerchFrame Yard Command Center" />
-  <figcaption>The Yard Command Center shows live microphones, dawn chorus activity, weather, and quick frame controls.</figcaption>
-</figure>
-
-- **Yard → Today:** View your hourly Dawn Chorus, today's species count, live microphone status, and **Quick Frame Control** (remote view switching, Wake/Night, and Android hardware Brightness & Volume sliders).
+- **Yard → Today:** View your hourly Dawn Chorus, today's species count, live microphone status, and **Quick Frame Control** (remote view switching, Wake/Night, and Android hardware Brightness & Volume sliders for paired displays).
 - **Yard → Frames:**
-  - Edit **Default Frame** (your home's baseline Reel, Theme, and Bird Artwork) or select any room display.
-  - Use **Follow Default** on room displays to mirror Default Frame's Reel and Artwork while keeping room-specific **Theme**, **UI Scale** (`85%`–`130%`), **Speaker/Chime**, **Critters**, and **Night Schedule** independent (and switching back to **Custom for This Frame** restores your remembered settings).
+  - Edit **House Style** (your home's shared starting template for unparameterized browsers and newly added frames) or select any paired room display (click the `✎` icon next to any frame name to rename it inline).
+  - Each room display keeps its own independent **Reel**, **Artwork**, **Theme**, **Frame Timezone**, **UI Scale** (`85%`–`130%`), **Speaker/Chime**, **Critters**, and **Night Schedule** (or can optionally mirror another room display).
   - Configure **Night Schedule** with independent solar or fixed `Dim` and `Wake` rules (plus optional `+ Add earliest / latest time limits`, e.g., `Sunset +1h, not before 7:00 PM` and `Sunrise -30m, not before 9:00 AM`).
-  - Enable **Display Lock (Guest Safe)** to hide the **Yard** tab on shared kitchen or living-room screens.
-- **Keynote Frame Builder Studio (`Open Studio`):**
-  - **Left Slide Rail:** Drag slides to reorder, click **+ Add Slide ▾** to add `12×8` widget presets (**Gallery Hero**, **Field Guide**, **Last 4 Birds**, **Yard Dashboard**, **13.3" Wall Art**, **Blank Grid**) or full-screen live views (**Shadowbox Tree**, **Live Journal**, **Species Guide**), skip/duplicate slides, switch **Playback** (`In Order` | `Random`), or load **Starter Reels…**.
-  - **Center WYSIWYG Canvas:** Drag and resize widgets with 8 handles, drop new widgets from **+ Widget ▾** (including drop-in declarative `widget.json` plugins installed by URL or placed in `<DATA_DIR>/widgets/<id>/widget.json`), swap layouts via **Layout ▾**, or test live in **▶ Preview** / **E-Ink** mode.
-  - **Right Format Inspector (`Slide` & `Widget` tabs):** Configure per-slide **Hold Duration**, per-slide **Bird Artwork** (`Follow Frame`, a built-in pack, or a custom pack), per-slide **Frequency** (`Once per loop`, `After every slide`, `Every 2 slides`, `Every 3 slides` — out of the box, `#1 Gallery` repeats after every slide with a fresh bird each return), **Framed Mat**, **Top Status Bar** (`Docked` | `Floating`), and widget **Surface** (`Card` | `Glass` | `Clear`).
+  - Enable **Display Lock (Guest Safe)** to hide the **Yard** tab on shared kitchen, guest, or family gift screens.
+- **Frame Builder Studio (`Studio`):** Design custom `12×8` slides, pin different art packs to individual slides, and configure repeating hero frequency — see the full [Frame Studio & Multi-Slide Reels Guide](guides/frame-studio.md) and [Themes, Artwork & Backyard Photos Guide](guides/themes-and-artwork.md).
 
 <figure class="doc-shot">
-  <img src="/screenshots/studio.png" alt="PerchFrame Keynote-style 12x8 Frame Builder Studio" />
-  <figcaption>Keynote-style 12×8 Frame Builder Studio with multi-slide reel rail, WYSIWYG grid canvas, and per-slide Format Inspector.</figcaption>
+  <img src="screenshots/studio.png" alt="PerchFrame 12x8 Frame Builder Studio" />
+  <figcaption>12×8 Frame Builder Studio with multi-slide reel rail, WYSIWYG grid canvas, and per-slide Format Inspector.</figcaption>
 </figure>
-- **Yard → Settings:** Connect **Frigate NVR**, set an **Ingest Token**, configure **Life-Bird & Uncommon Visitor** notifications (`ntfy`, Discord, Home Assistant), manage **Ignored Species**, or enable an optional **Caretaker Passcode** — see [Integrations](integrations.md) and [Security & Access Control](security.md).
+- **Yard → Settings:** Test or switch your **Bird Source** inline, choose **Temperature Unit (`°F` / `°C`)** and **Minimum Match Confidence**, connect **Frigate NVR**, set an **Ingest Token**, configure **Life-Bird & Uncommon Visitor** notifications (`ntfy`, Discord, Home Assistant), manage **Ignored Species**, export or restore a **1-Click JSON Backup**, or enable an optional **Admin Passcode** — see [Integrations](integrations.md), [Security & Access Control](security.md), and [Troubleshooting & FAQ](guides/troubleshooting.md).
 
 ---
 
@@ -254,5 +233,5 @@ Every CLI flag has a matching `PERCHFRAME_*` environment variable (legacy `BIRDF
 | `PERCHFRAME_FRIGATE_CAMERAS` | `-frigate-cameras` | _(empty)_ | Optional comma-separated Frigate camera names |
 | `PERCHFRAME_INGEST_TOKEN` | `-ingest-token` | _(empty)_ | Optional Bearer or `X-PerchFrame-Token` secret for `POST /api/ingest` |
 | `PERCHFRAME_ALERT_WEBHOOK_URL` | `-alert-webhook-url` | _(empty)_ | Optional `ntfy` (`https://` or `ntfy://`), Discord, or JSON webhook URL |
-| `PERCHFRAME_WALLPANEL_URL` | `-wallpanel-url` | _(empty)_ | Optional WallPanel / Fully Kiosk REST URL for Default Frame |
+| `PERCHFRAME_WALLPANEL_URL` | `-wallpanel-url` | _(empty)_ | Legacy default WallPanel / Fully Kiosk REST URL for named tablet frames (prefer pairing via **Yard → Frames**) |
 | _(flag only)_ | `-version` | `false` | Print version and exit |

@@ -1,62 +1,71 @@
 # Android Photo Frames & Tablets
 
-Repurposed Android photo frames (such as the **$30 Walmart Onn 10.1" Frameo** frame) and inexpensive Android tablets (Amazon Fire, Lenovo Tab, Samsung Galaxy Tab) make ideal countertop PerchFrame displays.
+Repurposed Frameo-based Android photo frames (such as the **Walmart Onn 10.1"**, **Pexar**, **Akimart**, **Aeezo**, and **NexFoto**) and budget Android tablets (**Amazon Fire**, **Lenovo Tab**, **Samsung Galaxy Tab**) make ideal countertop and wall PerchFrame displays.
 
 ## Tested & Compatible Hardware
 
-| Device | Status | Notes |
-| :--- | :--- | :--- |
-| **Walmart Onn 10.1" Frameo** (`1280×800`) | ✅ Tested | Allwinner A133, USB-C ADB, built-in speaker, works out of the box with PerchFrame Kiosk APK |
-| **Other Android 9+ Photo Frames** (Frameo OEMs, Uhale, Aluratek, Aeezo, Dragon Touch) | 🟡 Compatible | Requires USB ADB (or APK sideload) and a modern Chromium System WebView (`minSdkVersion 24` / Android 7.0+, Android 9+ recommended) |
-| **Android Tablets** (Fire, Lenovo, Galaxy Tab) | ✅ Compatible | Works with PerchFrame Kiosk APK or any browser |
-| **Aura / Nixplay / Skylight** | ❌ Not supported | Locked cloud-only firmware with no ADB or sideloading |
+> **Crucial Buying Rule — Android 10+ (`WebView v101+`):** Photo frames do not include Google Play Store, so their factory WebView never auto-updates. Choose frames running **Android 10, 11, or 13+** (`Allwinner A133`, `Rockchip RK3566`, or `RK3326` Android 11) and **avoid older Android 6.0 / 8.1 (`Rockchip RK3126`)** frames whose 2016-era WebView (`v44–v61`) cannot render modern web apps. See the full [Hardware Guide](../hardware-guide.md) for prices and chipset tips.
 
-## Recommended: PerchFrame Kiosk APK (`94 KB`, MIT)
+| Device | Typical Price | Status | Notes |
+| :--- | :---: | :--- | :--- |
+| **Walmart Onn 10.1" Wi-Fi Frameo** (`1280×800`, Standard & Ambient Light) | ~$59–$69 *(~$35–$45 sale/open-box)* | ✅ **Tested** | Allwinner A133, Android 11/13, USB-C ADB, built-in speaker, works out of the box with PerchFrame Kiosk APK |
+| **Pexar by Lexar (`10.1"` / `11"` 2K Frameo)** | ~$89–$139 | ✅ **Compatible** | Matte anti-glare IPS, modern Android, unlock ADB via Frameo `Settings → About → Beta Program → ADB Access` |
+| **Akimart / Aeezo / NexFoto / Dragon Touch / ARZOPA / Denver PFF** | ~$45–$99 | 🟢 **Compatible (Android 10+)** | Unlock ADB via Frameo `Settings → About → Beta Program → ADB Access` (or `Build number 7×`). Verify **Android 10+** (`A133`/`RK3566`); skip legacy Android 6.0 (`RK3126`) models |
+| **Android Tablets** (Fire HD 8/10 `2020+`, Lenovo Tab M8/M10, Galaxy Tab A7/A9) | ~$35–$119 | ✅ **Compatible** | Auto-updating WebView; works with PerchFrame Kiosk APK or any browser (enable Samsung 80% Battery Protect for 24/7 AC use) |
+| **Uhale ("Whale") / VPhoto / BiuFrame** | ~$39–$59 | 🟡 **Mixed** | Many models ship older Android 6.0/8.1 or disable USB device data lines (requiring FAT32 MicroSD APK install) |
+| **Aura / Nixplay / Skylight / Pix-Star / Cozyla Cloud** | $99–$299 | ❌ **Not supported** | Locked cloud-only firmware with no supported ADB or APK sideloading |
 
-PerchFrame ships with its own tiny, MIT-licensed Android Kiosk app (`org.perchframe.kiosk`) built specifically for $30 photo frames:
+## Recommended: PerchFrame Kiosk APK (`97 KB`, MIT)
 
-- **Zero-touch Wi-Fi discovery:** Finds PerchFrame automatically via mDNS (`_perchframe._tcp.`) when PerchFrame runs on the LAN or in a container with `--network host`.
-- **1-click browser flashing:** Flash directly from Chrome, Edge, or Brave over WebUSB at [**perchframe.org/flash/**](/flash/) — no terminal or `adb` install required.
+PerchFrame ships with its own tiny, MIT-licensed Android Kiosk app (`org.perchframe.kiosk`) built specifically for Frameo photo frames and Android tablets:
+
+- **Zero-touch Wi-Fi discovery & auto-link:** Finds PerchFrame automatically via mDNS (`_perchframe._tcp.`) when PerchFrame runs on the LAN or in a container with `--network host`, and auto-registers itself in **Yard → Frames** (click `✎` next to its name to rename it to *Kitchen* or *Living Room*).
+- **1-click browser flashing (online or offline):** Flash directly from Chrome, Edge, or Brave over WebUSB at [**perchframe.org/flash/**](../flash/) — or completely offline from your own PerchFrame server at **`https://<your-server>:8082/flash/`** (featuring a 1-click **`+ Use This Server`** URL button and factory Wi-Fi ADB port `5555` lockdown).
 - **Real hardware controls:** Native Screen Brightness, Speaker Volume, Screen Off/On, and overnight backlight sleep (`PARTIAL_WAKE_LOCK` + 30s native heartbeat keep SSE polling alive while the screen is off so the frame wakes reliably at sunrise).
-- **Dark offline auto-recovery:** Replaces Android's bright white WebView error screen with a calm dark reconnecting overlay if your server reboots.
+- **Zero-scroll `115%` / `130%` UI scaling:** Automatically adapts layouts across Gallery, Field Guide, Shadowbox, Journal, and Species for across-the-room reading even on Android 13's older stock WebView.
 - **Buttonless-frame safe:** Prompts to open Wi-Fi Settings on first boot if Wi-Fi isn't connected yet, and floats a **← Back to PerchFrame** return pill whenever you visit Android Settings.
-- **Wi-Fi OTA updates:** After the first USB flash, future APK updates can be installed over Wi-Fi right from Frame Settings (**Check for App Update**).
+- **Manual opt-in Wi-Fi updates:** Never auto-updates its APK silently in the background. Whenever you choose **Check App Update** in `Yard → Frames` (or `⚙ → Check for App Update` on the frame), it checks your local `perchframed` server first (even on internet-blocked IoT VLANs) and GitHub Releases second.
 
 ### Option A: 1-Click Browser Flasher (WebUSB — Recommended)
 
 You can flash and configure an Android photo frame right from **Google Chrome**, **Microsoft Edge**, or **Brave** on macOS, Windows, or Linux — just like flashing Meshtastic or ESPHome:
 
-1. **Enable USB Debugging on the frame:** Open **Settings → About tablet** and tap **Build number** 7 times until *"You are now a developer!"* appears, then open **Settings → System → Developer options** and enable **USB debugging**.
-2. **Plug into USB:** Connect the frame to your computer with a **data-capable USB-C cable** (many included frame cables are charge-only).
-3. **Flash in your browser:** Open [**perchframe.org/flash/**](/flash/), click **⚡ Connect & Flash Frame**, select your USB frame in the browser popup, and tap **Allow USB debugging** on the frame's touchscreen.
+1. **Enable USB Debugging (two paths depending on brand):**
+   - **Walmart Onn / Open Android Settings frames:** Swipe down twice from the top edge of the screen → tap **⚙ Settings → About tablet** → tap **Build number** 7 times → **System → Developer options → USB debugging ON** (no Frameo login needed).
+   - **Akimart / Aeezo / NexFoto / Pexar / Dragon Touch (Frameo menu):** Open **Frameo Settings → About** → toggle **Beta Program** ON → toggle **ADB Access** ON.
+2. **Plug into USB:** Connect the frame to your computer with a **data-capable USB-C (or Micro-USB) cable** — most cables bundled inside photo frame boxes are charge-only.
+3. **Flash in your browser:** Open [**perchframe.org/flash/**](../flash/) (or **`https://<your-server>:8082/flash/`** on your LAN, where **`+ Use This Server`** pre-fills your server URL in one click if mDNS is blocked across VLANs), click **⚡ Connect & Flash Frame**, select your USB frame, and check **Always allow → Allow** on the frame's touchscreen.
 
-In ~10 seconds the browser pushes and installs the signed `perchframe-kiosk.apk`, grants backlight (`WRITE_SETTINGS`), return-pill overlay (`SYSTEM_ALERT_WINDOW`), and Wi-Fi OTA (`REQUEST_INSTALL_PACKAGES`) permissions, disables stock `net.frameo.frame` and Doze, sets PerchFrame as the default Home launcher, and launches PerchFrame.
+In ~10 seconds the browser pushes and installs the signed `perchframe-kiosk.apk`, grants backlight (`WRITE_SETTINGS`), return-pill overlay (`SYSTEM_ALERT_WINDOW`), and manual Wi-Fi update (`REQUEST_INSTALL_PACKAGES`) permissions, disables stock `net.frameo.frame` and Doze, sets PerchFrame as the default Home launcher, closes factory Wi-Fi ADB (`port 5555`) by default, and launches PerchFrame.
 
-### Option B: Command-Line Setup (`./setup-frame.sh`)
+### Option B: Standalone Script for Safari / Firefox (`setup-frame.sh` & `setup-frame.ps1`)
 
-If you prefer the command line (or use Firefox/Safari, which do not implement WebUSB), download `perchframe-kiosk.apk` from [GitHub Releases](https://github.com/ahze/perchframe/releases) (or `/flash/perchframe-kiosk.apk`):
+If you use **Safari** or **Firefox** (which do not implement WebUSB) or prefer the terminal, both standalone setup scripts automatically download `perchframe-kiosk.apk` and Google's official `adb` `platform-tools` if not already installed:
 
-```sh
-mkdir -p android/build
-curl -fsSL -o android/build/perchframe-kiosk.apk \
-  https://github.com/ahze/perchframe/releases/latest/download/perchframe-kiosk.apk
-```
+=== "macOS, Linux & FreeBSD (`setup-frame.sh`)"
 
-Or build the `94 KB` APK from source using Podman/Docker (zero local Android SDK install required):
+    ```sh
+    curl -fsSL https://perchframe.org/flash/setup-frame.sh | bash
+    # Optional: pass an explicit server URL and timezone:
+    # curl -fsSL https://perchframe.org/flash/setup-frame.sh | bash -s -- "http://192.168.1.10:8082" "America/New_York"
+    ```
 
-```sh
-cd android
-podman run --rm -v "$PWD:/work:Z" -w /work ghcr.io/cirruslabs/android-sdk:34 bash build-apk.sh
-```
+=== "Windows PowerShell (`setup-frame.ps1`)"
 
-Then connect your frame over USB and run:
+    ```powershell
+    irm https://perchframe.org/flash/setup-frame.ps1 -OutFile setup-frame.ps1
+    powershell -ExecutionPolicy Bypass -File .\setup-frame.ps1
+    # Optional: pass an explicit server URL and timezone:
+    # powershell -ExecutionPolicy Bypass -File .\setup-frame.ps1 -ServerUrl "http://192.168.1.10:8082" -Timezone "America/New_York"
+    ```
 
-```sh
-cd android
-./setup-frame.sh
-# Optional: pass an explicit server URL (useful if PerchFrame runs in a bridged container without mDNS) and timezone:
-# ./setup-frame.sh http://192.168.1.10:8082 America/New_York
-```
+=== "Build APK From Source (Podman / Docker)"
+
+    ```sh
+    cd android
+    podman run --rm -v "$PWD:/work:Z" -w /work ghcr.io/cirruslabs/android-sdk:34 bash build-apk.sh
+    ./setup-frame.sh
+    ```
 
 > **Caretaker Passcode Friendly:** Native PerchFrame Kiosk devices (`frame-<id>`) auto-register on your LAN out of the box even when a Caretaker Passcode (`PERCHFRAME_ADMIN_PIN`) is enabled — you only enter your passcode in your phone or desktop browser when customizing settings in **Yard**.
 
@@ -66,7 +75,7 @@ Tap the **top-left corner gear icon** (or tap the top-left corner **5 times** if
 
 - **Rear Ambient Light (Power Button):** On Onn 10.1" Ambient Light frames, short-pressing the physical power button on the back cycles the rear ambient LED strip (**up / down / off**). Turn it off there if you see glow behind the frame at night.
 - **Use the 5V/2A Wall Adapter:** A 10.1" backlight + Wi-Fi draws ~1.2–1.6A. Desktop PC USB ports (500–900 mA) can cause brownout reboots during testing — switch back to the included 5V/2A wall adapter for daily use.
-- **Wi-Fi ADB Trust Key:** Avoid connecting to Wi-Fi ADB (`:5555`) from a second computer whose `~/.android/adbkey` has not been authorized on the frame. Some Frameo firmware builds reboot in a loop when an unauthorized host repeatedly prompts for trust. Copy `~/.android/adbkey*` from the machine that was authorized over USB.
+- **Factory Wi-Fi ADB (`:5555`):** Cheap Frameo boards ship from the factory with wireless ADB listening on port `5555`. Both `/flash/` and `./setup-frame.sh` close Wi-Fi ADB by default after USB flashing (you can select **Enable on port 5555** in `/flash/` or `WIFI_ADB=enable ./setup-frame.sh` if you want wireless `adb connect` for debugging). Avoid connecting to `:5555` from an unauthorized machine, as some Frameo firmware builds reboot if repeatedly prompted for an untrusted key.
 
 ## Lock the Frame for Guests
 

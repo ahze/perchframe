@@ -26,8 +26,12 @@ export interface SpeciesFacts {
 }
 
 export interface UISettings {
+  schema?: number;
   setup_completed?: boolean;
   title?: string;
+  timezone?: string;
+  temp_unit?: '' | 'F' | 'C';
+  min_confidence?: number;
   birdnet_url?: string;
   go2rtc_url?: string;
   wallpanel_url?: string;
@@ -66,6 +70,7 @@ export interface UISettings {
 export interface WeatherInfo {
   available: boolean;
   temp_f: number;
+  temp_c?: number;
   condition: string;
   icon: string;
   sunrise: string;
@@ -96,6 +101,7 @@ export interface Detection {
   photo_url: string;
   is_life_bird?: boolean;
   is_critter?: boolean;
+  should_chime?: boolean;
 }
 
 export interface SpeciesSummary {
@@ -116,6 +122,7 @@ export interface SpeciesSummary {
   is_life_bird?: boolean;
   is_rare?: boolean;
   is_critter?: boolean;
+  from_yesterday?: boolean;
 }
 
 export interface ViewArtRule {
@@ -171,6 +178,7 @@ export interface FrameSlide {
   disabled?: boolean;
   duration_sec?: number;
   repeat_every?: number;
+  min_birds?: number;
   media_style?: MediaStyle | '';
   framed_mat: boolean;
   overlay: OverlayConfig;
@@ -219,8 +227,11 @@ export interface RenderedCustomWidget {
 }
 
 export interface FrameProfile {
+  schema?: number;
   id: string;
   name: string;
+  timezone?: string;
+  temp_unit?: '' | 'F' | 'C';
   sync_from?: string;
   current?: FrameNow;
   default_view: DisplayView;
@@ -268,12 +279,14 @@ export interface FrameProfile {
   eink_dither?: EInkDither;
   eink_format?: EInkFormat;
   eink_refresh_sec?: number;
+  eink_rotate_mode?: '' | 'smart' | 'every_poll';
   eink_battery_v?: number;
   eink_rssi?: number;
   eink_fw?: string;
   last_poll_at?: string;
   online?: boolean;
   native_app?: boolean;
+  native_app_version?: string;
   active_media_style?: MediaStyle;
   media_rotate_in_min?: number;
 }
@@ -309,9 +322,11 @@ export interface StateResponse {
   title: string;
   updated_at: string;
   date_label: string;
+  today_date?: string;
   local_hour: number;
   timezone?: string;
   tz_offset_min?: number;
+  temp_unit?: string;
   range: RangeMode;
   is_yesterday_fallback?: boolean;
   env_managed_birdnet?: boolean;
@@ -336,6 +351,7 @@ export interface StateResponse {
   life_list_count: number;
   detections: Detection[];
   species: SpeciesSummary[];
+  log_birds?: SpeciesSummary[];
   achievements?: Achievement[];
   custom_packs?: CustomPackInfo[];
   widgets?: WidgetManifest[];

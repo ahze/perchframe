@@ -4,6 +4,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -55,5 +57,45 @@ func TestManagerPINAndCookie(t *testing.T) {
 	}
 	if m2.IsAdminRequest(req) {
 		t.Fatalf("expected old cookie to be invalidated after PIN change")
+	}
+}
+
+func TestCorruptAuthRestoresFromBackupOrFailsClosed(t *testing.T) {
+	dir := t.TempDir()
+	m := NewManager(dir, "")
+	if err := m.SetPIN("4321"); err != nil {
+		t.Fatal(err)
+	}
+	// Second PIN update creates auth.json.bak holding PIN "4321".
+	if err := m.SetPIN("8765"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate torn 0-byte auth.json: should restore "4321" from .bak, never fail open!
+	authPath := filepath.Join(dir, "auth.json")
+	if err := os.WriteFile(authPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	recovered := NewManager(dir, "")
+	if !recovered.Enabled() || recovered.Corrupt() {
+		t.Fatalf("expected auth restored from .bak, enabled=%v corrupt=%v", recovered.Enabled(), recovered.Corrupt())
+	}
+	if err := recovered.Verify("4321"); err != nil {
+		t.Fatalf("expected restored .bak PIN 4321 to verify, got %v", err)
+	}
+
+	// Now corrupt BOTH auth.json and auth.json.bak: must fail CLOSED, never fail open!
+	_ = os.WriteFile(authPath, []byte("{bad"), 0o600)
+	_ = os.WriteFile(authPath+".bak", []byte("{bad"), 0o600)
+	closed := NewManager(dir, "")
+	if !closed.Enabled() || !closed.Corrupt() {
+		t.Fatalf("expected fail-closed auth when both files corrupt: enabled=%v corrupt=%v", closed.Enabled(), closed.Corrupt())
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/settings", nil)
+	if closed.IsAdminRequest(req) {
+		t.Fatalf("expected admin request denied when auth is fail-closed")
+	}
+	if err := closed.Verify("4321"); !errors.Is(err, ErrCorruptAuth) {
+		t.Fatalf("expected ErrCorruptAuth, got %v", err)
 	}
 }
