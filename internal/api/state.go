@@ -1247,7 +1247,7 @@ func (s *Server) handleDetectionAction(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, code, map[string]any{"error": err.Error(), "auth_required": true})
 			return
 		}
-		s.auth.IssueCookie(w)
+		s.auth.IssueCookieForRequest(w, r)
 	}
 
 	switch action {

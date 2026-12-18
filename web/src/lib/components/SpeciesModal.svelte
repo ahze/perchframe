@@ -54,6 +54,9 @@
   let feedbackError = $state(false);
   let feedbackTimer: ReturnType<typeof setTimeout> | null = null;
   let pinInput = $state('');
+  let forcePinPrompt = $state(false);
+  let pendingAction = $state<{ det: Detection; action: 'verify' | 'dismiss' } | null>(null);
+  let pinFieldEl = $state<HTMLInputElement | null>(null);
   let localVerdicts = $state<Record<number, string>>({});
   let pushLabel = $state('');
   let pushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -168,6 +171,8 @@
       lastSpeciesKey = key;
       localVerdicts = {};
       pinInput = '';
+      forcePinPrompt = false;
+      pendingAction = null;
       feedback = '';
       feedbackError = false;
       pushLabel = '';
@@ -283,10 +288,15 @@
 
   async function runAction(det: Detection, action: 'verify' | 'dismiss') {
     if (busyId !== null) return;
-    if (hasPin && !pinInput.trim()) {
-      setStatus('Enter PIN first', true);
+    const needsPin = hasPin && (!adminUnlocked || forcePinPrompt);
+    if (needsPin && !pinInput.trim()) {
+      forcePinPrompt = true;
+      pendingAction = { det, action };
+      setStatus('Enter passcode above', true);
+      queueMicrotask(() => pinFieldEl?.focus());
       return;
     }
+    pendingAction = null;
     const prev = effectiveVerdict(det);
     const next = action === 'verify' ? 'correct' : 'false_positive';
     // Optimistic update for instant tactile response
@@ -295,10 +305,17 @@
     setStatus(action === 'verify' ? 'Confirmed' : 'Marked false positive');
     try {
       await detectionAction(det.id, action, pinInput.trim() || undefined);
+      forcePinPrompt = false;
       onMutated();
     } catch (e) {
       localVerdicts = { ...localVerdicts, [det.id]: prev };
-      setStatus(e instanceof Error ? e.message : 'Action failed', true);
+      const msg = e instanceof Error ? e.message : 'Action failed';
+      if (hasPin && /passcode|pin|unauthorized|401|403/i.test(msg)) {
+        forcePinPrompt = true;
+        pendingAction = { det, action };
+        queueMicrotask(() => pinFieldEl?.focus());
+      }
+      setStatus(msg, true);
     } finally {
       busyId = null;
     }
@@ -439,10 +456,32 @@
           </div>
         {/if}
 
-        {#if hasPin && !adminUnlocked}
+        {#if hasPin && (!adminUnlocked || forcePinPrompt)}
           <div class="pin-row">
-            <label for="pinField">Edit PIN:</label>
-            <input id="pinField" type="password" inputmode="numeric" maxlength="8" bind:value={pinInput} placeholder="PIN" />
+            <label for="pinField">Passcode:</label>
+            <input
+              id="pinField"
+              bind:this={pinFieldEl}
+              type="password"
+              autocomplete="current-password"
+              bind:value={pinInput}
+              placeholder="Admin passcode"
+              onkeydown={(e) => {
+                if (e.key === 'Enter' && pendingAction && pinInput.trim()) {
+                  e.preventDefault();
+                  void runAction(pendingAction.det, pendingAction.action);
+                }
+              }}
+            />
+            {#if pendingAction && pinInput.trim()}
+              <button
+                type="button"
+                class="action-btn primary"
+                onclick={() => pendingAction && runAction(pendingAction.det, pendingAction.action)}
+              >
+                Unlock &amp; Apply
+              </button>
+            {/if}
           </div>
         {/if}
 
@@ -680,7 +719,7 @@
   }
 
   .pin-row input {
-    width: 96px;
+    width: 150px;
     padding: 6px 10px;
     border-radius: 8px;
     border: 1px solid var(--border);

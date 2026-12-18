@@ -174,7 +174,8 @@ am force-stop xyz.wallpanel.app 2>/dev/null || true
 "
 
 if [ -n "${URL}" ]; then
-  SAFE_URL="'"$(printf '%s' "${URL}" | sed "s/'/'\\\\''/g")"'"
+  ESCAPED_URL="$(printf '%s' "${URL}" | sed "s/'/'\\\\''/g")"
+  SAFE_URL="'${ESCAPED_URL}'"
   echo "Launching PerchFrame pointed at ${URL}..."
   "${ADB_BIN}" shell "am force-stop org.perchframe.kiosk && am start -n org.perchframe.kiosk/.MainActivity --es url ${SAFE_URL}"
 else

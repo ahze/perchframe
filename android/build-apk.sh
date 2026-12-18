@@ -76,8 +76,12 @@ javac -source 11 -target 11 -cp "${PLATFORM_JAR}" -d "${OUT_DIR}/classes" \
   src/org/perchframe/kiosk/BootReceiver.java
 
 # 3. Convert bytecode to DEX
+CLASS_FILES=()
+while IFS= read -r cls; do
+  CLASS_FILES+=("${cls}")
+done < <(find "${OUT_DIR}/classes" -name '*.class')
 "${BUILD_TOOLS}/d8" --min-api 24 --lib "${PLATFORM_JAR}" --output "${OUT_DIR}/dex" \
-  $(find "${OUT_DIR}/classes" -name '*.class')
+  "${CLASS_FILES[@]}"
 
 # 4. Add classes.dex to APK
 (cd "${OUT_DIR}/dex" && zip -q -u ../unaligned.apk classes.dex)
