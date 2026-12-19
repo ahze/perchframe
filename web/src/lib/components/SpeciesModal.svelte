@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import type { CritterMode, Detection, FrameProfile, MediaStyle, PropsMode, SpeciesFacts, SpeciesSummary, WeatherInfo } from '../types';
-  import { detectionAction, fetchSpeciesFacts, sendFrameCommand } from '../api';
+  import { detectionAction, fetchSpeciesFacts, sendFrameCommand, unlockAdmin } from '../api';
   import { photoUrlForStyle } from '../sky';
   import PaperBird from './PaperBird.svelte';
 
@@ -54,9 +54,17 @@
   let feedbackError = $state(false);
   let feedbackTimer: ReturnType<typeof setTimeout> | null = null;
   let pinInput = $state('');
-  let forcePinPrompt = $state(false);
+  let showPinForm = $state(false);
+  let pinUnlocking = $state(false);
+  let pinError = $state('');
+  let localUnlocked = $state(false);
   let pendingAction = $state<{ det: Detection; action: 'verify' | 'dismiss' } | null>(null);
   let pinFieldEl = $state<HTMLInputElement | null>(null);
+  let isUnlocked = $derived(adminUnlocked || localUnlocked);
+
+  $effect(() => {
+    localUnlocked = adminUnlocked;
+  });
   let localVerdicts = $state<Record<number, string>>({});
   let pushLabel = $state('');
   let pushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -171,7 +179,9 @@
       lastSpeciesKey = key;
       localVerdicts = {};
       pinInput = '';
-      forcePinPrompt = false;
+      showPinForm = false;
+      pinUnlocking = false;
+      pinError = '';
       pendingAction = null;
       feedback = '';
       feedbackError = false;
@@ -274,7 +284,7 @@
     return localVerdicts[clip.id] ?? clip.verified ?? '';
   }
 
-  function setStatus(msg: string, isError = false) {
+  function setStatus(msg: string, isError = false, durationMs = 2800) {
     feedback = msg;
     feedbackError = isError;
     if (feedbackTimer) clearTimeout(feedbackTimer);
@@ -282,50 +292,101 @@
       feedbackTimer = setTimeout(() => {
         feedback = '';
         feedbackError = false;
-      }, 2600);
+      }, durationMs);
     }
   }
 
-  async function runAction(det: Detection, action: 'verify' | 'dismiss') {
-    if (busyId !== null) return;
-    const needsPin = hasPin && (!adminUnlocked || forcePinPrompt);
-    if (needsPin && !pinInput.trim()) {
-      forcePinPrompt = true;
-      pendingAction = { det, action };
-      setStatus('Enter passcode above', true);
-      queueMicrotask(() => pinFieldEl?.focus());
-      return;
-    }
+  function openPinPrompt(queued: { det: Detection; action: 'verify' | 'dismiss' } | null) {
+    pendingAction = queued;
+    pinError = '';
+    showPinForm = true;
+    queueMicrotask(() => {
+      pinFieldEl?.scrollIntoView({ block: 'nearest' });
+      pinFieldEl?.focus();
+    });
+  }
+
+  function cancelPinPrompt() {
+    showPinForm = false;
     pendingAction = null;
+    pinInput = '';
+    pinError = '';
+  }
+
+  async function submitPinUnlock() {
+    const code = pinInput.trim();
+    if (!code || pinUnlocking) return;
+    pinUnlocking = true;
+    pinError = '';
+    try {
+      await unlockAdmin(code);
+      localUnlocked = true;
+      showPinForm = false;
+      pinInput = '';
+      const queued = pendingAction;
+      pendingAction = null;
+      if (queued) {
+        await executeDetectionAction(queued.det, queued.action, code, true);
+      } else {
+        setStatus('✓ Unlocked for 30 days', false, 4000);
+        onMutated();
+      }
+    } catch (e) {
+      pinError = e instanceof Error ? e.message : 'Incorrect passcode';
+      queueMicrotask(() => {
+        pinFieldEl?.focus();
+        pinFieldEl?.select();
+      });
+    } finally {
+      pinUnlocking = false;
+    }
+  }
+
+  async function executeDetectionAction(
+    det: Detection,
+    action: 'verify' | 'dismiss',
+    explicitPin?: string,
+    justUnlocked = false
+  ) {
+    if (busyId !== null) return;
     const prev = effectiveVerdict(det);
     const next = action === 'verify' ? 'correct' : 'false_positive';
-    const doneMsg = action === 'verify' ? 'Confirmed' : 'Marked false positive';
+    const doneMsg = justUnlocked
+      ? action === 'verify'
+        ? '✓ Unlocked · Confirmed'
+        : '✓ Unlocked · Marked false positive'
+      : action === 'verify'
+        ? 'Confirmed'
+        : 'Marked false positive';
     busyId = det.id;
-    if (!needsPin) {
-      // Optimistic update when already unlocked for instant tactile response
-      localVerdicts = { ...localVerdicts, [det.id]: next };
-      setStatus(doneMsg);
-    }
+    localVerdicts = { ...localVerdicts, [det.id]: next };
+    setStatus(doneMsg, false, justUnlocked ? 4000 : 2800);
     try {
-      await detectionAction(det.id, action, pinInput.trim() || undefined);
-      localVerdicts = { ...localVerdicts, [det.id]: next };
-      forcePinPrompt = false;
-      if (needsPin) {
-        setStatus(doneMsg);
-      }
+      await detectionAction(det.id, action, explicitPin);
       onMutated();
     } catch (e) {
       localVerdicts = { ...localVerdicts, [det.id]: prev };
       const msg = e instanceof Error ? e.message : 'Action failed';
       if (hasPin && /passcode|pin|unauthorized|401|403/i.test(msg)) {
-        forcePinPrompt = true;
-        pendingAction = { det, action };
-        queueMicrotask(() => pinFieldEl?.focus());
+        localUnlocked = false;
+        feedback = '';
+        openPinPrompt({ det, action });
+        pinError = msg;
+        return;
       }
       setStatus(msg, true);
     } finally {
       busyId = null;
     }
+  }
+
+  async function runAction(det: Detection, action: 'verify' | 'dismiss') {
+    if (busyId !== null) return;
+    if (hasPin && !isUnlocked) {
+      openPinPrompt({ det, action });
+      return;
+    }
+    await executeDetectionAction(det, action);
   }
 </script>
 
@@ -463,38 +524,76 @@
           </div>
         {/if}
 
-        {#if hasPin && (!adminUnlocked || forcePinPrompt)}
-          <div class="pin-row">
-            <label for="pinField">Passcode:</label>
-            <input
-              id="pinField"
-              bind:this={pinFieldEl}
-              type="password"
-              autocomplete="current-password"
-              bind:value={pinInput}
-              placeholder="Admin passcode"
-              onkeydown={(e) => {
-                if (e.key === 'Enter' && pendingAction && pinInput.trim()) {
-                  e.preventDefault();
-                  void runAction(pendingAction.det, pendingAction.action);
-                }
-              }}
-            />
-            {#if pendingAction && pinInput.trim()}
+        {#if hasPin && showPinForm}
+          <form
+            class="pin-card"
+            onsubmit={(e) => {
+              e.preventDefault();
+              void submitPinUnlock();
+            }}
+          >
+            <label class="pin-title" for="pinField">
+              {#if pendingAction?.action === 'verify'}
+                Enter caretaker passcode to confirm this call
+              {:else if pendingAction?.action === 'dismiss'}
+                Enter caretaker passcode to mark false positive
+              {:else}
+                Enter caretaker passcode to unlock for 30 days
+              {/if}
+            </label>
+            <div class="pin-controls">
+              <input
+                id="pinField"
+                bind:this={pinFieldEl}
+                type="password"
+                inputmode="numeric"
+                pattern="[0-9]*"
+                maxlength="12"
+                enterkeyhint="go"
+                autocomplete="one-time-code"
+                value={pinInput}
+                oninput={(e) => {
+                  pinInput = e.currentTarget.value.replace(/\D+/g, '');
+                }}
+                placeholder="Enter PIN"
+                disabled={pinUnlocking}
+              />
               <button
-                type="button"
+                type="submit"
                 class="action-btn primary"
-                onclick={() => pendingAction && runAction(pendingAction.det, pendingAction.action)}
+                disabled={pinUnlocking || !pinInput.trim()}
               >
-                Unlock &amp; Apply
+                {#if pinUnlocking}
+                  Unlocking…
+                {:else if pendingAction?.action === 'verify'}
+                  Unlock &amp; Confirm
+                {:else if pendingAction?.action === 'dismiss'}
+                  Unlock &amp; Dismiss
+                {:else}
+                  Unlock
+                {/if}
               </button>
+              <button type="button" class="action-btn" disabled={pinUnlocking} onclick={cancelPinPrompt}>
+                Cancel
+              </button>
+            </div>
+            {#if pinError}
+              <div class="pin-err">{pinError}</div>
             {/if}
-          </div>
+          </form>
         {/if}
 
         <div class="clips-hdr-row">
           <div class="clips-hdr">{hasAudio ? 'Recorded Calls' : 'Recent Detections'}</div>
-          <div class="feedback" class:error={feedbackError}>{feedback}</div>
+          {#if feedback}
+            <div class="feedback" class:error={feedbackError}>{feedback}</div>
+          {:else if hasPin && !isUnlocked && !showPinForm}
+            <button type="button" class="unlock-pill" onclick={() => openPinPrompt(null)}>
+              Unlock to verify
+            </button>
+          {:else if hasPin && isUnlocked}
+            <span class="unlocked-pill">✓ Caretaker unlocked</span>
+          {/if}
         </div>
         <div class="clips">
           {#each clipGroups as group (group.date)}
@@ -717,22 +816,68 @@
     color: var(--muted);
   }
 
-  .pin-row {
+  .pin-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 11px 12px;
+    border-radius: 12px;
+    border: 1px solid rgba(74, 222, 128, 0.38);
+    background: var(--surface-2);
+  }
+
+  .pin-title {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--text);
+  }
+
+  .pin-controls {
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 13px;
-    color: var(--muted);
+    flex-wrap: wrap;
   }
 
-  .pin-row input {
-    width: 150px;
-    padding: 6px 10px;
-    border-radius: 8px;
+  .pin-controls input {
+    flex: 1;
+    min-width: 150px;
+    min-height: 40px;
+    padding: 7px 11px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font-size: 15px;
+  }
+
+  .pin-err {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--danger);
+  }
+
+  .unlock-pill {
     border: 1px solid var(--border);
     background: var(--surface-2);
+    color: var(--muted);
+    border-radius: 999px;
+    padding: 4px 11px;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    font-family: inherit;
+  }
+
+  .unlock-pill:hover {
     color: var(--text);
-    font-size: 14px;
+    border-color: var(--accent);
+  }
+
+  .unlocked-pill {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--accent);
   }
 
   .clips-hdr-row {
@@ -945,6 +1090,11 @@
   }
 
   .clip-play.playing {
+    background: linear-gradient(
+      90deg,
+      rgba(74, 222, 128, 0.2) var(--clip-prog, 0%),
+      transparent var(--clip-prog, 0%)
+    );
     background: linear-gradient(
       90deg,
       color-mix(in srgb, var(--accent) 20%, transparent) var(--clip-prog, 0%),

@@ -118,14 +118,12 @@ try {
     "appops set org.perchframe.kiosk REQUEST_INSTALL_PACKAGES allow",
     "appops set org.perchframe.kiosk RUN_IN_BACKGROUND allow 2>/dev/null || true",
     "appops set org.perchframe.kiosk RUN_ANY_IN_BACKGROUND allow 2>/dev/null || true",
-    "dumpsys deviceidle whitelist +org.perchframe.kiosk 2>/dev/null || true",
+    "cmd deviceidle whitelist +org.perchframe.kiosk >/dev/null 2>&1 || true",
     "settings put global stay_on_while_plugged_in 0",
     "settings put system screen_off_timeout 2147483647",
     "settings put system screen_brightness_mode 0",
     "service call alarm 3 s16 $CleanTz >/dev/null 2>&1 || true",
-    "cmd package set-home-activity org.perchframe.kiosk/.MainActivity 2>/dev/null || true",
-    "pm disable-user --user 0 net.frameo.frame 2>/dev/null || true",
-    "dumpsys deviceidle disable 2>/dev/null || true",
+    "cmd deviceidle disable >/dev/null 2>&1 || true",
     "am force-stop xyz.wallpanel.app 2>/dev/null || true"
   )
   foreach ($c in $ShellCmds) {
@@ -136,10 +134,19 @@ try {
     $CleanUrl = $ServerUrl.Trim()
     $QuotedUrl = "'" + ($CleanUrl -replace "'", "'`"\'`"'") + "'"
     Write-Host "Launching PerchFrame pointed at $CleanUrl..." -ForegroundColor Cyan
-    & $AdbExe shell "am force-stop org.perchframe.kiosk && am start -n org.perchframe.kiosk/.MainActivity --es url $QuotedUrl"
+    & $AdbExe shell "am force-stop org.perchframe.kiosk && am start -W -n org.perchframe.kiosk/.MainActivity --es url $QuotedUrl"
   } else {
     Write-Host "Launching PerchFrame (auto-discovering _perchframe._tcp on Wi-Fi)..." -ForegroundColor Cyan
-    & $AdbExe shell "am start -n org.perchframe.kiosk/.MainActivity"
+    & $AdbExe shell "am start -W -n org.perchframe.kiosk/.MainActivity"
+  }
+
+  foreach ($hc in @(
+    "cmd package set-home-activity --user 0 org.perchframe.kiosk/.MainActivity 2>/dev/null || cmd package set-home-activity org.perchframe.kiosk/.MainActivity 2>/dev/null || true",
+    "appops set net.frameo.frame RUN_IN_BACKGROUND ignore 2>/dev/null || true",
+    "appops set net.frameo.frame RUN_ANY_IN_BACKGROUND ignore 2>/dev/null || true",
+    "am force-stop net.frameo.frame 2>/dev/null || true"
+  )) {
+    & $AdbExe shell $hc | Out-Null
   }
 
   if ($WifiAdb -eq "disable") {

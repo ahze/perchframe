@@ -969,22 +969,26 @@
             {#if !envManagedPin}
               <input
                 type="password"
+                inputmode="numeric"
+                pattern="[0-9]*"
+                maxlength="12"
                 autocomplete="new-password"
                 aria-label="Optional Admin Passcode"
-                bind:value={pinInput}
-                oninput={() => {
-                  if (pinInput.trim().length > 0) removePinRequested = false;
+                value={pinInput}
+                oninput={(e) => {
+                  pinInput = e.currentTarget.value.replace(/\D+/g, '');
+                  if (pinInput.length > 0) removePinRequested = false;
                 }}
                 placeholder={
                   removePinRequested
-                    ? 'Passcode will be removed on Save (or type 4+ chars to set a new one)'
+                    ? 'PIN will be removed on Save (or enter 4+ digits to set a new one)'
                     : hasPin
-                      ? 'Enter new passcode (4+ chars) to change — leave blank to keep current'
-                      : 'Optional passcode (4+ characters) — leave blank to keep LAN-open'
+                      ? 'Enter new PIN (4+ digits) to change — leave blank to keep current'
+                      : 'Optional PIN (4+ digits) — leave blank to keep LAN-open'
                 }
               />
               {#if pinTooShort}
-                <div class="pin-hint">Enter at least 4 characters, or clear the field to keep LAN-open.</div>
+                <div class="pin-hint">Enter at least 4 digits, or clear the field to keep LAN-open.</div>
               {/if}
             {/if}
           </div>

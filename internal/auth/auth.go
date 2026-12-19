@@ -225,11 +225,23 @@ func (m *Manager) IssueCookieForRequest(w http.ResponseWriter, r *http.Request) 
 
 // ClearCookie removes the admin session cookie.
 func (m *Manager) ClearCookie(w http.ResponseWriter) {
+	m.ClearCookieForRequest(w, nil)
+}
+
+// ClearCookieForRequest removes the admin session cookie, matching Secure=true over HTTPS.
+func (m *Manager) ClearCookieForRequest(w http.ResponseWriter, r *http.Request) {
+	secure := false
+	if r != nil {
+		if r.TLS != nil || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https") {
+			secure = true
+		}
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     CookieName,
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   secure,
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
 	})

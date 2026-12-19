@@ -244,6 +244,28 @@
       height: 100%;
       object-fit: cover;
       z-index: 2;
+      cursor: zoom-in;
+    }
+    .photo-lightbox {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      background: rgba(6, 10, 8, 0.88);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      cursor: zoom-out;
+    }
+    .photo-lightbox.open {
+      display: flex;
+    }
+    .photo-lightbox img {
+      max-width: min(960px, 95vw);
+      max-height: 90vh;
+      border-radius: 14px;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.65);
     }
     .vg-ui-bar {
       display: flex;
@@ -407,6 +429,27 @@
     .flash-btn:hover:not(:disabled) { transform: translateY(-1px); }
     .flash-btn:disabled { opacity: 0.48; cursor: not-allowed; }
 
+    .restore-btn {
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      padding: 12px 18px;
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 13.5px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-family: inherit;
+      transition: border-color 0.15s ease, color 0.15s ease;
+    }
+    .restore-btn:hover:not(:disabled) {
+      border-color: var(--warn-border);
+      color: var(--warn-text);
+    }
+    .restore-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
     .checklist {
       display: flex;
       flex-direction: column;
@@ -446,15 +489,117 @@
     }
     .chk-item.active {
       border-color: var(--accent);
+      background: color-mix(in srgb, var(--accent) 8%, var(--surface-2));
     }
     .chk-item.active .chk-icon {
-      border-color: var(--accent);
-      color: var(--accent);
+      border: 2px solid color-mix(in srgb, var(--accent) 28%, transparent);
+      border-top-color: var(--accent);
+      color: transparent;
+      animation: pf-spin 0.8s linear infinite;
     }
     .chk-item.done .chk-icon {
       background: var(--accent);
       border-color: var(--accent);
       color: var(--accent-ink);
+    }
+
+    @keyframes pf-spin {
+      to { transform: rotate(360deg); }
+    }
+    @keyframes pf-shimmer {
+      0% { background-position: 0 0; }
+      100% { background-position: 28px 0; }
+    }
+
+    .progress-box {
+      display: none;
+      flex-direction: column;
+      gap: 9px;
+      padding: 13px 15px;
+      border-radius: 13px;
+      background: var(--surface-2);
+      border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--border));
+    }
+    .progress-box.show {
+      display: flex;
+    }
+    .progress-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 13.5px;
+      font-weight: 700;
+    }
+    .progress-label {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+    .progress-spin {
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      border: 2px solid color-mix(in srgb, var(--accent) 28%, transparent);
+      border-top-color: var(--accent);
+      animation: pf-spin 0.75s linear infinite;
+      flex-shrink: 0;
+    }
+    .progress-box.done .progress-spin {
+      animation: none;
+      border-color: var(--accent);
+      background: var(--accent);
+    }
+    .progress-meta {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .progress-track {
+      width: 100%;
+      height: 10px;
+      border-radius: 999px;
+      background: rgba(0, 0, 0, 0.34);
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+    body.light .progress-track {
+      background: rgba(0, 0, 0, 0.1);
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: var(--accent);
+      transition: width 0.24s ease;
+    }
+    .progress-fill.indeterminate {
+      background-image: linear-gradient(
+        -45deg,
+        rgba(255, 255, 255, 0.22) 25%,
+        transparent 25%,
+        transparent 50%,
+        rgba(255, 255, 255, 0.22) 50%,
+        rgba(255, 255, 255, 0.22) 75%,
+        transparent 75%,
+        transparent
+      );
+      background-size: 28px 28px;
+      animation: pf-shimmer 0.85s linear infinite;
+    }
+    .progress-tip {
+      display: none;
+      font-size: 12.5px;
+      line-height: 1.45;
+      padding: 8px 11px;
+      border-radius: 9px;
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-border);
+      color: var(--warn-text);
+    }
+    .progress-tip.show {
+      display: block;
     }
     .chk-detail {
       font-size: 12px;
@@ -645,47 +790,47 @@
 
     <section class="card">
       <div class="card-hdr">
-        <div class="step-badge"><span class="step-num">1</span> Enable USB Debugging on the Frame</div>
-        <span class="hint">Takes ~30 seconds once (Onn 10.1", Frameo &amp; Android tablets)</span>
+        <div class="step-badge"><span class="step-num">1</span> Enable ADB Access on the Frame</div>
+        <span class="hint">Takes ~20 seconds once before USB flashing (Frameo &amp; Android tablets)</span>
       </div>
 
       <div class="visual-guide">
         <figure class="vg-card" data-photo-slot="step-1">
           <div class="vg-screen">
             <div class="vg-ui-bar">
-              <span>↓ Swipe down twice from top edge</span>
+              <span>Frameo · Wi-Fi connected</span>
               <span class="vg-pill">Tap ⚙</span>
             </div>
-            <div class="vg-row"><span>Wi-Fi · Bluetooth · Do Not Disturb</span></div>
-            <div class="vg-row tap"><span>⚙ Open Android Settings</span><span>Tap →</span></div>
+            <div class="vg-row"><span>Finish Wi-Fi setup in Frameo</span></div>
+            <div class="vg-row tap"><span>⚙ Settings → About</span><span>Tap →</span></div>
           </div>
           <figcaption class="vg-caption">
-            <span class="vg-title">1. Open Android Settings (skip Frameo login)</span>
-            On a brand-new Frameo frame, swipe down twice from the top bezel and tap the <strong>⚙ Settings</strong> gear icon.
+            <span class="vg-title">1. Open Frameo Settings → About</span>
+            Connect the frame to your main Wi-Fi network, then open Frameo's <strong>⚙ Settings</strong> menu and tap <strong>About</strong>.
           </figcaption>
         </figure>
 
         <figure class="vg-card" data-photo-slot="step-2">
           <div class="vg-screen">
-            <div class="vg-ui-bar"><span>← About tablet</span><span>Settings</span></div>
-            <div class="vg-row"><span>Model</span><span>10.1" Smart Frame</span></div>
-            <div class="vg-row tap"><span>Build number</span><span class="vg-pill">Tap 7×</span></div>
+            <div class="vg-ui-bar"><span>← About</span><span>Frameo</span></div>
+            <div class="vg-row"><span>Android version</span><span>11 / 13</span></div>
+            <div class="vg-row tap"><span>Beta Program</span><span class="vg-pill">Turn ON</span></div>
           </div>
           <figcaption class="vg-caption">
-            <span class="vg-title">2. Unlock Developer Options</span>
-            Scroll to the bottom of <strong>Settings → About tablet</strong> and tap <strong>Build number</strong> 7 times until <em>"You are now a developer!"</em> appears.
+            <span class="vg-title">2. Turn On Beta Program</span>
+            In <strong>Frameo Settings → About</strong>, toggle <strong>Beta Program</strong> ON (and confirm if prompted) to reveal the developer ADB switch.
           </figcaption>
         </figure>
 
         <figure class="vg-card" data-photo-slot="step-3">
           <div class="vg-screen">
-            <div class="vg-ui-bar"><span>← System → Developer options</span></div>
-            <div class="vg-row"><span>Stay awake while charging</span><span>ON</span></div>
-            <div class="vg-row tap"><span>USB debugging</span><span class="vg-pill">Turn ON</span></div>
+            <div class="vg-ui-bar"><span>← About · Beta Program</span></div>
+            <div class="vg-row"><span>Beta Program</span><span>ON</span></div>
+            <div class="vg-row tap"><span>ADB Access</span><span class="vg-pill">Toggle OFF → ON</span></div>
           </div>
           <figcaption class="vg-caption">
-            <span class="vg-title">3. Turn On USB Debugging</span>
-            Go back to <strong>Settings → System → Developer options</strong>, scroll down to Debugging, and toggle <strong>USB debugging</strong> ON.
+            <span class="vg-title">3. Turn On ADB Access</span>
+            Toggle <strong>ADB Access</strong> ON. <em>If the frame just booted into Frameo, toggle <strong>ADB Access</strong> OFF and back ON once so USB wakes up.</em>
           </figcaption>
         </figure>
 
@@ -696,13 +841,14 @@
             <div class="vg-row tap"><span>Connect data USB-C cable</span><span class="vg-pill">Tap Allow</span></div>
           </div>
           <figcaption class="vg-caption">
-            <span class="vg-title">4. Plug In With a Data USB-C Cable</span>
-            Connect the frame to this computer (avoid power-only cables). When you click <strong>Connect &amp; Flash</strong> below, check <strong>Always allow</strong> and tap <strong>Allow</strong> on the frame.
+            <span class="vg-title">4. Plug In With Your Own Data USB-C Cable</span>
+            <strong>Do not use the USB cable included in the frame box</strong> — it is charge-only (no data wires) and will never appear. Connect with a real phone/laptop USB-C data cable, click <strong>Connect &amp; Flash Frame</strong> below, check <strong>Always allow</strong>, and tap <strong>Allow</strong>.
           </figcaption>
         </figure>
       </div>
-      <div class="hint" style="margin-top:2px">
-        <strong>Akimart, Aeezo, NexFoto, Pexar &amp; other Frameo brands:</strong> If swiping down doesn't show Android <strong>⚙ Settings</strong>, open <strong>Frameo Settings → About</strong>, toggle <strong>Beta Program</strong> ON, then toggle <strong>ADB Access</strong> ON and plug in your data USB cable (Step 4). Require <strong>Android 10+</strong> for modern WebView rendering.
+      <div class="hint" style="margin-top:2px;padding:10px 12px;border-radius:10px;background:var(--warn-bg);border:1px solid var(--warn-border);color:var(--warn-text)">
+        <strong>Two Common USB Gotchas:</strong> (1) <strong>The USB cable in the frame box is charge-only</strong> (no data lines) — swap to a known data-capable USB-C cable from a phone or laptop. (2) While running stock Frameo before you flash, USB ADB sometimes sleeps after a reboot — toggle <strong>Frameo Settings → About → Beta Program → ADB Access</strong> OFF and back ON once before clicking <strong>Connect &amp; Flash Frame</strong>. Once PerchFrame is flashed, USB is no longer needed.<br />
+        <span style="opacity:0.9"><strong>Using a regular Android tablet (Lenovo, Samsung, Amazon Fire)?</strong> Open <strong>Android Settings → About tablet</strong>, tap <strong>Build number</strong> 7 times, then enable <strong>Developer options → USB debugging</strong>.</span>
       </div>
     </section>
 
@@ -763,7 +909,24 @@
 
       <div class="flash-cta-row">
         <button type="button" id="flashBtn" class="flash-btn">⚡ Connect &amp; Flash Frame</button>
+        <button type="button" id="restoreBtn" class="restore-btn" title="Uninstall PerchFrame Kiosk over WebUSB and re-enable stock Frameo / Android Home launcher">↺ Restore Stock Frame</button>
         <span class="hint" id="ctaHint">Everything runs locally in your browser over WebUSB.</span>
+      </div>
+
+      <div id="progressBox" class="progress-box" aria-live="polite">
+        <div class="progress-top">
+          <div class="progress-label">
+            <span class="progress-spin" id="progressSpin"></span>
+            <span id="progressText">Preparing flasher…</span>
+          </div>
+          <span class="progress-meta" id="progressMeta">0% · 0s</span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill" id="progressFill"></div>
+        </div>
+        <div class="progress-tip" id="progressTip">
+          <strong>No popup on the frame yet?</strong> Check the frame screen and tap <strong>Allow</strong>. If the frame is still in stock Frameo after a reboot, open <strong>Frameo Settings → About → Beta Program</strong> and toggle <strong>ADB Access</strong> OFF and back ON once while plugged in.
+        </div>
       </div>
 
       <div id="errorBox" class="banner"></div>
@@ -798,10 +961,18 @@
       </details>
 
       <details class="faq-drawer">
+        <summary>Want to go back to stock Frameo or factory reset?</summary>
+        <div class="faq-body">
+          <div><strong>Option 1 — Keep Wi-Fi &amp; photos (WebUSB, ~5 seconds):</strong> Plug the frame into this computer with a USB data cable and click <strong>↺ Restore Stock Frame</strong> above. That re-enables stock Frameo as the Home launcher and uninstalls PerchFrame Kiosk cleanly.</div>
+          <div><strong>Option 2 — Full out-of-the-box factory reset right on the frame (no computer needed):</strong> Tap the <strong>top-left ⚙ corner gear</strong> in PerchFrame (or tap the top-left corner 5 times if hidden) → <strong>Restore Stock Frame / Factory Reset</strong> (or <strong>Android System Settings → System → Reset options → Erase all data (factory reset)</strong>).</div>
+        </div>
+      </details>
+
+      <details class="faq-drawer">
         <summary>Troubleshooting (Device not listed or "USB interface busy"?)</summary>
         <div class="faq-body">
           <div><strong>"USB ADB interface is busy":</strong> Only one program can claim Android's USB debugging interface at a time. If you have <code>adb</code> or Android Studio running on your computer, run <code>adb kill-server</code> in a terminal and click <strong>Connect &amp; Flash Frame</strong> again.</div>
-          <div><strong>Device doesn't appear in the popup:</strong> Make sure <strong>USB debugging</strong> is enabled in Developer options and try another USB-C cable (many included frame cables are power-only). On Windows, Windows Update installs the standard WinUSB ADB driver automatically; on Linux desktop, ensure <code>android-udev</code> rules are installed.</div>
+          <div><strong>Device doesn't appear in the popup:</strong> On Frameo frames, open <strong>Frameo Settings → About → Beta Program</strong> and toggle <strong>ADB Access</strong> OFF and back ON once while plugged in (or enable <strong>USB debugging</strong> in Developer options on standard Android tablets), and use a real USB data cable (most cables bundled in frame boxes are charge-only). On Windows, Windows Update installs the standard WinUSB ADB driver automatically; on Linux desktop, ensure <code>android-udev</code> rules are installed.</div>
           <div><strong>Using Safari or Firefox?</strong> Safari and Firefox do not support WebUSB — open this page in Chrome, Edge, or Brave, or download <a href="./setup-frame.sh" download="setup-frame.sh" style="color:var(--accent);font-weight:700">setup-frame.sh</a> (macOS / Linux / FreeBSD) or <a href="./setup-frame.ps1" download="setup-frame.ps1" style="color:var(--accent);font-weight:700">setup-frame.ps1</a> (Windows PowerShell). Both scripts auto-download <code>adb</code> and <code>perchframe-kiosk.apk</code> automatically.</div>
         </div>
       </details>
@@ -820,7 +991,7 @@
   </main>
 
   <script type="module">
-    import { flashAndroidFrame, isWebUsbSupported } from "./webadb.js";
+    import { flashAndroidFrame, restoreAndroidFrame, isWebUsbSupported } from "./webadb.js?v=0.1.0-rc3b";
 
     const themeBtn = document.getElementById("themeBtn");
     const backLink = document.getElementById("backLink");
@@ -831,6 +1002,12 @@
     const wifiAdbSelect = document.getElementById("wifiAdbSelect");
     const apkFileInput = document.getElementById("apkFileInput");
     const flashBtn = document.getElementById("flashBtn");
+    const restoreBtn = document.getElementById("restoreBtn");
+    const progressBox = document.getElementById("progressBox");
+    const progressText = document.getElementById("progressText");
+    const progressMeta = document.getElementById("progressMeta");
+    const progressFill = document.getElementById("progressFill");
+    const progressTip = document.getElementById("progressTip");
     const errorBox = document.getElementById("errorBox");
     const successBox = document.getElementById("successBox");
     const logOut = document.getElementById("logOut");
@@ -1013,6 +1190,7 @@
           });
         });
         flashBtn.disabled = true;
+        if (restoreBtn) restoreBtn.disabled = true;
       }
     }
 
@@ -1102,8 +1280,21 @@
       }
     })();
 
-    // Optional real hardware photos (drop into ./photos/step-1.jpg .. step-4.jpg and add keys here)
-    const STEP_PHOTOS = {};
+    const STEP_PHOTOS = {
+      "step-1": "./photos/step-1.webp",
+      "step-2": "./photos/step-2.webp",
+      "step-3": "./photos/step-3.webp",
+      "step-4": "./photos/step-4.webp"
+    };
+    const photoLightbox = document.createElement("div");
+    photoLightbox.className = "photo-lightbox";
+    photoLightbox.innerHTML = '<img alt="Frame setup step" />';
+    photoLightbox.addEventListener("click", () => photoLightbox.classList.remove("open"));
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") photoLightbox.classList.remove("open");
+    });
+    document.body.appendChild(photoLightbox);
+    const photoLightboxImg = photoLightbox.querySelector("img");
     Object.entries(STEP_PHOTOS).forEach(([slot, src]) => {
       const screen = document.querySelector(`.vg-card[data-photo-slot="${slot}"] .vg-screen`);
       if (!screen || !src) return;
@@ -1111,6 +1302,13 @@
       img.className = "vg-photo";
       img.alt = slot;
       img.src = src;
+      img.loading = "lazy";
+      img.title = "Click to zoom";
+      img.addEventListener("click", () => {
+        if (!photoLightboxImg) return;
+        photoLightboxImg.src = src;
+        photoLightbox.classList.add("open");
+      });
       screen.appendChild(img);
     });
 
@@ -1121,6 +1319,7 @@
         `<div><strong>HTTPS Required for WebUSB:</strong> Chrome, Edge, and Brave disable WebUSB on plain <code>http://</code> LAN addresses. PerchFrame serves automatic local HTTPS on this exact same port — click below (and choose <strong>Advanced → Proceed</strong> once on the local self-signed certificate prompt) to unlock WebUSB right here:</div>` +
         `<div><a class="https-cta" href="${localHttpsUrl}">🔒 Switch to Local HTTPS (${window.location.host}) →</a></div>`;
       flashBtn.disabled = true;
+      if (restoreBtn) restoreBtn.disabled = true;
     } else if (!isWebUsbSupported()) {
       renderCliBanner();
     }
@@ -1153,6 +1352,34 @@
       });
     }
 
+    let flashStartedAt = 0;
+    let flashTimer = null;
+    let authTipTimer = null;
+    let currentPct = 0;
+
+    function updateProgressUI({ pct, label, indeterminate = false, done = false }) {
+      if (typeof pct === "number") currentPct = Math.max(0, Math.min(100, pct));
+      if (progressBox) {
+        progressBox.classList.add("show");
+        progressBox.classList.toggle("done", Boolean(done));
+      }
+      if (label && progressText) progressText.textContent = label;
+      if (progressFill) {
+        progressFill.style.width = `${currentPct}%`;
+        progressFill.classList.toggle("indeterminate", Boolean(indeterminate) && !done);
+      }
+      if (progressMeta) {
+        const secs = flashStartedAt ? Math.max(0, Math.round((Date.now() - flashStartedAt) / 1000)) : 0;
+        progressMeta.textContent = `${currentPct}% · ${secs}s`;
+      }
+    }
+
+    function clearFlashTimers() {
+      if (flashTimer) { clearInterval(flashTimer); flashTimer = null; }
+      if (authTipTimer) { clearTimeout(authTipTimer); authTipTimer = null; }
+      if (progressTip) progressTip.classList.remove("show");
+    }
+
     function updateStep(id, state, detail) {
       const el = document.querySelector(`.chk-item[data-step="${id}"]`);
       if (!el) return;
@@ -1160,10 +1387,20 @@
       const icon = el.querySelector(".chk-icon");
       if (state === "active") {
         el.classList.add("active");
-        icon.textContent = "…";
+        icon.textContent = "";
+        if (id === "auth") {
+          if (authTipTimer) clearTimeout(authTipTimer);
+          authTipTimer = setTimeout(() => {
+            if (progressTip) progressTip.classList.add("show");
+          }, 5000);
+        }
       } else if (state === "done") {
         el.classList.add("done");
         icon.textContent = "✓";
+        if (id === "auth") {
+          if (authTipTimer) { clearTimeout(authTipTimer); authTipTimer = null; }
+          if (progressTip) progressTip.classList.remove("show");
+        }
       }
       if (detail) {
         el.querySelector(".chk-detail").textContent = detail;
@@ -1204,7 +1441,19 @@
       successBox.textContent = "";
       logOut.textContent = "Starting PerchFrame WebUSB Flasher...";
       resetSteps();
+      clearFlashTimers();
+      flashStartedAt = Date.now();
+      currentPct = 4;
+      updateProgressUI({ pct: 4, label: "Downloading signed PerchFrame Kiosk APK…", indeterminate: true });
+      flashTimer = setInterval(() => {
+        if (progressMeta && flashStartedAt) {
+          const secs = Math.max(0, Math.round((Date.now() - flashStartedAt) / 1000));
+          progressMeta.textContent = `${currentPct}% · ${secs}s`;
+        }
+      }, 1000);
       flashBtn.disabled = true;
+      if (restoreBtn) restoreBtn.disabled = true;
+      flashBtn.textContent = "⏳ Flashing Frame…";
 
       try {
         const apkBytes = await loadApkBytes();
@@ -1214,8 +1463,11 @@
           timezone: tzInput.value,
           wifiAdb: wifiAdbSelect ? wifiAdbSelect.value : "disable",
           onStep: updateStep,
-          onLog: appendLog
+          onLog: appendLog,
+          onProgress: updateProgressUI
         });
+        clearFlashTimers();
+        updateProgressUI({ pct: 100, label: `✓ ${result.model} flashed & running!`, indeterminate: false, done: true });
         successBox.className = "success-box show";
         successBox.innerHTML =
           `<strong>✓ ${result.model} flashed &amp; configured!</strong>` +
@@ -1225,6 +1477,8 @@
           `<li><strong>Onn 10.1" Ambient Light tip:</strong> Short-press the rear power button once to turn off the back accent LED while keeping the screen awake.</li>` +
           `</ol>`;
       } catch (err) {
+        clearFlashTimers();
+        if (progressBox) progressBox.classList.remove("show");
         const msg = err instanceof Error ? err.message : String(err);
         errorBox.className = "banner err";
         errorBox.textContent = `✕ ${msg}`;
@@ -1232,8 +1486,63 @@
         logDrawer.open = true;
       } finally {
         flashBtn.disabled = false;
+        if (restoreBtn) restoreBtn.disabled = false;
+        flashBtn.textContent = "⚡ Connect & Flash Frame";
       }
     });
+
+    if (restoreBtn) {
+      restoreBtn.addEventListener("click", async () => {
+        if (!window.confirm("Restore this frame to its stock Frameo / Android Home launcher and remove PerchFrame Kiosk?")) {
+          return;
+        }
+        errorBox.className = "banner";
+        errorBox.textContent = "";
+        successBox.className = "success-box";
+        successBox.textContent = "";
+        logOut.textContent = "Starting Stock Frame Restore over WebUSB...";
+        resetSteps();
+        clearFlashTimers();
+        flashStartedAt = Date.now();
+        currentPct = 6;
+        updateProgressUI({ pct: 6, label: "Connecting to frame to restore stock launcher…", indeterminate: true });
+        flashTimer = setInterval(() => {
+          if (progressMeta && flashStartedAt) {
+            const secs = Math.max(0, Math.round((Date.now() - flashStartedAt) / 1000));
+            progressMeta.textContent = `${currentPct}% · ${secs}s`;
+          }
+        }, 1000);
+        flashBtn.disabled = true;
+        restoreBtn.disabled = true;
+        restoreBtn.textContent = "⏳ Restoring…";
+
+        try {
+          const result = await restoreAndroidFrame({
+            onStep: updateStep,
+            onLog: appendLog,
+            onProgress: updateProgressUI
+          });
+          clearFlashTimers();
+          updateProgressUI({ pct: 100, label: `✓ ${result.model} restored to stock launcher!`, indeterminate: false, done: true });
+          successBox.className = "success-box show";
+          successBox.innerHTML =
+            `<strong>✓ ${result.model} restored to stock launcher!</strong>` +
+            `<div style="margin-top:6px">PerchFrame Kiosk was uninstalled and stock Frameo / Android Home was re-enabled. USB debugging was left ON so you can re-flash anytime.</div>`;
+        } catch (err) {
+          clearFlashTimers();
+          if (progressBox) progressBox.classList.remove("show");
+          const msg = err instanceof Error ? err.message : String(err);
+          errorBox.className = "banner err";
+          errorBox.textContent = `✕ ${msg}`;
+          appendLog(`ERROR: ${msg}`);
+          logDrawer.open = true;
+        } finally {
+          flashBtn.disabled = false;
+          restoreBtn.disabled = false;
+          restoreBtn.textContent = "↺ Restore Stock Frame";
+        }
+      });
+    }
   </script>
 </body>
 </html>

@@ -30,6 +30,7 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.SslErrorHandler;
@@ -58,6 +59,7 @@ import java.net.URL;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
+import java.util.Calendar;
 import java.util.Enumeration;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -82,12 +84,26 @@ public class MainActivity extends Activity {
     private View returnOverlay;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private volatile boolean hasLoadError = false;
+    private volatile boolean hasLoadedInitialPage = false;
     private volatile boolean nightScreenOff = false;
     private int reconnectDelayMs = 4000;
     private final Runnable reconnectRunnable = () -> {
         String u = getSavedUrl();
         if (u != null && !u.isEmpty() && webView != null) {
             webView.loadUrl(u);
+        }
+    };
+    private final Runnable loadTimeoutRunnable = () -> {
+        if (!hasLoadedInitialPage && reconnectView != null) {
+            String origin = getSavedOrigin();
+            String detail = (origin != null && !origin.isEmpty()) ? ("\n" + origin) : "";
+            reconnectView.setText(
+                "Still trying to reach PerchFrame..." + detail
+                    + "\nFrame Wi-Fi: " + getDeviceIP()
+                    + "\n\nCheck that your PerchFrame server is running and reachable from this Wi-Fi network."
+                    + "\nTap anywhere for Wi-Fi & Server Settings"
+            );
+            reconnectView.setVisibility(View.VISIBLE);
         }
     };
     private final Runnable nightHeartbeatRunnable = this::tickNightHeartbeat;
@@ -187,15 +203,45 @@ public class MainActivity extends Activity {
         ));
         String url = getSavedUrl();
         if (url != null && !url.isEmpty()) {
-            webView.loadUrl(url);
+            loadTargetUrl(url);
         }
+    }
+
+    private void flushCookiesSafe() {
+        try {
+            CookieManager cm = CookieManager.getInstance();
+            if (cm != null) {
+                cm.flush();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void loadTargetUrl(final String url) {
+        if (url == null || url.isEmpty() || webView == null) return;
+        hasLoadError = false;
+        hasLoadedInitialPage = false;
+        reconnectDelayMs = 4000;
+        handler.removeCallbacks(reconnectRunnable);
+        handler.removeCallbacks(loadTimeoutRunnable);
+        if (reconnectView != null) {
+            String origin = getSavedOrigin();
+            String detail = (origin != null && !origin.isEmpty()) ? ("\n" + origin) : "";
+            reconnectView.setText(
+                "Connecting to PerchFrame..." + detail
+                    + "\nFrame Wi-Fi: " + getDeviceIP()
+                    + "\n\nTap anywhere for Wi-Fi & Server Settings"
+            );
+            reconnectView.setVisibility(View.VISIBLE);
+        }
+        handler.postDelayed(loadTimeoutRunnable, 12000L);
+        webView.loadUrl(url);
     }
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        applyImmersiveMode();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
         webView = buildConfiguredWebView();
@@ -210,10 +256,12 @@ public class MainActivity extends Activity {
 
         reconnectView = new TextView(this);
         reconnectView.setBackgroundColor(0xFF080C0B);
-        reconnectView.setTextColor(0xFF6B8078);
+        reconnectView.setTextColor(0xFFB4C6BE);
         reconnectView.setTextSize(16f);
+        reconnectView.setPadding(48, 32, 48, 32);
         reconnectView.setGravity(Gravity.CENTER);
-        reconnectView.setText("Reconnecting to PerchFrame...");
+        reconnectView.setText("Connecting to PerchFrame...");
+        reconnectView.setOnClickListener(v -> showDeviceSettingsMenu());
         reconnectView.setVisibility(View.GONE);
         root.addView(reconnectView, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
@@ -237,14 +285,21 @@ public class MainActivity extends Activity {
         updateGearVisibility();
 
         setContentView(root);
+        applyImmersiveMode();
         handleIntentUrl(getIntent());
 
         String url = getSavedUrl();
         if (url == null || url.isEmpty()) {
             startMdnsDiscovery(true);
         } else {
-            webView.loadUrl(url);
+            loadTargetUrl(url);
         }
+    }
+
+    @Override
+    protected void onPause() {
+        flushCookiesSafe();
+        super.onPause();
     }
 
     @Override
@@ -265,13 +320,17 @@ public class MainActivity extends Activity {
         String saved = getSavedUrl();
         if ((saved == null || saved.isEmpty()) && discoveryDialog == null) {
             startMdnsDiscovery(true);
+        } else if (saved != null && !saved.isEmpty() && (hasLoadError || !hasLoadedInitialPage)) {
+            loadTargetUrl(saved);
         }
     }
 
     @Override
     protected void onDestroy() {
         handler.removeCallbacks(reconnectRunnable);
+        handler.removeCallbacks(loadTimeoutRunnable);
         handler.removeCallbacks(nightHeartbeatRunnable);
+        flushCookiesSafe();
         releaseNightWakeLock();
         hideReturnOverlay();
         stopMdnsDiscovery();
@@ -388,9 +447,17 @@ public class MainActivity extends Activity {
             }
         }
         if (handleIntentUrl(intent)) {
+            stopMdnsDiscovery();
+            if (discoveryDialog != null) {
+                try {
+                    discoveryDialog.dismiss();
+                } catch (Exception ignored) {
+                }
+                discoveryDialog = null;
+            }
             String url = getSavedUrl();
             if (url != null && !url.isEmpty()) {
-                webView.loadUrl(url);
+                loadTargetUrl(url);
             }
         }
     }
@@ -522,6 +589,7 @@ public class MainActivity extends Activity {
 
     @SuppressWarnings("deprecation")
     private void applyImmersiveMode() {
+        View decor = getWindow().getDecorView();
         if (Build.VERSION.SDK_INT >= 28) {
             WindowManager.LayoutParams lp = getWindow().getAttributes();
             lp.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= 30
@@ -530,23 +598,29 @@ public class MainActivity extends Activity {
             getWindow().setAttributes(lp);
         }
         if (Build.VERSION.SDK_INT >= 30) {
-            getWindow().setDecorFitsSystemWindows(false);
-            WindowInsetsController controller = getWindow().getInsetsController();
-            if (controller != null) {
-                controller.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
-                controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-                return;
+            try {
+                getWindow().setDecorFitsSystemWindows(false);
+                WindowInsetsController controller = decor != null
+                    ? decor.getWindowInsetsController()
+                    : getWindow().getInsetsController();
+                if (controller != null) {
+                    controller.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                    controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                    return;
+                }
+            } catch (Exception ignored) {
             }
         }
-        View decor = getWindow().getDecorView();
-        decor.setSystemUiVisibility(
-            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                | View.SYSTEM_UI_FLAG_FULLSCREEN
-        );
+        if (decor != null) {
+            decor.setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_FULLSCREEN
+            );
+        }
     }
 
     private String getSavedUrl() {
@@ -699,7 +773,8 @@ public class MainActivity extends Activity {
                     gearLabel,
                     "Check for App Update",
                     "Wi-Fi Settings",
-                    "Android System Settings"
+                    "Android System Settings",
+                    "Restore Stock Frame / Factory Reset"
                 }
                 : new String[] {
                     "Find PerchFrame on Network (mDNS)",
@@ -709,7 +784,8 @@ public class MainActivity extends Activity {
                     "Check for App Update",
                     "Grant Backlight Permission",
                     "Wi-Fi Settings",
-                    "Android System Settings"
+                    "Android System Settings",
+                    "Restore Stock Frame / Factory Reset"
                 };
 
             new AlertDialog.Builder(this)
@@ -721,7 +797,13 @@ public class MainActivity extends Activity {
                     } else if (choice.startsWith("Change Server")) {
                         promptForUrl();
                     } else if (choice.startsWith("Reload")) {
-                        webView.reload();
+                        String cur = webView != null ? webView.getUrl() : null;
+                        String saved = getSavedUrl();
+                        if (saved != null && !saved.isEmpty() && (!hasLoadedInitialPage || hasLoadError || cur == null || "about:blank".equals(cur))) {
+                            loadTargetUrl(saved);
+                        } else if (webView != null) {
+                            webView.reload();
+                        }
                         applyImmersiveMode();
                     } else if (choice.startsWith("Hide Corner") || choice.startsWith("Show Corner")) {
                         setGearHidden(!gearHidden);
@@ -737,22 +819,58 @@ public class MainActivity extends Activity {
                         } catch (Exception ignored) {
                         }
                     } else if (choice.startsWith("Wi-Fi")) {
-                        try {
-                            showReturnOverlay();
-                            startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS));
-                        } catch (Exception ignored) {
-                        }
+                        openWifiSettings();
                     } else if (choice.startsWith("Android System")) {
                         try {
                             showReturnOverlay();
                             startActivity(new Intent(Settings.ACTION_SETTINGS));
                         } catch (Exception ignored) {
                         }
+                    } else if (choice.startsWith("Restore Stock")) {
+                        showRestoreOrResetDialog();
                     }
                 })
                 .setNegativeButton("Close", (d, w) -> applyImmersiveMode())
                 .show();
         });
+    }
+
+    private void openWifiSettings() {
+        // Android 12+ hides third-party overlay windows over full com.android.settings,
+        // which traps buttonless photo frames with disabled SystemUI. Prefer the Android 10+
+        // floating Wi-Fi Panel sheet (which includes a built-in Done button back to PerchFrame).
+        if (Build.VERSION.SDK_INT >= 29) {
+            try {
+                startActivity(new Intent(Settings.Panel.ACTION_WIFI));
+                return;
+            } catch (Exception ignored) {
+            }
+        }
+        try {
+            showReturnOverlay();
+            startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS));
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void showRestoreOrResetDialog() {
+        new AlertDialog.Builder(this)
+            .setTitle("Restore Stock Frame or Factory Reset")
+            .setMessage(
+                "Option 1 (Keep Wi-Fi & photos):\n"
+                    + "Plug this frame into a computer at perchframe.org/flash/ and click \"Restore Stock Frame\".\n\n"
+                    + "Option 2 (Full factory reset, no computer):\n"
+                    + "Tap \"Open Android Settings\" below, then go to System \u2192 Reset options \u2192 Erase all data (factory reset)."
+            )
+            .setPositiveButton("Open Android Settings", (d, w) -> {
+                try {
+                    showReturnOverlay();
+                    startActivity(new Intent(Settings.ACTION_SETTINGS));
+                } catch (Exception ignored) {
+                }
+            })
+            .setNegativeButton("Cancel", (d, w) -> applyImmersiveMode())
+            .show();
     }
 
     private void startMdnsDiscovery(final boolean autoConnectFirst) {
@@ -766,11 +884,7 @@ public class MainActivity extends Activity {
                     .setCancelable(false)
                     .setPositiveButton("Open Wi-Fi Settings", (d, w) -> {
                         discoveryDialog = null;
-                        try {
-                            showReturnOverlay();
-                            startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS));
-                        } catch (Exception ignored) {
-                        }
+                        openWifiSettings();
                     })
                     .setNeutralButton("Enter URL", (d, w) -> {
                         discoveryDialog = null;
@@ -789,11 +903,7 @@ public class MainActivity extends Activity {
                 })
                 .setNeutralButton("Wi-Fi Settings", (d, w) -> {
                     stopMdnsDiscovery();
-                    try {
-                        showReturnOverlay();
-                        startActivity(new Intent(Settings.ACTION_WIFI_SETTINGS));
-                    } catch (Exception ignored) {
-                    }
+                    openWifiSettings();
                 })
                 .setNegativeButton("Cancel", (d, w) -> {
                     stopMdnsDiscovery();
@@ -839,7 +949,7 @@ public class MainActivity extends Activity {
             final String foundUrl = withFrameParam("http://" + hostIp + ":" + port);
             if (autoConnect) {
                 saveUrl(foundUrl);
-                webView.loadUrl(foundUrl);
+                loadTargetUrl(foundUrl);
                 applyImmersiveMode();
                 return;
             }
@@ -848,7 +958,7 @@ public class MainActivity extends Activity {
                 .setMessage(name + "\n" + foundUrl)
                 .setPositiveButton("Connect", (d, w) -> {
                     saveUrl(foundUrl);
-                    webView.loadUrl(foundUrl);
+                    loadTargetUrl(foundUrl);
                     applyImmersiveMode();
                 })
                 .setNeutralButton("Edit URL", (d, w) -> {
@@ -881,7 +991,7 @@ public class MainActivity extends Activity {
                         }
                         next = withFrameParam(next);
                         saveUrl(next);
-                        webView.loadUrl(next);
+                        loadTargetUrl(next);
                     }
                     applyImmersiveMode();
                 })
@@ -964,9 +1074,21 @@ public class MainActivity extends Activity {
         }
 
         private void scheduleReconnect(WebView view) {
+            scheduleReconnectWithReason(view, "Reconnecting to PerchFrame...");
+        }
+
+        private void scheduleReconnectWithReason(WebView view, final String title) {
             act.hasLoadError = true;
+            act.handler.removeCallbacks(act.loadTimeoutRunnable);
             act.runOnUiThread(() -> {
                 if (act.reconnectView != null) {
+                    String origin = act.getSavedOrigin();
+                    String detail = (origin != null && !origin.isEmpty()) ? ("\n" + origin) : "";
+                    act.reconnectView.setText(
+                        title + detail
+                            + "\nFrame Wi-Fi: " + act.getDeviceIP()
+                            + "\n\nTap anywhere for Wi-Fi & Server Settings"
+                    );
                     act.reconnectView.setVisibility(View.VISIBLE);
                 }
                 if (view != null) {
@@ -994,7 +1116,10 @@ public class MainActivity extends Activity {
         public void onPageFinished(WebView view, String url) {
             super.onPageFinished(view, url);
             if (!act.hasLoadError && act.isSameOriginAsSaved(url)) {
+                act.hasLoadedInitialPage = true;
                 act.reconnectDelayMs = 4000;
+                act.handler.removeCallbacks(act.loadTimeoutRunnable);
+                act.flushCookiesSafe();
                 act.runOnUiThread(() -> {
                     if (act.reconnectView != null) {
                         act.reconnectView.setVisibility(View.GONE);
@@ -1032,18 +1157,25 @@ public class MainActivity extends Activity {
         @Override
         @SuppressLint("WebViewClientOnReceivedSslError")
         public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
-            if (error != null && handler != null) {
-                String url = error.getUrl();
-                if (url != null && act.isSameOriginAsSaved(url)) {
-                    Uri u = Uri.parse(url);
-                    if (isPrivateLanHost(u.getHost())) {
-                        handler.proceed();
-                        return;
-                    }
+            String url = error != null ? error.getUrl() : null;
+            boolean sameOrigin = url != null && act.isSameOriginAsSaved(url);
+            if (error != null && handler != null && sameOrigin) {
+                Uri u = Uri.parse(url);
+                if (isPrivateLanHost(u.getHost())) {
+                    handler.proceed();
+                    return;
                 }
             }
             if (handler != null) {
                 handler.cancel();
+            }
+            if (sameOrigin || url == null) {
+                boolean clockSkew = Calendar.getInstance().get(Calendar.YEAR) < 2025
+                    || (error != null && (error.hasError(SslError.SSL_NOTYETVALID) || error.hasError(SslError.SSL_DATE_INVALID)));
+                String reason = clockSkew
+                    ? "Waiting for Wi-Fi clock sync (HTTPS certificate date check)..."
+                    : "HTTPS certificate error — retrying connection...";
+                scheduleReconnectWithReason(view, reason);
             }
         }
 

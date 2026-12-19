@@ -24,6 +24,7 @@ type Config struct {
 	FrigateCameras  string
 	IngestToken     string
 	AlertWebhookURL string
+	MDNS            bool
 	Version         string
 	ShowVersion     bool
 }
@@ -53,6 +54,7 @@ func Load() Config {
 		FrigateCameras:  envFirst("PERCHFRAME_FRIGATE_CAMERAS"),
 		IngestToken:     envFirst("PERCHFRAME_INGEST_TOKEN"),
 		AlertWebhookURL: envFirst("PERCHFRAME_ALERT_WEBHOOK_URL"),
+		MDNS:            envBool(true, "PERCHFRAME_MDNS"),
 	}
 
 	flag.StringVar(&cfg.ListenAddr, "listen", cfg.ListenAddr, "HTTP listen address")
@@ -66,6 +68,7 @@ func Load() Config {
 	flag.StringVar(&cfg.FrigateCameras, "frigate-cameras", cfg.FrigateCameras, "Optional comma-separated Frigate camera filter")
 	flag.StringVar(&cfg.IngestToken, "ingest-token", cfg.IngestToken, "Optional bearer token for POST /api/ingest")
 	flag.StringVar(&cfg.AlertWebhookURL, "alert-webhook-url", cfg.AlertWebhookURL, "Optional ntfy, Discord, or Home Assistant webhook URL for notable birds")
+	flag.BoolVar(&cfg.MDNS, "mdns", cfg.MDNS, "Advertise _perchframe._tcp over LAN mDNS for zero-touch display discovery")
 	flag.BoolVar(&cfg.ShowVersion, "version", false, "Print version and exit")
 	flag.Parse()
 
@@ -99,4 +102,16 @@ func envInt(keys ...string) int {
 		}
 	}
 	return 0
+}
+
+func envBool(fallback bool, keys ...string) bool {
+	raw := strings.ToLower(envFirst(keys...))
+	switch raw {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return fallback
+	}
 }

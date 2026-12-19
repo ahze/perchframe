@@ -30,9 +30,9 @@ PerchFrame ships with its own tiny, MIT-licensed Android Kiosk app (`org.perchfr
 
 You can flash and configure an Android photo frame right from **Google Chrome**, **Microsoft Edge**, or **Brave** on macOS, Windows, or Linux — just like flashing Meshtastic or ESPHome:
 
-1. **Enable USB Debugging (two paths depending on brand):**
-   - **Walmart Onn / Open Android Settings frames:** Swipe down twice from the top edge of the screen → tap **⚙ Settings → About tablet** → tap **Build number** 7 times → **System → Developer options → USB debugging ON** (no Frameo login needed).
-   - **Akimart / Aeezo / NexFoto / Pexar / Dragon Touch (Frameo menu):** Open **Frameo Settings → About** → toggle **Beta Program** ON → toggle **ADB Access** ON.
+1. **Enable ADB Access once before USB flashing:**
+   - **Frameo photo frames (Walmart Onn, Elime, Akimart, Aeezo, NexFoto, Pexar, Dragon Touch):** Connect to your main Wi-Fi network in Frameo, then open **Frameo Settings → About** → toggle **Beta Program** ON → toggle **ADB Access** ON *(if the frame just rebooted into stock Frameo before you flash, toggle **ADB Access OFF and back ON** once with your data USB cable plugged in so USB ADB binds)*.
+   - **Standard Android tablets (Lenovo, Samsung, Amazon Fire, Pixel Tablet):** Open **Android Settings → About tablet** → tap **Build number** 7 times → **System → Developer options → USB debugging ON**.
 2. **Plug into USB:** Connect the frame to your computer with a **data-capable USB-C (or Micro-USB) cable** — most cables bundled inside photo frame boxes are charge-only.
 3. **Flash in your browser:** Open [**perchframe.org/flash/**](../flash/) (or **`https://<your-server>:8082/flash/`** on your LAN, where **`+ Use This Server`** pre-fills your server URL in one click if mDNS is blocked across VLANs), click **⚡ Connect & Flash Frame**, select your USB frame, and check **Always allow → Allow** on the frame's touchscreen.
 
@@ -70,6 +70,13 @@ If you use **Safari** or **Firefox** (which do not implement WebUSB) or prefer t
 > **Caretaker Passcode Friendly:** Native PerchFrame Kiosk devices (`frame-<id>`) auto-register on your LAN out of the box even when a Caretaker Passcode (`PERCHFRAME_ADMIN_PIN`) is enabled — you only enter your passcode in your phone or desktop browser when customizing settings in **Yard**.
 
 Tap the **top-left corner gear icon** (or tap the top-left corner **5 times** if you hid the gear) anytime to open **Frame Settings**.
+
+## Restore Stock Frameo or Factory Reset Anytime
+
+Nothing in PerchFrame Kiosk permanently modifies your frame's firmware — you can return to stock Frameo at any time in two ways:
+
+1. **Keep Wi-Fi & photos (WebUSB, ~5 seconds):** Plug the frame into your computer, open [**perchframe.org/flash/**](../flash/), and click **↺ Restore Stock Frame**. That re-enables `net.frameo.frame` as the Android Home launcher and uninstalls `org.perchframe.kiosk`.
+2. **Full out-of-the-box factory reset right on the frame (no computer needed):** Tap the **top-left `⚙` corner gear** in PerchFrame (or tap the top-left corner 5 times if hidden) → **Restore Stock Frame / Factory Reset** (or **Android System Settings → System → Reset options → Erase all data (factory reset)**).
 
 ## Onn 10.1" / Frameo Hardware Tips
 

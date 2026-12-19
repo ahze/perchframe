@@ -51,7 +51,9 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	srv.StartBackground(ctx)
-	go mdns.NewAdvertiserWithVersion(cfg.ListenAddr, cfg.Title, cfg.Version).Run(ctx)
+	if cfg.MDNS {
+		go mdns.NewAdvertiserWithVersion(cfg.ListenAddr, cfg.Title, cfg.Version).Run(ctx)
+	}
 
 	httpSrv := &http.Server{
 		Addr:              cfg.ListenAddr,

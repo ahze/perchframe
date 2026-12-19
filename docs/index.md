@@ -346,12 +346,12 @@ hide:
 
 ## Quick Start
 
-Multi-OS OCI images (**FreeBSD + Linux**, `amd64` & `arm64`) are published via [Daemonless](https://daemonless.io) (and installable in one click via [Fjord](https://github.com/daemonless/fjord)) — the exact same command runs natively on both operating systems:
+Multi-OS OCI images (**FreeBSD + Linux**, `amd64` & `arm64`) are published via [Daemonless](https://daemonless.io) — the exact same command runs natively on both operating systems with `docker` or `podman`:
 
-=== "Podman / Docker (FreeBSD & Linux)"
+=== "Docker / Podman (FreeBSD & Linux)"
 
     ```sh
-    podman run -d --name perchframe --restart always -p 8082:8082 \
+    docker run -d --name perchframe --restart always -p 8082:8082 \
       -v perchframe-data:/data \
       ghcr.io/daemonless/perchframe:latest
     ```

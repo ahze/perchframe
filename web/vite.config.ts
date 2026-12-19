@@ -15,6 +15,8 @@ export default defineConfig(({ mode }) => {
       }
     },
     build: {
+      target: 'es2020',
+      cssTarget: 'chrome90',
       outDir: isDemo ? 'dist-demo' : 'dist',
       emptyOutDir: true
     }

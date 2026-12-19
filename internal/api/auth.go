@@ -65,7 +65,7 @@ func (s *Server) handleAuthLock(w http.ResponseWriter, r *http.Request) {
 	if !requireSameOriginWrite(w, r) {
 		return
 	}
-	s.auth.ClearCookie(w)
+	s.auth.ClearCookieForRequest(w, r)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -92,9 +92,17 @@ func (s *Server) handleAuthPIN(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pin := strings.TrimSpace(body.PIN)
-	if pin != "" && len(pin) < 4 {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Passcode must be at least 4 characters"})
-		return
+	if pin != "" {
+		if len(pin) < 4 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "PIN must be at least 4 digits"})
+			return
+		}
+		for i := 0; i < len(pin); i++ {
+			if pin[i] < '0' || pin[i] > '9' {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "PIN must contain numbers only (0–9)"})
+				return
+			}
+		}
 	}
 	if err := s.auth.SetPIN(pin); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -103,7 +111,7 @@ func (s *Server) handleAuthPIN(w http.ResponseWriter, r *http.Request) {
 	if pin != "" {
 		s.auth.IssueCookieForRequest(w, r)
 	} else {
-		s.auth.ClearCookie(w)
+		s.auth.ClearCookieForRequest(w, r)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":             true,

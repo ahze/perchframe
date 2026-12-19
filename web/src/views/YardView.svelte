@@ -524,6 +524,7 @@
   let volumeVal = $state(50);
   let unlockInput = $state('');
   let unlockErr = $state('');
+  let unlockNotice = $state('');
   let unlocking = $state(false);
   let newPinInput = $state('');
   let pinBusy = $state(false);
@@ -1532,11 +1533,14 @@
   }
 
   async function handleUnlock() {
+    if (!unlockInput.trim() || unlocking) return;
     unlocking = true;
     unlockErr = '';
     try {
-      await unlockAdmin(unlockInput);
+      await unlockAdmin(unlockInput.trim());
       unlockInput = '';
+      unlockNotice = '✓ Caretaker unlocked on this device for 30 days.';
+      setTimeout(() => (unlockNotice = ''), 5000);
       onReload();
     } catch (e) {
       unlockErr = e instanceof Error ? e.message : 'Incorrect passcode';
@@ -1546,6 +1550,7 @@
   }
 
   async function handleLock() {
+    unlockNotice = '';
     await lockAdmin();
     onReload();
   }
@@ -1590,7 +1595,8 @@
           {/if}
           {#if data.has_pin && data.admin_unlocked}
             <span class="sep">·</span>
-            <button type="button" class="link-btn" onclick={handleLock}>Lock Caretaker</button>
+            <span style="color:var(--accent);font-weight:700">✓ Unlocked</span>
+            <button type="button" class="link-btn" onclick={handleLock}>Lock</button>
           {/if}
         </div>
       </div>
@@ -1701,24 +1707,43 @@
       </div>
     {/if}
 
+    {#if unlockNotice}
+      <div class="status-msg" style="border-color:rgba(74,222,128,0.45);color:var(--accent);font-weight:700">
+        {unlockNotice}
+      </div>
+    {/if}
+
     {#if data.has_pin && !data.admin_unlocked && (activeTab === 'frames' || activeTab === 'integrations')}
       <div class="lock-gate">
         <div class="card lock-card">
           <div class="kicker">Caretaker Settings</div>
           <h2>Unlock {data.title}</h2>
           <p class="st-sub">Keep frame layouts and backyard setup safe from accidental taps. Everyone can still enjoy Today, birds, badges, and audio without a passcode.</p>
-          <div class="wp-group">
+          <form
+            class="wp-group"
+            onsubmit={(e) => {
+              e.preventDefault();
+              void handleUnlock();
+            }}
+          >
             <input
               class="wp-input"
               type="password"
-              placeholder="Caretaker passcode"
-              bind:value={unlockInput}
-              onkeydown={(e) => e.key === 'Enter' && handleUnlock()}
+              inputmode="numeric"
+              pattern="[0-9]*"
+              maxlength="12"
+              enterkeyhint="go"
+              autocomplete="one-time-code"
+              placeholder="Enter PIN"
+              value={unlockInput}
+              oninput={(e) => {
+                unlockInput = e.currentTarget.value.replace(/\D+/g, '');
+              }}
             />
-            <button class="action-btn primary" disabled={unlocking || !unlockInput.trim()} onclick={handleUnlock}>
+            <button type="submit" class="action-btn primary" disabled={unlocking || !unlockInput.trim()}>
               {unlocking ? 'Unlocking...' : 'Unlock'}
             </button>
-          </div>
+          </form>
           {#if unlockErr}<div class="cmd-err">{unlockErr}</div>{/if}
         </div>
       </div>
@@ -4460,25 +4485,40 @@
                 </div>
               </div>
               {#if !data.env_managed_pin}
-                <div class="wp-group">
+                <form
+                  class="wp-group"
+                  onsubmit={(e) => {
+                    e.preventDefault();
+                    if (!pinBusy && newPinInput.trim().length >= 4) {
+                      void handleSavePIN(newPinInput.trim());
+                    }
+                  }}
+                >
                   <input
                     class="wp-input"
                     type="password"
-                    placeholder={data.has_pin ? 'New passcode (4+ chars)' : 'Set passcode (4+ chars)'}
-                    bind:value={newPinInput}
-                    onkeydown={(e) => e.key === 'Enter' && newPinInput.trim().length >= 4 && handleSavePIN(newPinInput.trim())}
+                    inputmode="numeric"
+                    pattern="[0-9]*"
+                    maxlength="12"
+                    enterkeyhint="done"
+                    autocomplete="new-password"
+                    placeholder={data.has_pin ? 'New PIN (4+ digits)' : 'Set PIN (4+ digits)'}
+                    value={newPinInput}
+                    oninput={(e) => {
+                      newPinInput = e.currentTarget.value.replace(/\D+/g, '');
+                    }}
                   />
                   <button
+                    type="submit"
                     class="action-btn primary"
                     disabled={pinBusy || newPinInput.trim().length < 4}
-                    onclick={() => handleSavePIN(newPinInput.trim())}
                   >
                     {data.has_pin ? 'Update Passcode' : 'Enable Passcode'}
                   </button>
                   {#if data.has_pin}
-                    <button class="action-btn danger" disabled={pinBusy} onclick={() => handleSavePIN('')}>Remove</button>
+                    <button type="button" class="action-btn danger" disabled={pinBusy} onclick={() => handleSavePIN('')}>Remove</button>
                   {/if}
-                </div>
+                </form>
               {/if}
               {#if pinMsg}<div class="cmd-ok">{pinMsg}</div>{/if}
               {#if pinErr}<div class="cmd-err">{pinErr}</div>{/if}

@@ -142,7 +142,7 @@ describe('PerchFrame live Chromium E2E', () => {
 
     serverProc = spawn(
       binPath,
-      ['-listen', `127.0.0.1:${port}`, '-data-dir', dataDir, '-title', 'E2E Yard'],
+      ['-listen', `127.0.0.1:${port}`, '-data-dir', dataDir, '-title', 'E2E Yard', '-mdns=false'],
       {
         cwd: repoRoot,
         env: { ...process.env, PERCHFRAME_BIRDNET_URL: '', PERCHFRAME_ADMIN_PIN: '' },
@@ -286,16 +286,18 @@ describe('PerchFrame live Chromium E2E', () => {
       const card = cards.find((el) => (el.textContent || '').includes('Northern Cardinal'));
       card?.click();
     });
-    await page.waitForSelector('#pinField', { visible: true, timeout: 5_000 });
+    await page.waitForSelector('[aria-labelledby="species-modal-title"]', { timeout: 5_000 });
+    // Passive passcode box stays hidden while browsing/listening; tapping ✓ opens the unlock form
+    expect(await page.$('#pinField')).toBeNull();
+    await page.waitForSelector('.unlock-pill', { visible: true, timeout: 5_000 });
     await page.click('button[title="Confirm detection"]');
-    await page.waitForFunction(
-      () => (document.querySelector('.feedback')?.textContent || '').includes('Enter passcode above'),
-      { timeout: 5_000 }
-    );
+    await page.waitForSelector('#pinField', { visible: true, timeout: 5_000 });
     await page.type('#pinField', '2468');
     await page.keyboard.press('Enter');
     await page.waitForFunction(
       () =>
+        !document.querySelector('#pinField') &&
+        (document.querySelector('.feedback')?.textContent || '').includes('Unlocked') &&
         (document.querySelector('.feedback')?.textContent || '').includes('Confirmed') &&
         !document.querySelector<HTMLButtonElement>('button[title="Confirm detection"]')?.disabled,
       { timeout: 5_000 }
@@ -338,11 +340,12 @@ describe('PerchFrame live Chromium E2E', () => {
       goodUnlock: 200
     });
 
-    // WebUSB flasher page renders cleanly
+    // WebUSB flasher page renders cleanly with Restore Stock Frame option
     const flashRes = await page.goto(`${baseURL}/flash/`, { waitUntil: 'domcontentloaded' });
     expect(flashRes?.status()).toBe(200);
     const bodyText = await page.evaluate(() => document.body.textContent || '');
     expect(bodyText).toMatch(/PerchFrame/i);
+    expect(bodyText).toMatch(/Restore Stock Frame/i);
 
     expect(pageErrors).toEqual([]);
     await page.close();

@@ -162,14 +162,12 @@ appops set org.perchframe.kiosk SYSTEM_ALERT_WINDOW allow
 appops set org.perchframe.kiosk REQUEST_INSTALL_PACKAGES allow
 appops set org.perchframe.kiosk RUN_IN_BACKGROUND allow 2>/dev/null || true
 appops set org.perchframe.kiosk RUN_ANY_IN_BACKGROUND allow 2>/dev/null || true
-dumpsys deviceidle whitelist +org.perchframe.kiosk 2>/dev/null || true
+cmd deviceidle whitelist +org.perchframe.kiosk >/dev/null 2>&1 || true
 settings put global stay_on_while_plugged_in 0
 settings put system screen_off_timeout 2147483647
 settings put system screen_brightness_mode 0
 service call alarm 3 s16 ${TZ_NAME} >/dev/null 2>&1 || true
-cmd package set-home-activity org.perchframe.kiosk/.MainActivity 2>/dev/null || true
-pm disable-user --user 0 net.frameo.frame 2>/dev/null || true
-dumpsys deviceidle disable 2>/dev/null || true
+cmd deviceidle disable >/dev/null 2>&1 || true
 am force-stop xyz.wallpanel.app 2>/dev/null || true
 "
 
@@ -177,11 +175,18 @@ if [ -n "${URL}" ]; then
   ESCAPED_URL="$(printf '%s' "${URL}" | sed "s/'/'\\\\''/g")"
   SAFE_URL="'${ESCAPED_URL}'"
   echo "Launching PerchFrame pointed at ${URL}..."
-  "${ADB_BIN}" shell "am force-stop org.perchframe.kiosk && am start -n org.perchframe.kiosk/.MainActivity --es url ${SAFE_URL}"
+  "${ADB_BIN}" shell "am force-stop org.perchframe.kiosk && am start -W -n org.perchframe.kiosk/.MainActivity --es url ${SAFE_URL}"
 else
   echo "Launching PerchFrame (auto-discovering _perchframe._tcp on Wi-Fi)..."
-  "${ADB_BIN}" shell am start -n org.perchframe.kiosk/.MainActivity
+  "${ADB_BIN}" shell am start -W -n org.perchframe.kiosk/.MainActivity
 fi
+
+"${ADB_BIN}" shell "
+cmd package set-home-activity --user 0 org.perchframe.kiosk/.MainActivity 2>/dev/null || cmd package set-home-activity org.perchframe.kiosk/.MainActivity 2>/dev/null || true
+appops set net.frameo.frame RUN_IN_BACKGROUND ignore 2>/dev/null || true
+appops set net.frameo.frame RUN_ANY_IN_BACKGROUND ignore 2>/dev/null || true
+am force-stop net.frameo.frame 2>/dev/null || true
+"
 
 if [ "${WIFI_ADB}" = "disable" ]; then
   echo "Closing Wi-Fi ADB (port 5555) and locking ADB to USB-only (pass WIFI_ADB=keep or WIFI_ADB=enable to override)..."

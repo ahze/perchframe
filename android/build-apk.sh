@@ -42,15 +42,29 @@ fi
 
 MANIFEST_PATH="AndroidManifest.xml"
 APK_VER_NAME="0.1.0"
-APK_VER_CODE=100
-if [ -n "${VERSION:-}" ]; then
-  CLEAN_VER="${VERSION#v}"
+APK_VER_CODE=10099
+EFFECTIVE_VER="${VERSION:-$(git describe --tags --always 2>/dev/null || true)}"
+if [ -n "${EFFECTIVE_VER}" ]; then
+  CLEAN_VER="${EFFECTIVE_VER#v}"
   CLEAN_VER="${CLEAN_VER#V}"
   BASE_SEMVER="${CLEAN_VER%%-*}"
   if [[ "${BASE_SEMVER}" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
-    VER_CODE=$(( BASH_REMATCH[1] * 10000 + BASH_REMATCH[2] * 100 + BASH_REMATCH[3] ))
-    if [ "${VER_CODE}" -lt 2 ]; then
-      VER_CODE=2
+    BASE_NUM=$(( BASH_REMATCH[1] * 10000 + BASH_REMATCH[2] * 100 + BASH_REMATCH[3] ))
+    RC_OFFSET=99
+    if [[ "${CLEAN_VER}" =~ -rc\.?([0-9]+) ]]; then
+      RC_NUM=$(( 10#${BASH_REMATCH[1]} ))
+      if [ "${RC_NUM}" -ge 1 ] && [ "${RC_NUM}" -le 98 ]; then
+        RC_OFFSET="${RC_NUM}"
+      else
+        RC_OFFSET=98
+      fi
+    elif [[ "${CLEAN_VER}" == *"-"* ]]; then
+      # git describe post-tag snapshot (e.g. 0.1.0-rc3-2-gabcdef) -> bump +1 over base/rc
+      RC_OFFSET=98
+    fi
+    VER_CODE=$(( BASE_NUM * 100 + RC_OFFSET ))
+    if [ "${VER_CODE}" -lt 101 ]; then
+      VER_CODE=101
     fi
     APK_VER_NAME="${CLEAN_VER}"
     APK_VER_CODE="${VER_CODE}"
