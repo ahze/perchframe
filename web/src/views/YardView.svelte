@@ -32,7 +32,12 @@
     resolveNightWindow
   } from '../lib/night';
   import { FRAME_THEMES, YARD_THEMES, isLightThemeMode, type YardThemeId } from '../lib/yardTheme';
-  import { effectiveSlideRepeatEvery, expandReelPlayback, formatRepeatBadge } from '../lib/sky';
+  import {
+    effectiveSlideRepeatEvery,
+    expandReelPlayback,
+    formatRepeatBadge,
+    resolveExternalServiceUrl
+  } from '../lib/sky';
 
   const DIM_BOUND_OPTIONS: Array<{ value: string; label: string }> = [
     { value: '', label: 'No limit' },
@@ -505,6 +510,16 @@
   let sourceProbeMsg = $state<{ ok: boolean; text: string } | null>(null);
   let sourceSaving = $state(false);
   let sourceConfirmDemo = $state(false);
+  let go2rtcEditOpen = $state(false);
+  let go2rtcUrlInput = $state('');
+  let go2rtcSaving = $state(false);
+  let go2rtcMsg = $state<{ ok: boolean; text: string } | null>(null);
+  let birdnetWebLink = $derived(
+    resolveExternalServiceUrl(data.birdnet_url, 'birdnet', undefined, data.birdnet_host_port)
+  );
+  let go2rtcWebLink = $derived(
+    resolveExternalServiceUrl(data.settings.go2rtc_url, 'go2rtc', undefined, data.go2rtc_host_port)
+  );
   let brightnessVal = $state(200);
   let volumeVal = $state(50);
   let unlockInput = $state('');
@@ -563,12 +578,24 @@
   };
 
   function packThumbUrl(st: MediaStyle): string {
-    const sample = data.species.find((s) => !s.is_critter);
-    const name = sample?.common_name || 'Northern Cardinal';
-    const sci = sample?.scientific_name || 'Cardinalis cardinalis';
-    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'northern-cardinal';
-    const q = new URLSearchParams({ name, sci, style: st, order: `${st},photo`, w: '160' });
-    return `/api/photo/${slug}.jpg?${q.toString()}`;
+    if (String(st).startsWith('pack:')) {
+      const cp = (data.custom_packs ?? []).find((p) => p.style_key === st);
+      const customSample = cp?.sample_species?.trim();
+      const yardSample = data.species.find((s) => !s.is_critter);
+      const name = customSample || yardSample?.common_name || 'Northern Cardinal';
+      const sci = customSample ? '' : yardSample?.scientific_name || 'Cardinalis cardinalis';
+      const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'northern-cardinal';
+      const q = new URLSearchParams({ name, ...(sci ? { sci } : {}), style: st, order: `${st},photo`, w: '160' });
+      return `/api/photo/${slug}.jpg?${q.toString()}`;
+    }
+    const q = new URLSearchParams({
+      name: 'Northern Cardinal',
+      sci: 'Cardinalis cardinalis',
+      style: st,
+      order: st,
+      w: '160'
+    });
+    return `/api/photo/northern-cardinal.jpg?${q.toString()}`;
   }
 
   function speciesThumbUrl(name: string): string {
@@ -965,6 +992,30 @@
       sourceProbeMsg = { ok: false, text: e instanceof Error ? e.message : 'Failed to save bird source.' };
     } finally {
       sourceSaving = false;
+    }
+  }
+
+  async function saveInlineGo2RTC() {
+    let target = go2rtcUrlInput.trim();
+    if (target && !/^https?:\/\//i.test(target)) {
+      target = `http://${target}`;
+    }
+    target = target.replace(/\/+$/, '');
+    go2rtcSaving = true;
+    go2rtcMsg = null;
+    try {
+      await saveSettings({ ...data.settings, go2rtc_url: target });
+      go2rtcUrlInput = target;
+      go2rtcEditOpen = false;
+      go2rtcMsg = {
+        ok: true,
+        text: target ? `Saved go2rtc address (${target}).` : 'Cleared go2rtc address.'
+      };
+      onReload();
+    } catch (e) {
+      go2rtcMsg = { ok: false, text: e instanceof Error ? e.message : 'Failed to save go2rtc address.' };
+    } finally {
+      go2rtcSaving = false;
     }
   }
 
@@ -1718,7 +1769,20 @@
           <div class="card">
             <div class="panel-hdr">
               <h2>Live Microphones</h2>
-              <span>{activeStreamCount}/{data.streams.length} live</span>
+              <div class="ctrl-group">
+                <span>{activeStreamCount}/{data.streams.length} live</span>
+                {#if go2rtcWebLink}
+                  <a
+                    class="action-btn sm-btn"
+                    style="text-decoration:none"
+                    href={go2rtcWebLink.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {go2rtcWebLink.label}
+                  </a>
+                {/if}
+              </div>
             </div>
             <div class="streams">
               {#each data.streams as st}
@@ -3972,6 +4036,17 @@
                     <span class="live-dot" style:background={data.birdnet_online ? '#4ade80' : '#f87171'}></span>
                     {data.birdnet_online ? 'Connected' : 'Offline'}
                   </span>
+                  {#if birdnetWebLink}
+                    <a
+                      class="action-btn sm-btn"
+                      style="text-decoration:none"
+                      href={birdnetWebLink.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      {birdnetWebLink.label}
+                    </a>
+                  {/if}
                   <button
                     type="button"
                     class="action-btn sm-btn"
@@ -4033,15 +4108,71 @@
                 </div>
               {/if}
             </div>
-            {#if data.settings.go2rtc_url}
-              <div class="setting-row">
+            <div class="setting-row col-row">
+              <div class="row-top">
                 <div>
-                  <div class="st-title">go2rtc Streams</div>
-                  <div class="st-sub"><code>{data.settings.go2rtc_url}</code></div>
+                  <div class="st-title">go2rtc Camera &amp; Mic Bridge</div>
+                  <div class="st-sub">
+                    {#if data.settings.go2rtc_url}
+                      <code>{data.settings.go2rtc_url}</code> · {activeStreamCount}/{data.streams.length} live
+                    {:else}
+                      Optional RTSP / Google Nest / HomeKit camera microphone bridge
+                    {/if}
+                  </div>
                 </div>
-                <span class="st-sub">{activeStreamCount}/{data.streams.length} live</span>
+                <div class="ctrl-group">
+                  {#if go2rtcWebLink}
+                    <a
+                      class="action-btn sm-btn"
+                      style="text-decoration:none"
+                      href={go2rtcWebLink.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      {go2rtcWebLink.label}
+                    </a>
+                  {/if}
+                  {#if !data.env_managed_go2rtc}
+                    <button
+                      type="button"
+                      class="action-btn sm-btn"
+                      class:primary={go2rtcEditOpen}
+                      onclick={() => {
+                        go2rtcEditOpen = !go2rtcEditOpen;
+                        go2rtcUrlInput = data.settings.go2rtc_url || '';
+                        go2rtcMsg = null;
+                      }}
+                    >
+                      {go2rtcEditOpen ? 'Close' : data.settings.go2rtc_url ? 'Edit' : 'Configure'}
+                    </button>
+                  {/if}
+                </div>
               </div>
-            {/if}
+              {#if go2rtcEditOpen}
+                <div class="wp-group" style="margin-top:6px">
+                  <input
+                    class="wp-input"
+                    type="text"
+                    placeholder="http://127.0.0.1:1984 (leave blank to disable)"
+                    bind:value={go2rtcUrlInput}
+                    onkeydown={(e) => e.key === 'Enter' && void saveInlineGo2RTC()}
+                  />
+                  <button
+                    type="button"
+                    class="action-btn primary"
+                    disabled={go2rtcSaving || go2rtcUrlInput.trim().replace(/\/+$/, '') === (data.settings.go2rtc_url || '')}
+                    onclick={saveInlineGo2RTC}
+                  >
+                    {go2rtcSaving ? 'Saving...' : 'Save'}
+                  </button>
+                </div>
+              {/if}
+              {#if go2rtcMsg}
+                <div class="status-msg" class:err={!go2rtcMsg.ok} style="margin-top:6px">
+                  {go2rtcMsg.ok ? '✓' : '✕'} {go2rtcMsg.text}
+                </div>
+              {/if}
+            </div>
 
             <div class="setting-row">
               <div>

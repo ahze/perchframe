@@ -7,15 +7,19 @@
     "dev": "vite",
     "build": "vite build",
     "build:demo": "vite build --mode demo",
-    "check": "svelte-check --tsconfig ./tsconfig.json"
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "test": "vitest run",
+    "test:e2e": "vitest run --config vitest.e2e.config.ts"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^5.0.3",
     "@types/qrcode": "^1.5.6",
+    "puppeteer-core": "^26.3.0",
     "svelte": "^5.20.0",
     "svelte-check": "^4.1.4",
     "typescript": "^5.7.3",
-    "vite": "^6.1.0"
+    "vite": "^6.1.0",
+    "vitest": "^5.1.2"
   },
   "dependencies": {
     "qrcode": "^1.5.4"

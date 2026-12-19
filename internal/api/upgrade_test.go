@@ -317,7 +317,7 @@ func TestInkySetupScriptBashAndFreshCrontab(t *testing.T) {
 	srv := newUpgradeTestServer(t, dir)
 	h := srv.Handler()
 
-	req := httptest.NewRequest(http.MethodGet, "http://saturn.lan:8082/api/frames/default/setup.sh", nil)
+	req := httptest.NewRequest(http.MethodGet, "http://yard.lan:8082/api/frames/default/setup.sh", nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {

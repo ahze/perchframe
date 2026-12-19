@@ -9,7 +9,7 @@ Website: [perchframe.org](https://perchframe.org) · Live Demo: [perchframe.org/
 ## Features
 
 - **4 Switchable Art Packs + Custom Packs (`pack.json`)** — Mix, prioritize, randomize, auto-rotate, or pin per slide across:
-  - **PaperBIRB** ([`ahze/PaperBIRB`](https://github.com/ahze/PaperBIRB)) — Layered cut-paper bird illustrations with composable **Natural & Weather** and **Fun & Seasonal** props (plus an interactive oak tree squirrel & acorn easter egg in Shadowbox).
+  - **PaperBIRB** ([`ahze/PaperBIRB`](https://github.com/ahze/PaperBIRB)) — 536+ layered cut-paper bird illustrations across North America, Europe, and New Zealand with composable **Natural & Weather** and **Fun & Seasonal** props (plus an interactive oak tree squirrel & acorn easter egg in Shadowbox).
   - **Classic Cuts** ([`arnegiacomo/fugleramme`](https://github.com/arnegiacomo/fugleramme)) — Vintage 1800s ornithological cutouts with daily alternate poses.
   - **Inky Plates** ([`veteranbv/inky-bird`](https://github.com/veteranbv/inky-bird)) — Illustrated field-guide plates, automatically downscaled and cached.
   - **HD Photos** — Wildlife photography via iNaturalist and Wikipedia (plus live feeder camera snapshots from Frigate NVR).
@@ -41,7 +41,7 @@ Requires Go 1.24+ and Node.js 22+.
 
 ```sh
 make build
-./perchframed -birdnet-url http://127.0.0.1:8080
+./perchframed
 ```
 
 ### Container (Podman / Docker — FreeBSD & Linux)
@@ -50,10 +50,9 @@ The multi-OS `ghcr.io/daemonless/perchframe:latest` image runs with the exact sa
 
 ```sh
 podman run -d --name perchframe \
-  --restart unless-stopped \
+  --restart always \
   -p 8082:8082 \
   -v perchframe-data:/data \
-  -e PERCHFRAME_BIRDNET_URL=http://192.168.1.10:8080 \
   ghcr.io/daemonless/perchframe:latest
 ```
 
@@ -79,25 +78,19 @@ podman run --rm -v "$PWD:/work:Z" -w /work ghcr.io/cirruslabs/android-sdk:34 bas
 - [Integrations (Frigate, Home Assistant, Alerts, Webhooks)](docs/integrations.md)
 - [Access Control & Security](docs/security.md)
 - [Troubleshooting & FAQ](docs/guides/troubleshooting.md)
+- [Roadmap](docs/roadmap.md)
 
 ## Configuration
 
-PerchFrame can be configured via CLI flags, the web UI, or environment variables (`PERCHFRAME_*`, with `BIRDFRAME_*` supported as legacy fallbacks):
+All bird sources, art packs, frames, Frigate cameras, webhooks, alerts, and passcodes are configured in the **Web UI** (**Setup Wizard** on first open, and **Yard → Settings** anytime) and persisted in `/data`:
 
-| Environment Variable | Flag | Default | Description |
+| Environment Variable | Flag | Default | Purpose |
 | :--- | :--- | :--- | :--- |
-| `PERCHFRAME_LISTEN` | `-listen` | `:8082` | HTTP listen address |
-| `PERCHFRAME_BIRDNET_URL` | `-birdnet-url` | `http://127.0.0.1:8080` | BirdNET-Go, `birdnetpi://`, `birdnetpi+https://`, or `birdweather://<station\|demo>` |
-| `PERCHFRAME_GO2RTC_URL` | `-go2rtc-url` | _(empty)_ | Optional go2rtc base URL for live mic status (auto-reads BirdNET-Go sources if empty) |
-| `PERCHFRAME_DATA_DIR` | `-data-dir` | `/data` (if present) or `./data` | Cache, frames, custom packs/widgets, and settings directory |
-| `PERCHFRAME_TITLE` | `-title` | `Backyard Birds` | Default display title |
-| `PERCHFRAME_ADMIN_PIN` | `-edit-pin` | _(empty)_ | Optional Caretaker passcode (`PERCHFRAME_EDIT_PIN` also accepted) |
-| `PERCHFRAME_FRIGATE_URL` | `-frigate-url` | _(empty)_ | Optional Frigate NVR URL for bird events & snapshots |
-| `PERCHFRAME_FRIGATE_CAMERAS` | `-frigate-cameras` | _(empty)_ | Optional comma-separated Frigate camera filter |
-| `PERCHFRAME_INGEST_TOKEN` | `-ingest-token` | _(empty)_ | Optional Bearer / `X-PerchFrame-Token` secret for `POST /api/ingest` |
-| `PERCHFRAME_ALERT_WEBHOOK_URL` | `-alert-webhook-url` | _(empty)_ | Optional `ntfy` (`https://` or `ntfy://`), Discord, or Home Assistant alert webhook |
-| `PERCHFRAME_WALLPANEL_URL` | `-wallpanel-url` | _(empty)_ | Optional WallPanel / Fully Kiosk REST URL for default frame |
-| _(flag only)_ | `-version` | `false` | Print `perchframed <version>` and exit |
+| `PERCHFRAME_LISTEN` | `-listen` | `:8082` | HTTP listen address and port |
+| `PERCHFRAME_DATA_DIR` | `-data-dir` | `/data` (if present) or `./data` | Persistent storage for settings, frames, custom packs/widgets, and cached art |
+| `TZ` | — | System timezone | Default container/server timezone |
+
+Optional headless Compose overrides (`PERCHFRAME_BIRDNET_URL`, `PERCHFRAME_GO2RTC_URL`, `BIRDNET_HOST_PORT`, `GO2RTC_HOST_PORT`, `PERCHFRAME_ADMIN_PIN`) are documented in [Getting Started](docs/getting-started.md#cli-flags-environment-reference) and [Integrations](docs/integrations.md).
 
 ## Development
 

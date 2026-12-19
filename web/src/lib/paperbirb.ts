@@ -15,6 +15,7 @@ export interface PaperCatalog {
   species_anchors: Record<string, Record<string, [number, number]>>;
   species_scales?: Record<string, number>;
   species_archetypes?: Record<string, string>;
+  species_maori_names?: Record<string, string>;
   props: PaperPropDef[];
 }
 
@@ -60,4 +61,21 @@ export function speciesScale(catalog: PaperCatalog | null, speciesName: string):
   if (!raw || raw <= 0) return 1;
   const clamped = Math.max(0.4, Math.min(1.0, raw));
   return Number((0.8 + ((clamped - 0.4) / 0.6) * 0.4).toFixed(3));
+}
+
+export function isNewZealandTimezone(timezone?: string): boolean {
+  const tz = (timezone || '').trim().toLowerCase();
+  return tz === 'pacific/auckland' || tz === 'pacific/chatham' || tz === 'nz';
+}
+
+// Returns the Maori vernacular name when available for New Zealand stations (e.g. "Kererū (New Zealand Pigeon)").
+export function displaySpeciesName(
+  catalog: PaperCatalog | null,
+  commonName: string,
+  timezone?: string
+): string {
+  if (!commonName || !isNewZealandTimezone(timezone)) return commonName;
+  const maori = catalog?.species_maori_names?.[commonName.toLowerCase().trim()];
+  if (!maori || maori.toLowerCase() === commonName.toLowerCase().trim()) return commonName;
+  return `${maori} (${commonName})`;
 }

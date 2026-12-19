@@ -163,8 +163,12 @@ export function resolveViewArtwork(data: StateResponse, view: DisplayView): Reso
   const framePacks: MediaStyle[] = raw.length > 0 ? [...raw] : [...ALL_MEDIA_STYLES];
 
   const frameSet = new Set<MediaStyle>(framePacks);
-  const packs: MediaStyle[] =
-    view === 'shadowbox' && frameSet.has('paperbirb') ? ['paperbirb'] : framePacks;
+  let packs: MediaStyle[] = framePacks;
+  if (view === 'shadowbox' && frameSet.has('paperbirb')) {
+    const pbIdx = framePacks.indexOf('paperbirb');
+    const customAhead = framePacks.slice(0, pbIdx).filter((p) => String(p).startsWith('pack:'));
+    packs = [...customAhead, 'paperbirb'];
+  }
   const mode: MediaMode = frameMode;
 
   let primary: MediaStyle = packs[0] ?? 'paperbirb';
@@ -221,5 +225,79 @@ export function photoUrlForStyle(rawUrl: string, chosen: MediaStyle, fallbackOrd
     return `${u.pathname}${u.search}`;
   } catch {
     return rawUrl;
+  }
+}
+
+export interface ExternalServiceLink {
+  url: string;
+  label: string;
+}
+
+const INTERNAL_SERVICE_HOSTS = new Set([
+  'localhost',
+  '127.0.0.1',
+  '::1',
+  '[::1]',
+  'birdnet-go',
+  'birdnet',
+  'go2rtc'
+]);
+
+/**
+ * Builds a browser-reachable Web UI link for BirdNET-Go, BirdNET-Pi, BirdWeather, or go2rtc,
+ * rewriting container-internal hostnames (birdnet-go, go2rtc, 127.0.0.1) to the host the user's
+ * browser is currently talking to.
+ */
+export function resolveExternalServiceUrl(
+  rawUrl?: string,
+  kind: 'birdnet' | 'go2rtc' = 'birdnet',
+  browserHostname?: string,
+  hostPortOverride?: number
+): ExternalServiceLink | null {
+  const raw = (rawUrl || '').trim();
+  if (!raw) return null;
+
+  const lower = raw.toLowerCase();
+  if (lower.startsWith('birdweather://')) {
+    const station = raw.slice('birdweather://'.length).replace(/^\/+|\/+$/g, '');
+    if (!station || station.toLowerCase() === 'demo') return null;
+    if (/^\d+$/.test(station)) {
+      return { url: `https://app.birdweather.com/stations/${station}`, label: 'Open BirdWeather ↗' };
+    }
+    return { url: 'https://app.birdweather.com', label: 'Open BirdWeather ↗' };
+  }
+
+  let normalized = raw;
+  let label = kind === 'go2rtc' ? 'Open go2rtc ↗' : 'Open BirdNET-Go ↗';
+  if (lower.startsWith('birdnetpi+https://')) {
+    normalized = 'https://' + raw.slice('birdnetpi+https://'.length);
+    label = 'Open BirdNET-Pi ↗';
+  } else if (lower.startsWith('birdnetpi://')) {
+    normalized = 'http://' + raw.slice('birdnetpi://'.length);
+    label = 'Open BirdNET-Pi ↗';
+  } else if (!/^https?:\/\//i.test(raw)) {
+    normalized = 'http://' + raw;
+  }
+
+  try {
+    const u = new URL(normalized);
+    const hostLow = u.hostname.toLowerCase();
+    const effBrowserHost =
+      (browserHostname ?? (typeof window !== 'undefined' ? window.location.hostname : '')).trim();
+    const isInternalHost =
+      INTERNAL_SERVICE_HOSTS.has(hostLow) ||
+      (!hostLow.includes('.') && !hostLow.includes(':') && hostLow !== effBrowserHost.toLowerCase());
+
+    if (isInternalHost && effBrowserHost) {
+      const defaultPort = kind === 'go2rtc' ? '1984' : '8080';
+      const port =
+        hostPortOverride && hostPortOverride > 0 ? String(hostPortOverride) : u.port || defaultPort;
+      u.protocol = 'http:';
+      u.hostname = effBrowserHost;
+      u.port = port;
+    }
+    return { url: u.toString().replace(/\/$/, ''), label };
+  } catch {
+    return null;
   }
 }

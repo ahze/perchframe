@@ -112,7 +112,7 @@ func TestSecurityGuardsProbeIngestAndEvents(t *testing.T) {
 	if strings.ContainsAny(fp.Name, "\r\n") {
 		t.Fatalf("expected normalizeFrame to strip newlines from Name, got %q", fp.Name)
 	}
-	reqSetup := httptest.NewRequest(http.MethodGet, "http://saturn.lan:8082/api/frames/default/setup.sh", nil)
+	reqSetup := httptest.NewRequest(http.MethodGet, "http://yard.lan:8082/api/frames/default/setup.sh", nil)
 	reqSetup.Host = `evil"$(id)`
 	recSetup := httptest.NewRecorder()
 	h.ServeHTTP(recSetup, reqSetup)
@@ -313,7 +313,7 @@ func TestFlashEndpointAndDualTLSListener(t *testing.T) {
 			ForceAttemptHTTP2: true,
 			TLSClientConfig: &tls.Config{
 				InsecureSkipVerify: true,
-				ServerName:         "pluto.lan",
+				ServerName:         "perchframe.lan",
 			},
 		},
 	}
@@ -388,7 +388,7 @@ func TestDualTLSPersistsCertAcrossRestarts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildLocalTLSConfig #1: %v", err)
 	}
-	cert1, err := cfg1.GetCertificate(&tls.ClientHelloInfo{ServerName: "pluto.lan"})
+	cert1, err := cfg1.GetCertificate(&tls.ClientHelloInfo{ServerName: "perchframe.lan"})
 	if err != nil || len(cert1.Certificate) == 0 {
 		t.Fatalf("GetCertificate #1: %v", err)
 	}
@@ -398,7 +398,7 @@ func TestDualTLSPersistsCertAcrossRestarts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildLocalTLSConfig #2: %v", err)
 	}
-	cert2, err := cfg2.GetCertificate(&tls.ClientHelloInfo{ServerName: "pluto.lan"})
+	cert2, err := cfg2.GetCertificate(&tls.ClientHelloInfo{ServerName: "perchframe.lan"})
 	if err != nil || len(cert2.Certificate) == 0 {
 		t.Fatalf("GetCertificate #2: %v", err)
 	}

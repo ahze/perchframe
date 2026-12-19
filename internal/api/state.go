@@ -6,8 +6,10 @@ import (
 	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
+	"net"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -37,6 +39,8 @@ type StateResponse struct {
 	IsYesterdayFallback bool                              `json:"is_yesterday_fallback,omitempty"`
 	EnvManagedBirdNET   bool                              `json:"env_managed_birdnet,omitempty"`
 	EnvManagedGo2RTC    bool                              `json:"env_managed_go2rtc,omitempty"`
+	BirdNETHostPort     int                               `json:"birdnet_host_port,omitempty"`
+	Go2RTCHostPort      int                               `json:"go2rtc_host_port,omitempty"`
 	FrameID             string                            `json:"frame_id"`
 	Frame               FrameProfile                      `json:"frame"`
 	Frames              []FrameProfile                    `json:"frames"`
@@ -91,7 +95,7 @@ func (s *Server) handleProbe(w http.ResponseWriter, r *http.Request) {
 	}
 	count, loc, err := birdnet.Probe(r.Context(), target)
 	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": "could not reach bird source"})
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": classifyProbeError(err)})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -109,6 +113,35 @@ func isAllowedBirdSourceScheme(scheme string) bool {
 	default:
 		return false
 	}
+}
+
+func classifyProbeError(err error) string {
+	if err == nil {
+		return "could not reach bird source"
+	}
+	msg := strings.TrimSpace(err.Error())
+	if strings.HasPrefix(msg, "BirdWeather") || strings.HasPrefix(msg, "invalid BirdWeather") {
+		return msg
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return "DNS lookup failed inside PerchFrame (cannot resolve host). Check container DNS or VLAN firewall rules."
+	}
+	var netErr net.Error
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
+		return "Connection timed out. Verify the address/port is reachable and container DNS or VLAN firewall rules allow outbound access."
+	}
+	low := strings.ToLower(msg)
+	if strings.Contains(low, "connection refused") {
+		return "Connection refused. Make sure BirdNET-Go or BirdNET-Pi is running and listening on that port."
+	}
+	if strings.Contains(low, "no such host") || strings.Contains(low, "server misbehaving") {
+		return "DNS lookup failed inside PerchFrame (cannot resolve host). Check container DNS or VLAN firewall rules."
+	}
+	if strings.Contains(low, "no route to host") || strings.Contains(low, "network is unreachable") {
+		return "Network unreachable from PerchFrame. Check container networking or VLAN firewall rules."
+	}
+	return "could not reach bird source"
 }
 
 // allowDetection checks false_positive / dismissed status, ignored species, min_confidence, and critter mode.
@@ -507,6 +540,8 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		IsYesterdayFallback: isYesterdayFallback,
 		EnvManagedBirdNET:   s.cfg.EnvBirdNET,
 		EnvManagedGo2RTC:    s.cfg.EnvGo2RTC,
+		BirdNETHostPort:     s.cfg.BirdNETHostPort,
+		Go2RTCHostPort:      s.cfg.Go2RTCHostPort,
 		FrameID:             frame.ID,
 		Frame:               frame,
 		Frames:              frames,
@@ -1247,7 +1282,7 @@ func (s *Server) handleDetectionAction(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, code, map[string]any{"error": err.Error(), "auth_required": true})
 			return
 		}
-		s.auth.IssueCookie(w)
+		s.auth.IssueCookieForRequest(w, r)
 	}
 
 	switch action {

@@ -5,6 +5,8 @@ web/node_modules/
 web/dist/*
 !web/dist/.keep
 web/dist-demo/
+web/test-results/
+web/playwright-report/
 web/public/flash/perchframe-kiosk.apk
 web/public/flash/apk-meta.json
 docs/flash/perchframe-kiosk.apk

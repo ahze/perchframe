@@ -140,8 +140,8 @@ func TestIntegration_FrogStreakIgnoredAndFallback(t *testing.T) {
 		CritterMode:    "hide",
 		IgnoredSpecies: []string{"Wood Frog"},
 	})
-	req := httptest.NewRequest(http.MethodPost, "http://pluto.lan:8082/api/settings", bytes.NewReader(settingsBody))
-	req.Header.Set("Origin", "http://pluto.lan:8082")
+	req := httptest.NewRequest(http.MethodPost, "http://perchframe.lan:8082/api/settings", bytes.NewReader(settingsBody))
+	req.Header.Set("Origin", "http://perchframe.lan:8082")
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -150,7 +150,7 @@ func TestIntegration_FrogStreakIgnoredAndFallback(t *testing.T) {
 	}
 
 	// Verify /api/state returns Northern Cardinal and ZERO Wood Frogs
-	sreq := httptest.NewRequest(http.MethodGet, "http://pluto.lan:8082/api/state?frame=default&range=today", nil)
+	sreq := httptest.NewRequest(http.MethodGet, "http://perchframe.lan:8082/api/state?frame=default&range=today", nil)
 	srec := httptest.NewRecorder()
 	h.ServeHTTP(srec, sreq)
 	if srec.Code != http.StatusOK {
@@ -185,13 +185,13 @@ func TestIntegration_FrogStreakIgnoredAndFallback(t *testing.T) {
 		CritterMode:    "hide",
 		IgnoredSpecies: []string{"Wood Frog"},
 	})
-	req2 := httptest.NewRequest(http.MethodPost, "http://pluto.lan:8082/api/settings", bytes.NewReader(settingsBody2))
-	req2.Header.Set("Origin", "http://pluto.lan:8082")
+	req2 := httptest.NewRequest(http.MethodPost, "http://perchframe.lan:8082/api/settings", bytes.NewReader(settingsBody2))
+	req2.Header.Set("Origin", "http://perchframe.lan:8082")
 	req2.Header.Set("Content-Type", "application/json")
 	rec2 := httptest.NewRecorder()
 	h2.ServeHTTP(rec2, req2)
 
-	sreq2 := httptest.NewRequest(http.MethodGet, "http://pluto.lan:8082/api/state?frame=default&range=today", nil)
+	sreq2 := httptest.NewRequest(http.MethodGet, "http://perchframe.lan:8082/api/state?frame=default&range=today", nil)
 	srec2 := httptest.NewRecorder()
 	h2.ServeHTTP(srec2, sreq2)
 	var st2 struct {
@@ -221,8 +221,8 @@ func TestIntegration_EInkRenderAndYardInheritance(t *testing.T) {
 		EInkFormat: "png",
 		Theme:      "paper",
 	})
-	creq := httptest.NewRequest(http.MethodPost, "http://pluto.lan:8082/api/frames?create=1", bytes.NewReader(createBody))
-	creq.Header.Set("Origin", "http://pluto.lan:8082")
+	creq := httptest.NewRequest(http.MethodPost, "http://perchframe.lan:8082/api/frames?create=1", bytes.NewReader(createBody))
+	creq.Header.Set("Origin", "http://perchframe.lan:8082")
 	creq.Header.Set("Content-Type", "application/json")
 	crec := httptest.NewRecorder()
 	h.ServeHTTP(crec, creq)
@@ -231,7 +231,7 @@ func TestIntegration_EInkRenderAndYardInheritance(t *testing.T) {
 	}
 
 	// Render PNG with critters=hide -> must return valid 800x480 PNG with ETag + 304 on repeat
-	rreq := httptest.NewRequest(http.MethodGet, "http://pluto.lan:8082/api/render.png?frame=desk-trmnl&critters=hide", nil)
+	rreq := httptest.NewRequest(http.MethodGet, "http://perchframe.lan:8082/api/render.png?frame=desk-trmnl&critters=hide", nil)
 	rrec := httptest.NewRecorder()
 	h.ServeHTTP(rrec, rreq)
 	if rrec.Code != http.StatusOK {
@@ -246,7 +246,7 @@ func TestIntegration_EInkRenderAndYardInheritance(t *testing.T) {
 	}
 	etag := rrec.Header().Get("ETag")
 	if etag != "" {
-		rreq304 := httptest.NewRequest(http.MethodGet, "http://pluto.lan:8082/api/render.png?frame=desk-trmnl&critters=hide", nil)
+		rreq304 := httptest.NewRequest(http.MethodGet, "http://perchframe.lan:8082/api/render.png?frame=desk-trmnl&critters=hide", nil)
 		rreq304.Header.Set("If-None-Match", etag)
 		rrec304 := httptest.NewRecorder()
 		h.ServeHTTP(rrec304, rreq304)

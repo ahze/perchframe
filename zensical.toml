@@ -22,6 +22,7 @@ nav = [
     { "Custom Art Packs (pack.json)" = "custom-art-packs.md" },
     { "Security & Guest Lock" = "security.md" },
     { "Troubleshooting & FAQ" = "guides/troubleshooting.md" },
+    { "Roadmap" = "roadmap.md" },
   ] },
   { "Displays" = [
     { "Android Photo Frames & Tablets" = "displays/android-frames.md" },

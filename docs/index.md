@@ -142,7 +142,7 @@ hide:
   </div>
 
   <div class="pf-art-panel pf-panel-paper">
-    <p class="pf-art-desc"><strong>PaperBIRB</strong> — Layered cut-paper vector birds (<a href="https://paperbirb.perchframe.org">paperbirb.perchframe.org</a> · <a href="https://github.com/ahze/PaperBIRB">GitHub</a>, MIT) with composable perches, music notes, and live rain/snow weather gear.</p>
+    <p class="pf-art-desc"><strong>PaperBIRB</strong> — 536+ layered cut-paper vector birds across North America, Europe, and New Zealand (<a href="https://paperbirb.perchframe.org">paperbirb.perchframe.org</a> · <a href="https://github.com/ahze/PaperBIRB">GitHub</a>, MIT) with composable perches, music notes, and live rain/snow weather gear.</p>
     <div class="pf-specimen-grid">
       <div class="pf-specimen">
         <div class="pf-specimen-stage"><img src="assets/specimens/paper-northern-cardinal.svg" alt="Northern Cardinal in PaperBIRB" loading="lazy" /></div>
@@ -284,8 +284,23 @@ hide:
 
 <div class="pf-section-hdr">
   <div class="pf-eyebrow">In the Real World</div>
-  <h2>How people run PerchFrame at home</h2>
-  <p>One lightweight server can drive displays across your kitchen, desk, and extended family.</p>
+  <h2>Real $30 retail Frameo hardware on the desk</h2>
+  <p>One lightweight server drives dedicated Android photo frames, wall TVs, and e-ink displays across your home and family.</p>
+</div>
+
+<div class="shot-grid">
+  <figure class="shot-card">
+    <img src="images/frame-gallery.webp" alt="10.1-inch Frameo digital picture frame running PerchFrame Gallery view with a live Just Heard American Robin pill" loading="lazy" />
+    <figcaption><strong>Gallery Portrait</strong> — A 10.1" Frameo picture frame flashed over WebUSB showing a House Finch with a live <em>Just Heard: American Robin</em> arrival pill.</figcaption>
+  </figure>
+  <figure class="shot-card">
+    <img src="images/frame-shadowbox.webp" alt="10.1-inch Frameo digital picture frame running PerchFrame Shadowbox oak tree view with perched PaperBIRB birds" loading="lazy" />
+    <figcaption><strong>Shadowbox Oak Tree</strong> — Today's backyard visitors perched together in PaperBIRB cut-paper art with seasonal props, peeking squirrel, and acorn.</figcaption>
+  </figure>
+  <figure class="shot-card">
+    <img src="images/frame-journal.webp" alt="10.1-inch Frameo digital picture frame running PerchFrame Field Journal view with audio playback and call log" loading="lazy" />
+    <figcaption><strong>Field Journal &amp; Audio</strong> — Split-screen species notes, recorded bird-call playback, and timestamped camera-mic detections.</figcaption>
+  </figure>
 </div>
 
 <div class="pf-showcase-grid">
@@ -306,7 +321,7 @@ hide:
     <div>
       <span class="pf-bento-badge">Remote Family Gift</span>
       <h3>The Sister Gift Frame</h3>
-      <p>Pre-flashed over WebUSB with <strong>Display Lock (Guest Safe)</strong> and her own local <strong>Frame Timezone</strong>, sharing live backyard birds and recorded songs with family across the state with zero upkeep.</p>
+      <p>Pre-flashed over WebUSB with <strong>Display Lock (Guest Safe)</strong> and her own local <strong>Frame Timezone</strong>, sharing live backyard birds and recorded songs with family with zero upkeep.</p>
     </div>
     <div class="pf-showcase-meta">
       <span>Pre-Flashed Gift</span>
@@ -336,9 +351,8 @@ Multi-OS OCI images (**FreeBSD + Linux**, `amd64` & `arm64`) are published via [
 === "Podman / Docker (FreeBSD & Linux)"
 
     ```sh
-    podman run -d --name perchframe --restart unless-stopped -p 8082:8082 \
+    podman run -d --name perchframe --restart always -p 8082:8082 \
       -v perchframe-data:/data \
-      -e PERCHFRAME_BIRDNET_URL=http://192.168.1.10:8080 \
       ghcr.io/daemonless/perchframe:latest
     ```
 
@@ -349,11 +363,9 @@ Multi-OS OCI images (**FreeBSD + Linux**, `amd64` & `arm64`) are published via [
       perchframe:
         image: ghcr.io/daemonless/perchframe:latest
         container_name: perchframe
-        restart: unless-stopped
+        restart: always
         ports:
           - "8082:8082"
-        environment:
-          - PERCHFRAME_BIRDNET_URL=http://192.168.1.10:8080
         volumes:
           - perchframe-data:/data
     volumes:
