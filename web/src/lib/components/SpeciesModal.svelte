@@ -299,13 +299,20 @@
     pendingAction = null;
     const prev = effectiveVerdict(det);
     const next = action === 'verify' ? 'correct' : 'false_positive';
-    // Optimistic update for instant tactile response
-    localVerdicts = { ...localVerdicts, [det.id]: next };
+    const doneMsg = action === 'verify' ? 'Confirmed' : 'Marked false positive';
     busyId = det.id;
-    setStatus(action === 'verify' ? 'Confirmed' : 'Marked false positive');
+    if (!needsPin) {
+      // Optimistic update when already unlocked for instant tactile response
+      localVerdicts = { ...localVerdicts, [det.id]: next };
+      setStatus(doneMsg);
+    }
     try {
       await detectionAction(det.id, action, pinInput.trim() || undefined);
+      localVerdicts = { ...localVerdicts, [det.id]: next };
       forcePinPrompt = false;
+      if (needsPin) {
+        setStatus(doneMsg);
+      }
       onMutated();
     } catch (e) {
       localVerdicts = { ...localVerdicts, [det.id]: prev };

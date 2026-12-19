@@ -4,7 +4,7 @@
   import { handleBirdImgError } from '../lib/api';
   import type { MediaStyle, SpeciesSummary, StateResponse } from '../lib/types';
   import { photoUrlForStyle, resolveViewArtwork, skyPhase, thumbUrl } from '../lib/sky';
-  import { loadPaperCatalog, speciesScale, type PaperCatalog, type PaperPropDef } from '../lib/paperbirb';
+  import { displaySpeciesName, loadPaperCatalog, speciesScale, type PaperCatalog, type PaperPropDef } from '../lib/paperbirb';
   import PaperBird from '../lib/components/PaperBird.svelte';
 
   interface Props {
@@ -50,7 +50,10 @@
 
   let resolvedArt = $derived(resolveViewArtwork(data, 'shadowbox'));
   let activeStyle = $derived(styleOverride ?? resolvedArt.primary);
-  let isPaperTree = $derived(activeStyle === 'paperbirb');
+  let isPaperTree = $derived(
+    activeStyle === 'paperbirb' ||
+      (String(activeStyle).startsWith('pack:') && resolvedArt.packs.includes('paperbirb'))
+  );
   let treeViewW = $state(0);
   let treeViewH = $state(0);
   let sectionEl = $state<HTMLElement | null>(null);
@@ -369,7 +372,9 @@
   }
 
   function paperUrl(sp: SpeciesSummary): string {
-    return photoUrlForStyle(sp.photo_url, 'paperbirb');
+    const primary = styleOverride ?? resolvedArt.packs[0] ?? 'paperbirb';
+    const fallbacks: MediaStyle[] = [...resolvedArt.packs, 'paperbirb', 'photo'];
+    return photoUrlForStyle(sp.photo_url, primary, fallbacks);
   }
 
   function handlePerchTap(sp: SpeciesSummary) {
@@ -425,7 +430,7 @@
     </div>
   </header>
 
-  {#if activeStyle === 'paperbirb'}
+  {#if isPaperTree}
     <!-- PAPERBIRB MODE: Tall Growing Cut-Paper Oak Tree (vertical scroll) -->
     <svg class="sky-svg" viewBox="0 0 1280 800" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
       <rect width="1280" height="800" class="sb-bg" />
@@ -676,7 +681,7 @@
                       flip={slot.flip}
                     />
                   </div>
-                  <span class="pill">{singing ? '♪ ' : ''}{sp.common_name} · {sp.count}×</span>
+                  <span class="pill">{singing ? '♪ ' : ''}{displaySpeciesName(catalog, sp.common_name, data.timezone)} · {sp.count}×</span>
                 </button>
                 {#if activePerchBird === sp.common_name || singing}
                   <button

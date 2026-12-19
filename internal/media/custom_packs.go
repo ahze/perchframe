@@ -36,6 +36,7 @@ type CustomPackInfo struct {
 	Background       string   `json:"background"`
 	RecommendedViews []string `json:"recommended_views,omitempty"`
 	SpeciesCount     int      `json:"species_count"`
+	SampleSpecies    string   `json:"sample_species,omitempty"`
 }
 
 func (s *Store) packsDir() string {
@@ -96,8 +97,15 @@ func (s *Store) ListCustomPacks() []CustomPackInfo {
 			bg = "auto"
 		}
 		count := len(m.Species)
+		sample := firstManifestSpecies(m.Species)
 		if count == 0 {
-			count = countPackImages(dir)
+			var fileSample string
+			count, fileSample = scanPackImages(dir)
+			if sample == "" {
+				sample = fileSample
+			}
+		} else if sample == "" {
+			_, sample = scanPackImages(dir)
 		}
 		out = append(out, CustomPackInfo{
 			ID:               id,
@@ -111,14 +119,33 @@ func (s *Store) ListCustomPacks() []CustomPackInfo {
 			Background:       bg,
 			RecommendedViews: m.RecommendedViews,
 			SpeciesCount:     count,
+			SampleSpecies:    sample,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }
 
-func countPackImages(dir string) int {
+func firstManifestSpecies(species map[string]string) string {
+	if len(species) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(species))
+	for k := range species {
+		if t := strings.TrimSpace(k); t != "" {
+			keys = append(keys, t)
+		}
+	}
+	sort.Strings(keys)
+	if len(keys) == 0 {
+		return ""
+	}
+	return keys[0]
+}
+
+func scanPackImages(dir string) (int, string) {
 	n := 0
+	var first string
 	for _, sub := range []string{dir, filepath.Join(dir, "birds")} {
 		entries, err := os.ReadDir(sub)
 		if err != nil {
@@ -131,10 +158,13 @@ func countPackImages(dir string) int {
 			ext := strings.ToLower(filepath.Ext(e.Name()))
 			if ext == ".webp" || ext == ".png" || ext == ".svg" || ext == ".jpg" || ext == ".jpeg" {
 				n++
+				if first == "" {
+					first = strings.TrimSuffix(e.Name(), filepath.Ext(e.Name()))
+				}
 			}
 		}
 	}
-	return n
+	return n, first
 }
 
 // GetCustomPackImage resolves a bird image from <dataDir>/packs/<packID>/ safely.

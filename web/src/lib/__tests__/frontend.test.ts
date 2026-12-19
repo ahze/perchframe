@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { anchorTransform, speciesScale, type PaperCatalog } from '../paperbirb';
+import { anchorTransform, displaySpeciesName, speciesScale, type PaperCatalog } from '../paperbirb';
 import {
   effectiveNightMode,
   formatClockMinutes,
@@ -13,6 +13,7 @@ import {
   expandReelPlayback,
   formatRepeatBadge,
   photoUrlForStyle,
+  resolveExternalServiceUrl,
   resolveViewArtwork,
   skyPhase,
   slideHasAutoBirdHero,
@@ -32,6 +33,10 @@ describe('paperbirb helpers', () => {
       'black-capped chickadee': 0.42,
       'great blue heron': 1.0
     },
+    species_maori_names: {
+      'new zealand pigeon': 'Kererū',
+      'tui': 'Tūī'
+    },
     props: []
   };
 
@@ -45,6 +50,15 @@ describe('paperbirb helpers', () => {
     expect(speciesScale(catalog, 'Unknown Warbler')).toBe(1);
     expect(speciesScale(catalog, 'Black-capped Chickadee')).toBeCloseTo(0.813, 3);
     expect(speciesScale(catalog, 'Great Blue Heron')).toBe(1.2);
+  });
+
+  it('formats Maori species names only for New Zealand timezones', () => {
+    expect(displaySpeciesName(catalog, 'New Zealand Pigeon', 'Pacific/Auckland')).toBe(
+      'Kererū (New Zealand Pigeon)'
+    );
+    expect(displaySpeciesName(catalog, 'New Zealand Pigeon', 'America/New_York')).toBe(
+      'New Zealand Pigeon'
+    );
   });
 });
 
@@ -174,6 +188,39 @@ describe('sky, reel interleaving, and artwork resolution', () => {
       mode: 'priority',
       primary: 'paperbirb'
     });
+
+    const customPackState = {
+      frame: {
+        id: 'default',
+        media_mode: 'priority',
+        media_style: 'pack:paperbirb-nz' as never,
+        media_priority: ['pack:paperbirb-nz', 'classic', 'paperbirb'] as never
+      }
+    } as unknown as StateResponse;
+    expect(resolveViewArtwork(customPackState, 'shadowbox').packs).toEqual([
+      'pack:paperbirb-nz',
+      'paperbirb'
+    ]);
+  });
+
+  it('rewrites internal BirdNET-Go and go2rtc URLs to browser LAN hostnames', () => {
+    expect(resolveExternalServiceUrl('http://birdnet-go:8080', 'birdnet', 'perchframe.lan')).toEqual({
+      url: 'http://perchframe.lan:8080',
+      label: 'Open BirdNET-Go ↗'
+    });
+    expect(resolveExternalServiceUrl('http://go2rtc:1984', 'go2rtc', 'perchframe.lan', 11984)).toEqual({
+      url: 'http://perchframe.lan:11984',
+      label: 'Open go2rtc ↗'
+    });
+    expect(resolveExternalServiceUrl('birdnetpi://192.168.1.40', 'birdnet', 'perchframe.lan')).toEqual({
+      url: 'http://192.168.1.40',
+      label: 'Open BirdNET-Pi ↗'
+    });
+    expect(resolveExternalServiceUrl('birdweather://18711', 'birdnet', 'perchframe.lan')).toEqual({
+      url: 'https://app.birdweather.com/stations/18711',
+      label: 'Open BirdWeather ↗'
+    });
+    expect(resolveExternalServiceUrl('birdweather://demo', 'birdnet', 'perchframe.lan')).toBeNull();
   });
 
   it('computes sky phases and rewrites photo URLs cleanly', () => {

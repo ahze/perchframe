@@ -331,6 +331,7 @@ export interface CustomPackInfo {
   background: string;
   recommended_views?: string[];
   species_count: number;
+  sample_species?: string;
 }
 
 export interface StateResponse {
@@ -347,6 +348,8 @@ export interface StateResponse {
   is_yesterday_fallback?: boolean;
   env_managed_birdnet?: boolean;
   env_managed_go2rtc?: boolean;
+  birdnet_host_port?: number;
+  go2rtc_host_port?: number;
   frame_id: string;
   frame: FrameProfile;
   frames: FrameProfile[];

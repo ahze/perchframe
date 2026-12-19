@@ -3,9 +3,11 @@ package api
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/tls"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -548,5 +550,33 @@ func TestDualTLSListenerHTTPAndHTTPSOnSamePort(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "tls-certs", "perchframe-box.lan.pem")); err != nil {
 		t.Fatalf("expected persisted SNI cert perchframe-box.lan.pem: %v", err)
+	}
+}
+
+func TestClassifyProbeErrorsAndProbeEndpoint(t *testing.T) {
+	dnsMsg := classifyProbeError(&net.DNSError{Err: "no such host", Name: "app.birdweather.com"})
+	if !strings.Contains(dnsMsg, "DNS lookup failed") {
+		t.Fatalf("expected DNS guidance, got %q", dnsMsg)
+	}
+	toMsg := classifyProbeError(context.DeadlineExceeded)
+	if !strings.Contains(toMsg, "timed out") {
+		t.Fatalf("expected timeout guidance, got %q", toMsg)
+	}
+	refMsg := classifyProbeError(errors.New("dial tcp 127.0.0.1:1: connect: connection refused"))
+	if !strings.Contains(refMsg, "Connection refused") {
+		t.Fatalf("expected connection refused guidance, got %q", refMsg)
+	}
+	bwMsg := classifyProbeError(errors.New(`BirdWeather station "99999" not found`))
+	if bwMsg != `BirdWeather station "99999" not found` {
+		t.Fatalf("expected BirdWeather message preserved, got %q", bwMsg)
+	}
+
+	h, _ := newTestServer(t, "")
+	req := httptest.NewRequest(http.MethodPost, "/api/probe", strings.NewReader(`{"birdnet_url":"birdweather://short"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "invalid BirdWeather station ID") {
+		t.Fatalf("expected actionable BirdWeather validation error from /api/probe, got %d %s", rec.Code, rec.Body.String())
 	}
 }

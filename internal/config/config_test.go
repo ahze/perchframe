@@ -31,6 +31,8 @@ func clearConfigEnv(t *testing.T) {
 		"PERCHFRAME_ADMIN_PIN", "PERCHFRAME_EDIT_PIN", "BIRDFRAME_EDIT_PIN",
 		"PERCHFRAME_FRIGATE_URL", "PERCHFRAME_FRIGATE_CAMERAS",
 		"PERCHFRAME_INGEST_TOKEN", "PERCHFRAME_ALERT_WEBHOOK_URL",
+		"PERCHFRAME_BIRDNET_HOST_PORT", "BIRDNET_HOST_PORT",
+		"PERCHFRAME_GO2RTC_HOST_PORT", "GO2RTC_HOST_PORT",
 	}
 	for _, k := range keys {
 		t.Setenv(k, "")
@@ -58,8 +60,13 @@ func TestLoadDefaultsAndEnvPrecedence(t *testing.T) {
 	t.Setenv("PERCHFRAME_EDIT_PIN", "9999")
 	t.Setenv("PERCHFRAME_WALLPANEL_URL", "http://192.168.1.50:2971/")
 	t.Setenv("PERCHFRAME_FRIGATE_URL", "http://frigate.lan:5000/")
+	t.Setenv("BIRDNET_HOST_PORT", "18080")
+	t.Setenv("GO2RTC_HOST_PORT", "99999")
 
 	cfg := runLoadWithArgs(t, nil)
+	if cfg.BirdNETHostPort != 18080 || cfg.Go2RTCHostPort != 0 {
+		t.Fatalf("unexpected host port overrides: birdnet=%d go2rtc=%d", cfg.BirdNETHostPort, cfg.Go2RTCHostPort)
+	}
 	if cfg.Title != "Legacy Yard" {
 		t.Fatalf("expected legacy title fallback, got %q", cfg.Title)
 	}

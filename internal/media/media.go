@@ -77,6 +77,7 @@ type PaperCatalog struct {
 	SpeciesAnchors    map[string]map[string][2]int `json:"species_anchors"`
 	SpeciesScales     map[string]float64           `json:"species_scales,omitempty"`
 	SpeciesArchetypes map[string]string            `json:"species_archetypes,omitempty"`
+	SpeciesMaoriNames map[string]string            `json:"species_maori_names,omitempty"`
 	Props             []PaperProp                  `json:"props"`
 }
 
@@ -154,6 +155,7 @@ func NewStore(dataDir string) (*Store, error) {
 			SpeciesAnchors:    make(map[string]map[string][2]int),
 			SpeciesScales:     make(map[string]float64),
 			SpeciesArchetypes: make(map[string]string),
+			SpeciesMaoriNames: make(map[string]string),
 		},
 	}
 	_, _ = store.ReadJSON(s.blurbPath, &s.blurbs, 0o644)
@@ -680,6 +682,7 @@ func (s *Store) ensurePaperIndex() {
 		Species          []struct {
 			Slug           string            `json:"slug"`
 			CommonName     string            `json:"common_name"`
+			MaoriName      string            `json:"maori_name"`
 			ScientificName string            `json:"scientific_name"`
 			EBirdCode      string            `json:"ebird_code"`
 			RelativeScale  float64           `json:"relative_scale"`
@@ -730,6 +733,7 @@ func (s *Store) ensurePaperIndex() {
 	speciesAnchors := make(map[string]map[string][2]int, len(idx.Species))
 	speciesScales := make(map[string]float64, len(idx.Species)*2)
 	speciesArchetypes := make(map[string]string, len(idx.Species)*2)
+	speciesMaori := make(map[string]string)
 	for _, sp := range idx.Species {
 		rel := sp.File
 		if rel == "" && sp.Slug != "" {
@@ -739,6 +743,7 @@ func (s *Store) ensurePaperIndex() {
 			continue
 		}
 		fullURL := paperBaseURL + strings.TrimLeft(rel, "/")
+		maori := strings.TrimSpace(sp.MaoriName)
 		if sp.CommonName != "" {
 			key := strings.ToLower(strings.TrimSpace(sp.CommonName))
 			nextIndex[key] = fullURL
@@ -750,6 +755,22 @@ func (s *Store) ensurePaperIndex() {
 			}
 			if sp.Archetype != "" {
 				speciesArchetypes[key] = sp.Archetype
+			}
+			if maori != "" {
+				speciesMaori[key] = maori
+			}
+		}
+		if maori != "" {
+			mkey := strings.ToLower(maori)
+			nextIndex[mkey] = fullURL
+			if len(sp.Anchors) > 0 {
+				speciesAnchors[mkey] = sp.Anchors
+			}
+			if sp.RelativeScale > 0 {
+				speciesScales[mkey] = sp.RelativeScale
+			}
+			if sp.Archetype != "" {
+				speciesArchetypes[mkey] = sp.Archetype
 			}
 		}
 		if sp.ScientificName != "" {
@@ -794,6 +815,9 @@ func (s *Store) ensurePaperIndex() {
 	if len(speciesArchetypes) > 0 {
 		s.paperCatalog.SpeciesArchetypes = speciesArchetypes
 	}
+	if len(speciesMaori) > 0 {
+		s.paperCatalog.SpeciesMaoriNames = speciesMaori
+	}
 	if len(idx.Props) > 0 {
 		s.paperCatalog.Props = idx.Props
 		s.paperPropURLs = nextPropURLs
@@ -815,6 +839,7 @@ func (s *Store) GetPaperCatalog() PaperCatalog {
 		SpeciesAnchors:    make(map[string]map[string][2]int, len(s.paperCatalog.SpeciesAnchors)),
 		SpeciesScales:     make(map[string]float64, len(s.paperCatalog.SpeciesScales)),
 		SpeciesArchetypes: make(map[string]string, len(s.paperCatalog.SpeciesArchetypes)),
+		SpeciesMaoriNames: make(map[string]string, len(s.paperCatalog.SpeciesMaoriNames)),
 		Props:             append([]PaperProp(nil), s.paperCatalog.Props...),
 	}
 	for k, v := range s.paperCatalog.CanonicalAnchors {
@@ -832,6 +857,9 @@ func (s *Store) GetPaperCatalog() PaperCatalog {
 	}
 	for sp, arch := range s.paperCatalog.SpeciesArchetypes {
 		out.SpeciesArchetypes[sp] = arch
+	}
+	for sp, mn := range s.paperCatalog.SpeciesMaoriNames {
+		out.SpeciesMaoriNames[sp] = mn
 	}
 	return out
 }

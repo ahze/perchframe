@@ -18,7 +18,22 @@ Whether you are trying PerchFrame for free in your browser today, putting a dedi
 
 ## 2. Deep Dive: Android Photo Frames & Tablets
 
-Most Wi-Fi digital photo frames running the **Frameo** app are actually fanless, battery-free Android displays with built-in kickstands and wall-mount keyholes — making them safer for 24/7 AC wall power than old swollen-battery tablets. However, **the internal chipset and Android version matter enormously**.
+Most Wi-Fi digital photo frames running the **Frameo** app are actually fanless, wall-powered Android displays with built-in kickstands and wall-mount keyholes — making them a clean fit for 24/7 AC wall power compared to old swollen-battery tablets. However, **the internal chipset and Android version matter enormously**.
+
+<div class="shot-grid">
+  <figure class="shot-card">
+    <img src="images/frame-gallery.webp" alt="10.1-inch Frameo frame running PerchFrame Gallery view" loading="lazy" />
+    <figcaption>10.1" Frameo display running PerchFrame Kiosk in Gallery view with live arrival notifications.</figcaption>
+  </figure>
+  <figure class="shot-card">
+    <img src="images/frame-shadowbox.webp" alt="10.1-inch Frameo frame running PerchFrame Shadowbox oak tree" loading="lazy" />
+    <figcaption>PaperBIRB Shadowbox oak tree view rendered on the frame's IPS panel.</figcaption>
+  </figure>
+  <figure class="shot-card">
+    <img src="images/frame-journal.webp" alt="10.1-inch Frameo frame running PerchFrame Field Journal" loading="lazy" />
+    <figcaption>Touch-friendly Field Journal with recorded call playback and field notes.</figcaption>
+  </figure>
+</div>
 
 ### The 3-Rule Buyer's Checklist
 

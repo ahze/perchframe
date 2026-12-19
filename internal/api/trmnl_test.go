@@ -31,7 +31,7 @@ func TestTRMNLSetupAndDisplay(t *testing.T) {
 	h := srv.Handler()
 
 	// 1. /api/setup auto-provisions an E-Ink frame from MAC ID header
-	req := httptest.NewRequest(http.MethodGet, "http://pluto.lan:8082/api/setup", nil)
+	req := httptest.NewRequest(http.MethodGet, "http://perchframe.lan:8082/api/setup", nil)
 	req.Header.Set("ID", "AA:BB:CC:DD:EE:FF")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -55,7 +55,7 @@ func TestTRMNLSetupAndDisplay(t *testing.T) {
 	}
 
 	// 2. /api/display returns image_url, filename, refresh_rate and marks frame online
-	dreq := httptest.NewRequest(http.MethodGet, "http://pluto.lan:8082/api/display", nil)
+	dreq := httptest.NewRequest(http.MethodGet, "http://perchframe.lan:8082/api/display", nil)
 	dreq.Header.Set("ID", "AA:BB:CC:DD:EE:FF")
 	dreq.Header.Set("Access-Token", setupResp.APIKey)
 	drec := httptest.NewRecorder()
@@ -111,9 +111,9 @@ func TestEInkPresetSetupScriptAndNoCacheRender(t *testing.T) {
 
 	// Save an Inky 7.3" frame with 30m setup.sh schedule, then verify preset + setup.sh cron
 	body := `{"id":"hallway-inky","name":"Hallway Inky","device_type":"eink","eink_preset":"inky73","eink_width":800,"eink_height":480,"eink_dither":"7color","eink_format":"png","eink_refresh_sec":1800,"theme":"paper"}`
-	creq := httptest.NewRequest(http.MethodPost, "http://saturn.lan:8082/api/frames", strings.NewReader(body))
+	creq := httptest.NewRequest(http.MethodPost, "http://yard.lan:8082/api/frames", strings.NewReader(body))
 	creq.Header.Set("Content-Type", "application/json")
-	creq.Header.Set("Origin", "http://saturn.lan:8082")
+	creq.Header.Set("Origin", "http://yard.lan:8082")
 	crec := httptest.NewRecorder()
 	h.ServeHTTP(crec, creq)
 	if crec.Code != http.StatusOK {
@@ -127,7 +127,7 @@ func TestEInkPresetSetupScriptAndNoCacheRender(t *testing.T) {
 		t.Fatalf("unexpected saved preset/refresh: %+v", saved)
 	}
 
-	sreq := httptest.NewRequest(http.MethodGet, "http://saturn.lan:8082/api/frames/hallway-inky/setup.sh", nil)
+	sreq := httptest.NewRequest(http.MethodGet, "http://yard.lan:8082/api/frames/hallway-inky/setup.sh", nil)
 	srec := httptest.NewRecorder()
 	h.ServeHTTP(srec, sreq)
 	if srec.Code != http.StatusOK {
@@ -139,9 +139,9 @@ func TestEInkPresetSetupScriptAndNoCacheRender(t *testing.T) {
 
 	// Verify explicit Every Pull (-1) is preserved and /api/render.png returns Cache-Control: no-cache
 	ubody := `{"id":"hallway-inky","name":"Hallway Inky","device_type":"eink","eink_preset":"inky73","eink_width":800,"eink_height":480,"eink_dither":"7color","eink_format":"png","eink_refresh_sec":-1,"theme":"paper"}`
-	ureq := httptest.NewRequest(http.MethodPost, "http://saturn.lan:8082/api/frames", strings.NewReader(ubody))
+	ureq := httptest.NewRequest(http.MethodPost, "http://yard.lan:8082/api/frames", strings.NewReader(ubody))
 	ureq.Header.Set("Content-Type", "application/json")
-	ureq.Header.Set("Origin", "http://saturn.lan:8082")
+	ureq.Header.Set("Origin", "http://yard.lan:8082")
 	urec := httptest.NewRecorder()
 	h.ServeHTTP(urec, ureq)
 	if urec.Code != http.StatusOK {
@@ -154,7 +154,7 @@ func TestEInkPresetSetupScriptAndNoCacheRender(t *testing.T) {
 		t.Fatalf("expected EInkRefreshSec=-1 (Every Pull), got %d", saved.EInkRefreshSec)
 	}
 
-	rreq := httptest.NewRequest(http.MethodGet, "http://saturn.lan:8082/api/render.png?frame=hallway-inky", nil)
+	rreq := httptest.NewRequest(http.MethodGet, "http://yard.lan:8082/api/render.png?frame=hallway-inky", nil)
 	rrec := httptest.NewRecorder()
 	h.ServeHTTP(rrec, rreq)
 	if rrec.Code != http.StatusOK {

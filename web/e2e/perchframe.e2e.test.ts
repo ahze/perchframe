@@ -250,7 +250,9 @@ describe('PerchFrame live Chromium E2E', () => {
     expect(await page.$('#pinField')).toBeNull();
     await page.click('button[title="Confirm detection"]');
     await page.waitForFunction(
-      () => (document.querySelector('.feedback')?.textContent || '').includes('Confirmed'),
+      () =>
+        (document.querySelector('.feedback')?.textContent || '').includes('Confirmed') &&
+        !document.querySelector<HTMLButtonElement>('button[title="Confirm detection"]')?.disabled,
       { timeout: 5_000 }
     );
     await page.click('button[aria-label="Close"]');
@@ -293,7 +295,9 @@ describe('PerchFrame live Chromium E2E', () => {
     await page.type('#pinField', '2468');
     await page.keyboard.press('Enter');
     await page.waitForFunction(
-      () => (document.querySelector('.feedback')?.textContent || '').includes('Confirmed'),
+      () =>
+        (document.querySelector('.feedback')?.textContent || '').includes('Confirmed') &&
+        !document.querySelector<HTMLButtonElement>('button[title="Confirm detection"]')?.disabled,
       { timeout: 5_000 }
     );
     await page.click('button[aria-label="Close"]');

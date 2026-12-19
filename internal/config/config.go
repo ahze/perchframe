@@ -3,6 +3,7 @@ package config
 import (
 	"flag"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -13,6 +14,8 @@ type Config struct {
 	Go2RTCURL       string
 	EnvBirdNET      bool
 	EnvGo2RTC       bool
+	BirdNETHostPort int
+	Go2RTCHostPort  int
 	DataDir         string
 	Title           string
 	WallPanelURL    string
@@ -40,6 +43,8 @@ func Load() Config {
 		Go2RTCURL:       strings.TrimRight(envOrAny("", "PERCHFRAME_GO2RTC_URL", "BIRDFRAME_GO2RTC_URL"), "/"),
 		EnvBirdNET:      envBN != "",
 		EnvGo2RTC:       envG2 != "",
+		BirdNETHostPort: envInt("PERCHFRAME_BIRDNET_HOST_PORT", "BIRDNET_HOST_PORT"),
+		Go2RTCHostPort:  envInt("PERCHFRAME_GO2RTC_HOST_PORT", "GO2RTC_HOST_PORT"),
 		DataDir:         envOrAny(defaultDataDir, "PERCHFRAME_DATA_DIR", "BIRDFRAME_DATA_DIR"),
 		Title:           envOrAny("Backyard Birds", "PERCHFRAME_TITLE", "BIRDFRAME_TITLE"),
 		WallPanelURL:    strings.TrimRight(envOrAny("", "PERCHFRAME_WALLPANEL_URL", "BIRDFRAME_WALLPANEL_URL"), "/"),
@@ -85,4 +90,13 @@ func envOrAny(fallback string, keys ...string) string {
 		return v
 	}
 	return fallback
+}
+
+func envInt(keys ...string) int {
+	if raw := envFirst(keys...); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 65535 {
+			return n
+		}
+	}
+	return 0
 }
