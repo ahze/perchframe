@@ -68,16 +68,25 @@ type PaperProp struct {
 	Contexts             []string `json:"contexts,omitempty"`
 	Triggers             []string `json:"triggers"`
 	CompatibleArchetypes []string `json:"compatible_archetypes,omitempty"`
+	Zones                []string `json:"zones,omitempty"`
+	Biomes               []string `json:"biomes,omitempty"`
+	Regions              []string `json:"regions,omitempty"`
+	SurfaceY             float64  `json:"surface_y,omitempty"`
 	File                 string   `json:"file"`
 }
 
-// PaperCatalog holds PaperBIRB's canonical anchors, per-species anchor coordinates, relative scales, archetypes, and prop definitions.
+// PaperCatalog holds PaperBIRB's canonical anchors, per-species metadata, and prop definitions.
 type PaperCatalog struct {
+	SchemaVersion     int                          `json:"schema_version,omitempty"`
 	CanonicalAnchors  map[string][2]int            `json:"canonical_anchors"`
 	SpeciesAnchors    map[string]map[string][2]int `json:"species_anchors"`
 	SpeciesScales     map[string]float64           `json:"species_scales,omitempty"`
 	SpeciesArchetypes map[string]string            `json:"species_archetypes,omitempty"`
 	SpeciesMaoriNames map[string]string            `json:"species_maori_names,omitempty"`
+	SpeciesZones      map[string][]string          `json:"species_zones,omitempty"`
+	SpeciesBiomes     map[string][]string          `json:"species_biomes,omitempty"`
+	SpeciesActivity   map[string]string            `json:"species_activity,omitempty"`
+	SpeciesRegions    map[string][]string          `json:"species_regions,omitempty"`
 	Props             []PaperProp                  `json:"props"`
 }
 
@@ -156,6 +165,10 @@ func NewStore(dataDir string) (*Store, error) {
 			SpeciesScales:     make(map[string]float64),
 			SpeciesArchetypes: make(map[string]string),
 			SpeciesMaoriNames: make(map[string]string),
+			SpeciesZones:      make(map[string][]string),
+			SpeciesBiomes:     make(map[string][]string),
+			SpeciesActivity:   make(map[string]string),
+			SpeciesRegions:    make(map[string][]string),
 		},
 	}
 	_, _ = store.ReadJSON(s.blurbPath, &s.blurbs, 0o644)
@@ -658,6 +671,124 @@ func (s *Store) fetchInkyPlate(ctx context.Context, commonName, sciName string) 
 	return nil, "", fmt.Errorf("inky plate not found")
 }
 
+type rawPaperCatalog struct {
+	SchemaVersion    int               `json:"schema_version,omitempty"`
+	CanonicalAnchors map[string][2]int `json:"canonical_anchors"`
+	Species          []struct {
+		Slug           string            `json:"slug"`
+		CommonName     string            `json:"common_name"`
+		MaoriName      string            `json:"maori_name"`
+		ScientificName string            `json:"scientific_name"`
+		EBirdCode      string            `json:"ebird_code"`
+		RelativeScale  float64           `json:"relative_scale"`
+		Anchors        map[string][2]int `json:"anchors"`
+		Archetype      string            `json:"archetype"`
+		Zones          []string          `json:"zones"`
+		Biomes         []string          `json:"biomes"`
+		Activity       string            `json:"activity"`
+		Regions        []string          `json:"regions"`
+		File           string            `json:"file"`
+	} `json:"species"`
+	Props []PaperProp `json:"props"`
+}
+
+func projectPaperCatalog(idx rawPaperCatalog, paperBaseURL string) (PaperCatalog, map[string]string, map[string]string) {
+	nextIndex := make(map[string]string, len(idx.Species)*3)
+	speciesAnchors := make(map[string]map[string][2]int, len(idx.Species))
+	speciesScales := make(map[string]float64, len(idx.Species)*2)
+	speciesArchetypes := make(map[string]string, len(idx.Species)*2)
+	speciesMaori := make(map[string]string)
+	speciesZones := make(map[string][]string, len(idx.Species)*2)
+	speciesBiomes := make(map[string][]string, len(idx.Species)*2)
+	speciesActivity := make(map[string]string, len(idx.Species)*2)
+	speciesRegions := make(map[string][]string, len(idx.Species)*2)
+
+	for _, sp := range idx.Species {
+		rel := sp.File
+		if rel == "" && sp.Slug != "" {
+			rel = fmt.Sprintf("birds/%s.svg", sp.Slug)
+		}
+		if rel == "" {
+			continue
+		}
+		fullURL := paperBaseURL + strings.TrimLeft(rel, "/")
+		maori := strings.TrimSpace(sp.MaoriName)
+		activity := strings.TrimSpace(sp.Activity)
+		recordKey := func(k string) {
+			nextIndex[k] = fullURL
+			if len(sp.Anchors) > 0 {
+				speciesAnchors[k] = sp.Anchors
+			}
+			if sp.RelativeScale > 0 {
+				speciesScales[k] = sp.RelativeScale
+			}
+			if sp.Archetype != "" {
+				speciesArchetypes[k] = sp.Archetype
+			}
+			if len(sp.Zones) > 0 {
+				speciesZones[k] = append([]string(nil), sp.Zones...)
+			}
+			if len(sp.Biomes) > 0 {
+				speciesBiomes[k] = append([]string(nil), sp.Biomes...)
+			}
+			if activity != "" {
+				speciesActivity[k] = activity
+			}
+			if len(sp.Regions) > 0 {
+				speciesRegions[k] = append([]string(nil), sp.Regions...)
+			}
+		}
+		if sp.CommonName != "" {
+			key := strings.ToLower(strings.TrimSpace(sp.CommonName))
+			recordKey(key)
+			if maori != "" {
+				speciesMaori[key] = maori
+			}
+		}
+		if maori != "" {
+			recordKey(strings.ToLower(maori))
+		}
+		if sp.ScientificName != "" {
+			recordKey(strings.ToLower(strings.TrimSpace(sp.ScientificName)))
+		}
+		if sp.EBirdCode != "" {
+			nextIndex[strings.ToLower(strings.TrimSpace(sp.EBirdCode))] = fullURL
+		}
+	}
+
+	nextPropURLs := make(map[string]string, len(idx.Props))
+	props := make([]PaperProp, len(idx.Props))
+	for i, p := range idx.Props {
+		if p.Triggers == nil {
+			p.Triggers = []string{}
+		}
+		props[i] = p
+		if p.Slug == "" {
+			continue
+		}
+		rel := p.File
+		if rel == "" {
+			rel = fmt.Sprintf("props/%s.svg", p.Slug)
+		}
+		nextPropURLs[Slug(p.Slug)] = paperBaseURL + strings.TrimLeft(rel, "/")
+	}
+
+	cat := PaperCatalog{
+		SchemaVersion:     idx.SchemaVersion,
+		CanonicalAnchors:  idx.CanonicalAnchors,
+		SpeciesAnchors:    speciesAnchors,
+		SpeciesScales:     speciesScales,
+		SpeciesArchetypes: speciesArchetypes,
+		SpeciesMaoriNames: speciesMaori,
+		SpeciesZones:      speciesZones,
+		SpeciesBiomes:     speciesBiomes,
+		SpeciesActivity:   speciesActivity,
+		SpeciesRegions:    speciesRegions,
+		Props:             props,
+	}
+	return cat, nextIndex, nextPropURLs
+}
+
 func (s *Store) ensurePaperIndex() {
 	s.paperFetchMu.Lock()
 	defer s.paperFetchMu.Unlock()
@@ -677,21 +808,7 @@ func (s *Store) ensurePaperIndex() {
 	bgCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 
-	var idx struct {
-		CanonicalAnchors map[string][2]int `json:"canonical_anchors"`
-		Species          []struct {
-			Slug           string            `json:"slug"`
-			CommonName     string            `json:"common_name"`
-			MaoriName      string            `json:"maori_name"`
-			ScientificName string            `json:"scientific_name"`
-			EBirdCode      string            `json:"ebird_code"`
-			RelativeScale  float64           `json:"relative_scale"`
-			Anchors        map[string][2]int `json:"anchors"`
-			Archetype      string            `json:"archetype"`
-			File           string            `json:"file"`
-		} `json:"species"`
-		Props []PaperProp `json:"props"`
-	}
+	var idx rawPaperCatalog
 	diskPath := filepath.Join(s.paperDir, "catalog.json")
 	prevRaw, prevErr := os.ReadFile(diskPath)
 	// On cold boot, hydrate immediately from disk catalog.json if present before attempting WAN refresh.
@@ -729,97 +846,41 @@ func (s *Store) ensurePaperIndex() {
 		return
 	}
 
-	nextIndex := make(map[string]string, len(idx.Species)*3)
-	speciesAnchors := make(map[string]map[string][2]int, len(idx.Species))
-	speciesScales := make(map[string]float64, len(idx.Species)*2)
-	speciesArchetypes := make(map[string]string, len(idx.Species)*2)
-	speciesMaori := make(map[string]string)
-	for _, sp := range idx.Species {
-		rel := sp.File
-		if rel == "" && sp.Slug != "" {
-			rel = fmt.Sprintf("birds/%s.svg", sp.Slug)
-		}
-		if rel == "" {
-			continue
-		}
-		fullURL := paperBaseURL + strings.TrimLeft(rel, "/")
-		maori := strings.TrimSpace(sp.MaoriName)
-		if sp.CommonName != "" {
-			key := strings.ToLower(strings.TrimSpace(sp.CommonName))
-			nextIndex[key] = fullURL
-			if len(sp.Anchors) > 0 {
-				speciesAnchors[key] = sp.Anchors
-			}
-			if sp.RelativeScale > 0 {
-				speciesScales[key] = sp.RelativeScale
-			}
-			if sp.Archetype != "" {
-				speciesArchetypes[key] = sp.Archetype
-			}
-			if maori != "" {
-				speciesMaori[key] = maori
-			}
-		}
-		if maori != "" {
-			mkey := strings.ToLower(maori)
-			nextIndex[mkey] = fullURL
-			if len(sp.Anchors) > 0 {
-				speciesAnchors[mkey] = sp.Anchors
-			}
-			if sp.RelativeScale > 0 {
-				speciesScales[mkey] = sp.RelativeScale
-			}
-			if sp.Archetype != "" {
-				speciesArchetypes[mkey] = sp.Archetype
-			}
-		}
-		if sp.ScientificName != "" {
-			key := strings.ToLower(strings.TrimSpace(sp.ScientificName))
-			nextIndex[key] = fullURL
-			if len(sp.Anchors) > 0 {
-				speciesAnchors[key] = sp.Anchors
-			}
-			if sp.RelativeScale > 0 {
-				speciesScales[key] = sp.RelativeScale
-			}
-			if sp.Archetype != "" {
-				speciesArchetypes[key] = sp.Archetype
-			}
-		}
-		if sp.EBirdCode != "" {
-			nextIndex[strings.ToLower(strings.TrimSpace(sp.EBirdCode))] = fullURL
-		}
-	}
-	nextPropURLs := make(map[string]string, len(idx.Props))
-	for _, p := range idx.Props {
-		if p.Slug == "" {
-			continue
-		}
-		rel := p.File
-		if rel == "" {
-			rel = fmt.Sprintf("props/%s.svg", p.Slug)
-		}
-		nextPropURLs[Slug(p.Slug)] = paperBaseURL + strings.TrimLeft(rel, "/")
-	}
+	projected, nextIndex, nextPropURLs := projectPaperCatalog(idx, paperBaseURL)
 
 	s.paperMu.Lock()
-	if len(idx.CanonicalAnchors) > 0 {
-		s.paperCatalog.CanonicalAnchors = idx.CanonicalAnchors
+	if projected.SchemaVersion > 0 {
+		s.paperCatalog.SchemaVersion = projected.SchemaVersion
 	}
-	if len(speciesAnchors) > 0 {
-		s.paperCatalog.SpeciesAnchors = speciesAnchors
+	if len(projected.CanonicalAnchors) > 0 {
+		s.paperCatalog.CanonicalAnchors = projected.CanonicalAnchors
 	}
-	if len(speciesScales) > 0 {
-		s.paperCatalog.SpeciesScales = speciesScales
+	if len(projected.SpeciesAnchors) > 0 {
+		s.paperCatalog.SpeciesAnchors = projected.SpeciesAnchors
 	}
-	if len(speciesArchetypes) > 0 {
-		s.paperCatalog.SpeciesArchetypes = speciesArchetypes
+	if len(projected.SpeciesScales) > 0 {
+		s.paperCatalog.SpeciesScales = projected.SpeciesScales
 	}
-	if len(speciesMaori) > 0 {
-		s.paperCatalog.SpeciesMaoriNames = speciesMaori
+	if len(projected.SpeciesArchetypes) > 0 {
+		s.paperCatalog.SpeciesArchetypes = projected.SpeciesArchetypes
 	}
-	if len(idx.Props) > 0 {
-		s.paperCatalog.Props = idx.Props
+	if len(projected.SpeciesMaoriNames) > 0 {
+		s.paperCatalog.SpeciesMaoriNames = projected.SpeciesMaoriNames
+	}
+	if len(projected.SpeciesZones) > 0 {
+		s.paperCatalog.SpeciesZones = projected.SpeciesZones
+	}
+	if len(projected.SpeciesBiomes) > 0 {
+		s.paperCatalog.SpeciesBiomes = projected.SpeciesBiomes
+	}
+	if len(projected.SpeciesActivity) > 0 {
+		s.paperCatalog.SpeciesActivity = projected.SpeciesActivity
+	}
+	if len(projected.SpeciesRegions) > 0 {
+		s.paperCatalog.SpeciesRegions = projected.SpeciesRegions
+	}
+	if len(projected.Props) > 0 {
+		s.paperCatalog.Props = projected.Props
 		s.paperPropURLs = nextPropURLs
 	}
 	if len(nextIndex) > 0 {
@@ -829,18 +890,47 @@ func (s *Store) ensurePaperIndex() {
 	s.paperMu.Unlock()
 }
 
-// GetPaperCatalog returns PaperBIRB's canonical anchors, per-species anchors, and available props.
+// GetPaperCatalog returns PaperBIRB's canonical anchors, per-species metadata, and available props.
 func (s *Store) GetPaperCatalog() PaperCatalog {
 	s.ensurePaperIndex()
 	s.paperMu.Lock()
 	defer s.paperMu.Unlock()
 	out := PaperCatalog{
+		SchemaVersion:     s.paperCatalog.SchemaVersion,
 		CanonicalAnchors:  make(map[string][2]int, len(s.paperCatalog.CanonicalAnchors)),
 		SpeciesAnchors:    make(map[string]map[string][2]int, len(s.paperCatalog.SpeciesAnchors)),
 		SpeciesScales:     make(map[string]float64, len(s.paperCatalog.SpeciesScales)),
 		SpeciesArchetypes: make(map[string]string, len(s.paperCatalog.SpeciesArchetypes)),
 		SpeciesMaoriNames: make(map[string]string, len(s.paperCatalog.SpeciesMaoriNames)),
-		Props:             append([]PaperProp(nil), s.paperCatalog.Props...),
+		SpeciesZones:      make(map[string][]string, len(s.paperCatalog.SpeciesZones)),
+		SpeciesBiomes:     make(map[string][]string, len(s.paperCatalog.SpeciesBiomes)),
+		SpeciesActivity:   make(map[string]string, len(s.paperCatalog.SpeciesActivity)),
+		SpeciesRegions:    make(map[string][]string, len(s.paperCatalog.SpeciesRegions)),
+		Props:             make([]PaperProp, len(s.paperCatalog.Props)),
+	}
+	for i, p := range s.paperCatalog.Props {
+		cp := p
+		if p.Contexts != nil {
+			cp.Contexts = append([]string(nil), p.Contexts...)
+		}
+		if p.Triggers != nil {
+			cp.Triggers = append([]string(nil), p.Triggers...)
+		} else {
+			cp.Triggers = []string{}
+		}
+		if p.CompatibleArchetypes != nil {
+			cp.CompatibleArchetypes = append([]string(nil), p.CompatibleArchetypes...)
+		}
+		if p.Zones != nil {
+			cp.Zones = append([]string(nil), p.Zones...)
+		}
+		if p.Biomes != nil {
+			cp.Biomes = append([]string(nil), p.Biomes...)
+		}
+		if p.Regions != nil {
+			cp.Regions = append([]string(nil), p.Regions...)
+		}
+		out.Props[i] = cp
 	}
 	for k, v := range s.paperCatalog.CanonicalAnchors {
 		out.CanonicalAnchors[k] = v
@@ -860,6 +950,18 @@ func (s *Store) GetPaperCatalog() PaperCatalog {
 	}
 	for sp, mn := range s.paperCatalog.SpeciesMaoriNames {
 		out.SpeciesMaoriNames[sp] = mn
+	}
+	for sp, zones := range s.paperCatalog.SpeciesZones {
+		out.SpeciesZones[sp] = append([]string(nil), zones...)
+	}
+	for sp, biomes := range s.paperCatalog.SpeciesBiomes {
+		out.SpeciesBiomes[sp] = append([]string(nil), biomes...)
+	}
+	for sp, act := range s.paperCatalog.SpeciesActivity {
+		out.SpeciesActivity[sp] = act
+	}
+	for sp, regions := range s.paperCatalog.SpeciesRegions {
+		out.SpeciesRegions[sp] = append([]string(nil), regions...)
 	}
 	return out
 }

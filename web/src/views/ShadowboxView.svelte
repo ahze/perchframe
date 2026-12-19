@@ -4,7 +4,14 @@
   import { handleBirdImgError } from '../lib/api';
   import type { MediaStyle, SpeciesSummary, StateResponse } from '../lib/types';
   import { photoUrlForStyle, resolveViewArtwork, skyPhase, thumbUrl } from '../lib/sky';
-  import { displaySpeciesName, loadPaperCatalog, speciesScale, type PaperCatalog, type PaperPropDef } from '../lib/paperbirb';
+  import {
+    computeShadowboxLayout,
+    displaySpeciesName,
+    loadPaperCatalog,
+    speciesScale,
+    type PaperCatalog,
+    type PaperPropDef
+  } from '../lib/paperbirb';
   import PaperBird from '../lib/components/PaperBird.svelte';
 
   interface Props {
@@ -39,14 +46,6 @@
 
   const STAGE_W = 1280;
   const TIER_STEP = 235;
-  const FEET_RATIO = 0.8125;
-
-  interface PerchSlot {
-    cx: number;
-    branchY: number;
-    sizePx: number;
-    flip: boolean;
-  }
 
   let resolvedArt = $derived(resolveViewArtwork(data, 'shadowbox'));
   let activeStyle = $derived(styleOverride ?? resolvedArt.primary);
@@ -67,8 +66,18 @@
   let acornPickedAt = 0;
   let acornRespawnTimer: ReturnType<typeof setTimeout> | null = null;
   let activePerchBird = $state('');
-  let tierCount = $derived(Math.max(2, Math.ceil(data.species.length / 4)));
-  let baseTreeH = $derived(Math.max(800, 320 + tierCount * TIER_STEP + 140));
+  let pageSize = 8;
+  let page = $state(0);
+  let catalog = $state<PaperCatalog | null>(null);
+  let totalPages = $derived(isPaperTree ? 1 : Math.max(1, Math.ceil(data.species.length / pageSize)));
+  let safePage = $derived(page % totalPages);
+  let birds = $derived(
+    isPaperTree ? data.species : data.species.slice(safePage * pageSize, (safePage + 1) * pageSize)
+  );
+  let speciesNames = $derived(birds.map((sp) => sp.common_name));
+  let layoutSizing = $derived(computeShadowboxLayout(catalog, speciesNames, 800));
+  let tierCount = $derived(layoutSizing.tierCount);
+  let baseTreeH = $derived(layoutSizing.baseTreeH);
   let stageWidthPx = $derived.by(() => {
     const maxW = treeViewW > 0 ? Math.min(treeViewW, STAGE_W) : STAGE_W;
     if (tierCount <= 2 && treeViewH > 0) {
@@ -82,36 +91,7 @@
   );
   let treeH = $derived(Math.max(baseTreeH, minViewportTreeH));
   let lowerTiers = $derived(Array.from({ length: Math.max(1, tierCount - 1) }, (_, idx) => idx + 1));
-
-  let treeSlots = $derived.by((): PerchSlot[] => {
-    const out: PerchSlot[] = [
-      // Tier 0: Upper canopy boughs (4 perches)
-      { cx: 215, branchY: 322, sizePx: 210, flip: false },
-      { cx: 475, branchY: 306, sizePx: 210, flip: false },
-      { cx: 810, branchY: 298, sizePx: 210, flip: true },
-      { cx: 1075, branchY: 318, sizePx: 210, flip: true }
-    ];
-    for (let t = 1; t < tierCount; t++) {
-      const baseY = 540 + (t - 1) * TIER_STEP;
-      const sway = t % 2 === 1 ? 0 : 10;
-      out.push(
-        { cx: 175, branchY: baseY + 20 - sway, sizePx: 204, flip: false },
-        { cx: 445, branchY: baseY - 2 + sway, sizePx: 204, flip: false },
-        { cx: 835, branchY: baseY - 2 - sway, sizePx: 204, flip: true },
-        { cx: 1105, branchY: baseY + 20 + sway, sizePx: 204, flip: true }
-      );
-    }
-    return out;
-  });
-
-  let pageSize = 8;
-  let page = $state(0);
-  let catalog = $state<PaperCatalog | null>(null);
-  let totalPages = $derived(isPaperTree ? 1 : Math.max(1, Math.ceil(data.species.length / pageSize)));
-  let safePage = $derived(page % totalPages);
-  let birds = $derived(
-    isPaperTree ? data.species : data.species.slice(safePage * pageSize, (safePage + 1) * pageSize)
-  );
+  let shadowboxLayout = $derived(computeShadowboxLayout(catalog, speciesNames, treeH));
   let sky = $derived(skyPhase(data.local_hour, data.weather));
 
   let shadowboxScenery = $derived.by(() => {
@@ -125,13 +105,13 @@
       month === 11 || month <= 1 ? 'winter' : month <= 4 ? 'spring' : month <= 7 ? 'summer' : 'autumn';
     const isNight = sky === 'twilight';
 
-    const skyPool = props.filter((p) => p.triggers.includes('sky'));
+    const skyPool = props.filter((p) => p.triggers?.includes('sky'));
     const skyProp =
-      skyPool.find((p) => p.triggers.includes(isNight ? 'night' : 'day')) ?? skyPool[0] ?? null;
+      skyPool.find((p) => p.triggers?.includes(isNight ? 'night' : 'day')) ?? skyPool[0] ?? null;
 
-    const groundPool = props.filter((p) => p.triggers.includes('ground'));
-    const seasonal = groundPool.filter((p) => p.triggers.includes(season));
-    const evergreen = groundPool.filter((p) => !p.triggers.includes(season));
+    const groundPool = props.filter((p) => p.triggers?.includes('ground'));
+    const seasonal = groundPool.filter((p) => p.triggers?.includes(season));
+    const evergreen = groundPool.filter((p) => !p.triggers?.includes(season));
     const ordered = [...seasonal, ...evergreen];
     const dayOffset = new Date().getDate() % Math.max(1, ordered.length);
     const rotated = [...ordered.slice(dayOffset), ...ordered.slice(0, dayOffset)];
@@ -624,6 +604,20 @@
           </div>
         {/if}
 
+        {#if shadowboxLayout.sceneProp}
+          <div
+            class="sb-zone-scene"
+            style:height={`${((shadowboxLayout.sceneBandHeightPx / treeH) * 100).toFixed(2)}%`}
+            aria-hidden="true"
+          >
+            <img
+              src={`/api/paperbirb/prop/${encodeURIComponent(shadowboxLayout.sceneProp.slug)}.svg`}
+              alt=""
+              loading="lazy"
+            />
+          </div>
+        {/if}
+
         {#if acornState === 'ground'}
           <button
             type="button"
@@ -644,19 +638,16 @@
         {/if}
 
         <div class="perches">
-          {#each birds as sp, i (sp.common_name)}
-            {@const slot = treeSlots[i]}
+          {#each birds as sp (sp.common_name)}
+            {@const slot = shadowboxLayout.placements.get(sp.common_name)}
             {#if slot}
-              {@const leftPct = ((slot.cx - slot.sizePx / 2) / STAGE_W) * 100}
-              {@const topPct = ((slot.branchY - slot.sizePx * FEET_RATIO) / treeH) * 100}
-              {@const widthPct = (slot.sizePx / STAGE_W) * 100}
               {@const singing = Boolean(sp.audio_url && playingUrl === sp.audio_url && isPlaying)}
               <div
-                class="perched-wrap"
+                class={`perched-wrap zone-${slot.zone}`}
                 class:singing={singing}
-                style:left={`${leftPct.toFixed(2)}%`}
-                style:top={`${topPct.toFixed(2)}%`}
-                style:width={`${widthPct.toFixed(2)}%`}
+                style:left={`${slot.leftPct.toFixed(2)}%`}
+                style:top={`${slot.topPct.toFixed(2)}%`}
+                style:width={`${slot.widthPct.toFixed(2)}%`}
               >
                 <button
                   type="button"
@@ -666,6 +657,7 @@
                 >
                   <div
                     class="perched-bird"
+                    style:transform-origin={slot.transformOrigin}
                     style:transform={`scale(${speciesScale(catalog, sp.common_name)})`}
                   >
                     <PaperBird
@@ -837,6 +829,23 @@
     inset: 0;
     pointer-events: none;
     z-index: 1;
+  }
+
+  .sb-zone-scene {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    pointer-events: none;
+    z-index: 2;
+  }
+
+  .sb-zone-scene img {
+    width: 100%;
+    height: 100%;
+    object-fit: fill;
+    display: block;
   }
 
   .sb-scene-sky {

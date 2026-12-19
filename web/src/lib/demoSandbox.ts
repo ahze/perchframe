@@ -12,7 +12,7 @@ import type {
   UISettings,
   WidgetManifest
 } from './types';
-import type { PaperCatalog } from './paperbirb';
+import { projectRawPaperCatalog, type PaperCatalog, type RawPaperCatalog } from './paperbirb';
 
 const STORAGE_KEY = 'perchframe_demo_sandbox_v3';
 const PAPERBIRB_RAW_BASE = 'https://raw.githubusercontent.com/ahze/PaperBIRB/main/';
@@ -1069,42 +1069,17 @@ async function fetchPaperCatalogDirect(realFetch: typeof window.fetch): Promise<
   if (cachedPaperCatalogPromise) return cachedPaperCatalogPromise;
   cachedPaperCatalogPromise = realFetch(`${PAPERBIRB_RAW_BASE}catalog.json`)
     .then((r) => r.json())
-    .then((idx: {
-      canonical_anchors?: Record<string, [number, number]>;
-      species?: Array<{
-        common_name?: string;
-        scientific_name?: string;
-        relative_scale?: number;
-        anchors?: Record<string, [number, number]>;
-        archetype?: string;
-      }>;
-      props?: PaperCatalog['props'];
-    }) => {
-      const species_anchors: Record<string, Record<string, [number, number]>> = {};
-      const species_scales: Record<string, number> = {};
-      const species_archetypes: Record<string, string> = {};
-      for (const sp of idx.species ?? []) {
-        for (const rawKey of [sp.common_name, sp.scientific_name]) {
-          const k = (rawKey || '').toLowerCase().trim();
-          if (!k) continue;
-          if (sp.anchors) species_anchors[k] = sp.anchors;
-          if (sp.relative_scale) species_scales[k] = sp.relative_scale;
-          if (sp.archetype) species_archetypes[k] = sp.archetype;
-        }
-      }
-      return {
-        canonical_anchors: idx.canonical_anchors ?? {},
-        species_anchors,
-        species_scales,
-        species_archetypes,
-        props: idx.props ?? []
-      };
-    })
+    .then((idx: RawPaperCatalog) => projectRawPaperCatalog(idx))
     .catch(() => ({
       canonical_anchors: {},
       species_anchors: {},
       species_scales: {},
       species_archetypes: {},
+      species_maori_names: {},
+      species_zones: {},
+      species_biomes: {},
+      species_activity: {},
+      species_regions: {},
       props: []
     }));
   return cachedPaperCatalogPromise;

@@ -1,7 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import type { PropsMode, WeatherInfo } from '../types';
-  import { anchorTransform, loadPaperCatalog, type PaperCatalog, type PaperPropDef } from '../paperbirb';
+  import {
+    anchorTransform,
+    loadPaperCatalog,
+    selectPortraitBackProp,
+    type PaperCatalog,
+    type PaperPropDef
+  } from '../paperbirb';
 
   interface Props {
     src: string;
@@ -68,20 +74,10 @@
 
   let backProp = $derived.by((): PaperPropDef | null => {
     if (!showBackBranch || !hasRemoteProps || !allowNatural) return null;
-    const allBack = (catalog?.props ?? []).filter(
-      (p) =>
-        p.layer === 'back' &&
-        p.category !== 'scenery' &&
-        (!p.contexts || p.contexts.includes('portrait'))
-    );
-    if (allBack.length === 0) return null;
-    const arch = catalog?.species_archetypes?.[speciesName.toLowerCase().trim()];
-    const matched = arch
-      ? allBack.filter((p) => p.compatible_archetypes && p.compatible_archetypes.includes(arch))
-      : [];
-    const pool = matched.length > 0 ? matched : allBack.filter((p) => !p.compatible_archetypes || p.compatible_archetypes.length === 0);
-    if (pool.length === 0) return null;
-    return pool[seed % pool.length];
+    return selectPortraitBackProp(catalog, speciesName, seed, {
+      weather,
+      localHour
+    });
   });
 
   let notesProp = $derived.by((): PaperPropDef | null => {
