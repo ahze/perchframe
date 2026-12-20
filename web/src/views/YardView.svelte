@@ -1442,7 +1442,7 @@
       /connection refused|i\/o timeout|no route to host|dial tcp|api\/command/i.test(raw)
     ) {
       const host = editingFrame.wallpanel_url.replace(/^https?:\/\//i, '');
-      return `Couldn't reach WallPanel at ${host} — check that WallPanel is running, or clear the URL in Frames → ${editingFrame.name} → Advanced.`;
+      return `Couldn't reach WallPanel at ${host}. Check that WallPanel is running, or clear the URL in Frames → ${editingFrame.name} → Advanced.`;
     }
     return raw;
   }
@@ -1493,7 +1493,7 @@
       await sendFrameCommand(editingFrame.id, action, view, undefined, updateOpts);
       cmdNote =
         action === 'update_app'
-          ? `Woke ${editingFrame.name} and opened the ${chosenLabel || 'app update'} prompt on its screen — tap Install on the frame to confirm.`
+          ? `Woke ${editingFrame.name} and opened the ${chosenLabel || 'app update'} prompt on its screen. Tap Install on the frame to confirm.`
           : `Sent "${view || action}" to ${editingFrame.name}`;
       if (cmdTimer) clearTimeout(cmdTimer);
       cmdTimer = setTimeout(() => (cmdNote = ''), action === 'update_app' ? 6500 : 2400);
@@ -1836,7 +1836,7 @@
             {#if pairedFrames.length === 0}
               <div class="empty-note">
                 No physical frames paired yet.
-                <a class="link-btn" style="text-decoration:none" href={localFlasherUrl} target="_blank" rel="noopener noreferrer">⚡ Flash an Android Frame in Browser ↗</a>
+                <a class="link-btn" style="text-decoration:none" href={localFlasherUrl} target="_blank" rel="noopener noreferrer">Flash an Android Frame in Browser ↗</a>
                 or
                 <button
                   type="button"
@@ -1969,7 +1969,7 @@
               </div>
             {:else}
               <div class="empty-note">
-                Hardware brightness, volume &amp; Screen Off work automatically with the PerchFrame Android Kiosk APK (or a WallPanel / Fully Kiosk address) —
+                Hardware brightness, volume &amp; Screen Off work automatically with the PerchFrame Android Kiosk APK (or a WallPanel / Fully Kiosk address):
                 <button
                   type="button"
                   class="link-btn"
@@ -2064,7 +2064,7 @@
                   </svg>
                   <div class="pp-copy">
                     <div class="pp-title">E-Ink &amp; Snapshot</div>
-                    <div class="pp-desc">Any e-ink panel, e-reader, dashboard, or image pull — custom resolution PNG/BMP, or presets for TRMNL, Inky, ESP32 &amp; Kindle.</div>
+                    <div class="pp-desc">Any e-ink panel, e-reader, dashboard, or image pull: custom resolution PNG/BMP, or presets for TRMNL, Inky, ESP32 &amp; Kindle.</div>
                   </div>
                 </button>
               </div>
@@ -2080,8 +2080,8 @@
               {#if newFrameKind === 'push'}
                 <div class="st-sub" style="margin-top:8px">
                   Setting up an Android photo frame or tablet over USB?
-                  <a class="link-btn" style="text-decoration:none" href={localFlasherUrl} target="_blank" rel="noopener noreferrer">⚡ Flash in Browser ↗</a>
-                  — it discovers PerchFrame over Wi-Fi and registers itself here automatically.
+                  <a class="link-btn" style="text-decoration:none" href={localFlasherUrl} target="_blank" rel="noopener noreferrer">Flash in Browser ↗</a>.
+                  It discovers PerchFrame over Wi-Fi and registers itself here automatically.
                 </div>
               {:else}
                 <div class="st-sub" style="margin-top:8px">
@@ -2338,7 +2338,7 @@
                     {/if}
                     <div class="qr-meta">
                       <div class="st-title">Scan to open {editingFrame.name}</div>
-                      <div class="st-sub">Point a tablet or phone camera at this code to pair it instantly — or <a class="link-btn" style="text-decoration:none" href={localFlasherUrl} target="_blank" rel="noopener noreferrer">⚡ Flash an Android Frame in Browser ↗</a>.</div>
+                      <div class="st-sub">Point a tablet or phone camera at this code to pair it, or <a class="link-btn" style="text-decoration:none" href={localFlasherUrl} target="_blank" rel="noopener noreferrer">Flash an Android Frame in Browser ↗</a>.</div>
                     </div>
                   </div>
                 {/if}
@@ -2350,13 +2350,13 @@
                   <div class="st-title">{editingFrame.id === 'default' ? 'House Style Template' : 'Room Display Profile'}</div>
                   <div class="st-sub">
                     {#if linkedSource}
-                      Mirroring <strong>{linkedSource.name}</strong> — Reel &amp; Bird Artwork follow {linkedSource.name} while Theme, UI Scale, Timezone, Night Schedule &amp; Kiosk stay independent.
+                      Mirroring <strong>{linkedSource.name}</strong>: Reel &amp; Bird Artwork follow {linkedSource.name}, while Theme, UI Scale, Timezone, Night Schedule &amp; Kiosk stay independent.
                     {:else if linkedFollowers.length > 0}
                       Changes to Reel &amp; Bird Artwork here also update <strong>{linkedFollowers.map((x) => x.name).join(', ')}</strong>.
                     {:else if editingFrame.id === 'default'}
                       Shared starting style for browsers without a <code>?frame=</code> parameter and newly added displays.
                     {:else}
-                      Independent room profile — customize Reel, Artwork, Theme, and Night Schedule strictly for {editingFrame.name}.
+                      Independent room profile: customize Reel, Artwork, Theme, and Night Schedule for {editingFrame.name}.
                     {/if}
                   </div>
                 </div>
@@ -2610,9 +2610,9 @@
             <div class="st-title">Pull Schedule</div>
             <div class="st-sub">
               {#if !editingFrame.eink_refresh_sec || editingFrame.eink_refresh_sec <= 0}
-                PerchFrame renders fresh &amp; advances slides on every pull (3s duplicate-pull buffer) — your Raspberry Pi's own script or crontab controls when it fetches.
+                PerchFrame renders fresh &amp; advances slides on every pull (3s duplicate-pull buffer). Your Raspberry Pi's own script or crontab controls when it fetches.
               {:else}
-                PerchFrame renders fresh on every pull (3s retry buffer) — sets the {einkRefreshLabel(editingFrame.eink_refresh_sec)} cron schedule in the 1-click Raspberry Pi <code>setup.sh</code> installer.
+                PerchFrame renders fresh on every pull (3s retry buffer). Sets the {einkRefreshLabel(editingFrame.eink_refresh_sec)} cron schedule in the Raspberry Pi <code>setup.sh</code> installer.
               {/if}
             </div>
           </div>
@@ -2630,9 +2630,9 @@
             <div class="st-title">Pull Schedule</div>
             <div class="st-sub">
               {#if !editingFrame.eink_refresh_sec || editingFrame.eink_refresh_sec <= 0}
-                PerchFrame renders fresh &amp; advances slides on every pull (3s duplicate-pull buffer) — your device's own timer (ESPHome <code>update_interval</code> or cron) controls when it fetches.
+                PerchFrame renders fresh &amp; advances slides on every pull (3s duplicate-pull buffer). Your device's own timer (ESPHome <code>update_interval</code> or cron) controls when it fetches.
               {:else}
-                PerchFrame renders fresh on every pull (3s retry buffer) — pre-fills <code>update_interval: {einkEspHomeInterval(editingFrame.eink_refresh_sec)}</code> in the ESPHome snippet.
+                PerchFrame renders fresh on every pull (3s retry buffer). Pre-fills <code>update_interval: {einkEspHomeInterval(editingFrame.eink_refresh_sec)}</code> in the ESPHome snippet.
               {/if}
             </div>
           </div>
@@ -2706,7 +2706,7 @@
                     {/if}
                   {/if}
                 {:else if editingFrame.device_type === 'eink'}
-                  Classic E-Ink layout — open Studio to customize widgets &amp; multi-slide reels
+                  Classic E-Ink layout. Open Studio to customize widgets &amp; multi-slide reels.
                 {:else if vMode === 'single'}
                   Classic mode · stays on one view until you tap the dock
                 {:else}
@@ -2756,7 +2756,7 @@
                     onclick={() => openStudio(idx)}
                   >
                     {#if isLiveOnly}
-                      — #{idx + 1} {sl.name || `Slide ${idx + 1}`} (not on E-Ink)
+                      · #{idx + 1} {sl.name || `Slide ${idx + 1}`} (not on E-Ink)
                     {:else}
                       {sl.disabled ? '○' : '●'} #{idx + 1} {sl.name || `Slide ${idx + 1}`}{!sl.disabled && editingFrame.device_type !== 'eink' ? ` · ${formatHoldSec(sl.duration_sec && sl.duration_sec > 0 ? sl.duration_sec : (editingFrame.rotate_sec || 30))}` : ''}{repEv > 0 ? ` · ${formatRepeatBadge(repEv)}` : ''}
                     {/if}
@@ -2983,7 +2983,7 @@
                 {:else if editingFrame.media_mode === 'random'}
                   Picks a random enabled pack on every bird switch · drag to set fallback order
                 {:else}
-                  Drag to set your preferred style — missing birds fall back to the next one
+                  Drag to set your preferred style; missing birds fall back to the next one
                 {/if}
               </div>
             </div>
@@ -3243,7 +3243,7 @@
                 </div>
                 <div class="st-sub">
                   {#if editingFrame.native_app}
-                    Connected automatically via PerchFrame Android Kiosk — physical brightness, volume, and overnight backlight sleep work over Wi-Fi (no IP needed).
+                    Connected automatically via PerchFrame Android Kiosk. Physical brightness, volume, and overnight backlight sleep work over Wi-Fi (no IP needed).
                   {:else}
                     Connected via WallPanel / Fully Kiosk ({editingFrame.wallpanel_url?.replace(/^https?:\/\//i, '')})
                   {/if}
@@ -3323,7 +3323,7 @@
                     {/if}
                   </div>
                   <div class="st-sub">
-                    PerchFrame UI, Studio, and artwork updates load automatically when your server updates — no APK update needed. Only push a new Kiosk APK over Wi-Fi when upgrading the native Android hardware shell (wakes {editingFrame.name} and opens an <strong>Install</strong> confirmation on its touchscreen without needing a USB cable).
+                    PerchFrame UI, Studio, and artwork updates load automatically when your server updates (no APK update needed). Only push a new Kiosk APK over Wi-Fi when upgrading the native Android hardware shell (wakes {editingFrame.name} and opens an <strong>Install</strong> confirmation on its touchscreen without needing a USB cable).
                   </div>
                 </div>
                 <div class="apk-ota-controls">
@@ -3384,11 +3384,11 @@
               <div class="st-title">Night Schedule</div>
               <div class="st-sub">
                 {#if curNightMode === 'off'}
-                  Disabled — stays awake all night
+                  Disabled (stays awake all night)
                 {:else if curNightWindow.active}
                   Today: Dim at {formatClockMinutes(curNightWindow.dimMin)} · Wake at {formatClockMinutes(curNightWindow.wakeMin)}
                 {:else}
-                  Dim and wake times are identical — stays awake
+                  Dim and wake times are identical (stays awake)
                 {/if}
               </div>
             </div>

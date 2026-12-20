@@ -148,7 +148,7 @@
     {:else}
       <div class="empty-card">
         <h3>No species in this range yet</h3>
-        <p>Listening to the yard — check back after dawn or browse the past week.</p>
+        <p>Listening to the yard. Check back after dawn or browse the past week.</p>
         {#if range === 'today'}
           <button type="button" class="action-btn primary" onclick={() => onRangeChange('7d')}>View Past 7 Days</button>
         {/if}

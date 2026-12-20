@@ -184,7 +184,7 @@ export async function probeBirdNET(
     return data ?? { ok: false, error: 'Empty response from server' };
   } catch (e) {
     if (e instanceof DOMException && e.name === 'AbortError') {
-      return { ok: false, error: 'Connection test timed out after 8s — check server address and network routing.' };
+      return { ok: false, error: 'Connection test timed out after 8s. Check server address and network routing.' };
     }
     return { ok: false, error: e instanceof Error ? e.message : 'Could not reach PerchFrame server.' };
   } finally {

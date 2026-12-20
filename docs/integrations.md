@@ -8,7 +8,7 @@ PerchFrame supports four primary bird sources under **Yard → Settings → Prim
 
 - **BirdNET-Go (`http://<host>:8080`):** Recommended. Streams live detections over SSE, plays recorded call audio clips, supports Verify/Dismiss actions, and auto-reads latitude/longitude/timezone for Backyard Weather and `Sunset–Sunrise` schedules.
   - **Live Microphone Status:** PerchFrame automatically reads active USB/RTSP audio sources from BirdNET-Go (`/api/v2/settings`). If you also run a standalone `go2rtc` instance, pass `-go2rtc-url http://<host>:1984` (`PERCHFRAME_GO2RTC_URL`) to display live RTSP stream health on **Yard → Today**.
-- **BirdNET-Pi (`birdnetpi://<host>` or `birdnetpi+https://<host>`):** Polls recent detections every 25s (no audio clip playback, Verify/Dismiss, or GPS coordinates — use `Custom` fixed night hours if you want overnight dimming).
+- **BirdNET-Pi (`birdnetpi://<host>` or `birdnetpi+https://<host>`):** Polls recent detections every 25s (no audio clip playback, Verify/Dismiss, or GPS coordinates; use `Custom` fixed night hours for overnight dimming).
 - **BirdWeather (`birdweather://<station-id>`):** Pulls the latest 60 detections from any BirdWeather PUC or community station.
 - **Demo Yard (`birdweather://demo`):** Built-in simulated detections and weather (also useful as a quiet base source if you run a push-only `POST /api/ingest` setup without BirdNET-Go).
 

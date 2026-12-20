@@ -708,7 +708,7 @@
           nb?.screenOn?.();
           if (nb?.installUpdate && cmd.apk_url) {
             void reportFrameNow(frameId, {
-              ota_status: `Woke screen and opened ${cmd.version || 'APK'} Install prompt on frame — tap Install on the touchscreen.`
+              ota_status: `Woke screen and opened ${cmd.version || 'APK'} Install prompt on frame. Tap Install on the touchscreen.`
             });
             nb.installUpdate(cmd.version || '', cmd.apk_url, cmd.sha256 || '');
           } else if (nb?.checkForUpdate) {
@@ -723,7 +723,7 @@
             void reportFrameNow(frameId, {
               ota_status: hasBridgeV3
                 ? 'Checking for latest app update on frame touchscreen…'
-                : 'Command received on frame (running pre-v3 APK, which only checks GitHub Releases — empty until v0.1.0 is tagged). Flash once via USB at /flash/ or tag v0.1.0 on GitHub to upgrade to local-server OTA.'
+                : 'Command received on frame (running pre-v3 APK, which only checks GitHub Releases; empty until v0.1.0 is tagged). Flash once via USB at /flash/ or tag v0.1.0 on GitHub to upgrade to local-server OTA.'
             });
             nb.checkForUpdate();
           } else {
@@ -1081,7 +1081,7 @@
 
   {#if celebrateBird && view !== 'yard'}
     <div class="shell-life-celebration" aria-live="polite">
-      <div class="shell-life-banner">★ New Life Bird! {celebrateBird} — First time ever in your yard!</div>
+      <div class="shell-life-banner">★ New Life Bird! {celebrateBird}: First time in your yard!</div>
       {#each Array.from({ length: 14 }, (_, i) => i) as idx}
         <span
           class="shell-feather"

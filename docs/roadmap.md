@@ -4,12 +4,12 @@ PerchFrame is open source (MIT) and developed in the open on [GitHub](https://gi
 
 ---
 
-## Now — `v0.1.0`
+## Now (`v0.1.0`)
 
-Core 24/7 appliance stability, zero-friction onboarding, and multi-OS container parity:
+Core 24/7 appliance stability, guided onboarding, and multi-OS container parity:
 
 - **1-Click WebUSB Android Frame Flasher (`/flash/`):** Browser-based USB ADB pairing for retail Frameo frames and Android 10+ tablets with single-port HTTP + self-signed HTTPS (`WrapDualTLSListener`), persistent local SNI certificates, and Wi-Fi OTA APK updates.
-- **Four Curated Art Packs + Drop-In Custom Packs (`pack.json`):**
+- **Four Built-In Art Packs + Drop-In Custom Packs (`pack.json`):**
   - **PaperBIRB (`536+` species):** Layered cut-paper vector birds across North America, Europe, and New Zealand (with native flora perches, seasonal/weather props, and Māori vernacular names on New Zealand stations).
   - **Classic Cuts (`1,500+` species):** Public-domain 1800s botanical cutouts from Fugleramme.
   - **Inky Plates (`205` species):** Hand-illustrated naturalist field plates from Inky-Bird.
@@ -19,7 +19,7 @@ Core 24/7 appliance stability, zero-friction onboarding, and multi-OS container 
 
 ---
 
-## Next — `v0.2.0`
+## Next (`v0.2.0`)
 
 - **Audubon & Public-Domain Art Packs:** Pre-optimized WebP packs for John James Audubon's *Birds of America* (435 CC0 Havell plates) and additional 18th/19th-century public-domain collections.
 - **1-Click Full-Pack Offline Download:** Optional per-pack **"Download Full Pack"** button in `Yard -> Settings` for completely offline cabins and air-gapped networks (alongside existing life-list pre-caching).

@@ -1,6 +1,6 @@
 # Get Started
 
-From zero to live backyard birds on your kitchen counter, wall TV, or e-ink panel — with no cloud accounts, no config files, and no environment variables required.
+Run live backyard bird displays on a kitchen counter frame, wall TV, or e-ink panel with no cloud accounts, no config files, and no environment variables required.
 
 <div class="pf-steps-3">
   <div class="pf-step-card">
@@ -100,7 +100,7 @@ Pick **Docker / Podman** or **Compose** if you want to try **Demo Yard** / **Bir
 
     1. Open **`http://<your-host>:8080`** → **Settings**:
         - **Audio Source:** Paste your outdoor camera's **`rtsp://`** stream URL (most PoE/Wi-Fi cameras like Reolink, UniFi, Amcrest, and Tapo include a built-in mic; for Google Nest or WebRTC cameras, bridge them with [go2rtc](https://github.com/AlexxIT/go2rtc)), or select your USB sound card.
-        - **Location:** Enter your **Latitude, Longitude, and Timezone** so BirdNET-Go filters species to your region — PerchFrame reads these automatically for **Backyard Weather** and **Sunset–Sunrise** quiet hours.
+        - **Location:** Enter your **Latitude, Longitude, and Timezone** so BirdNET-Go filters species to your region. PerchFrame reads these automatically for **Backyard Weather** and **Sunset–Sunrise** quiet hours.
     2. Continue to **Step 2** below and enter **`http://birdnet-go:8080`** as your BirdNET-Go address.
 
 === "AppJail"
@@ -130,7 +130,7 @@ Pick **Docker / Podman** or **Compose** if you want to try **Demo Yard** / **Bir
 
 ??? note "Run the static binary as a background service (`systemd` / FreeBSD `rc.d`)"
 
-    **Linux (`systemd`)** — create `/etc/systemd/system/perchframe.service`:
+    **Linux (`systemd`):** Create `/etc/systemd/system/perchframe.service`:
 
     ```ini
     [Unit]
@@ -156,7 +156,7 @@ Pick **Docker / Podman** or **Compose** if you want to try **Demo Yard** / **Bir
     sudo systemctl daemon-reload && sudo systemctl enable --now perchframe
     ```
 
-    **FreeBSD (`rc.d` / Jail)** — install `deploy/freebsd/perchframe.rc`:
+    **FreeBSD (`rc.d` / Jail):** Install `deploy/freebsd/perchframe.rc`:
 
     ```sh
     sudo install -m 0755 perchframed /usr/local/bin/perchframed
@@ -200,10 +200,10 @@ Open **`http://<your-host>:8082`** in any browser on your computer or phone. On 
 
     | Source | What to Enter | When to Pick It |
     | :--- | :--- | :--- |
-    | **BirdNET-Go** *(recommended)* | `http://birdnet-go:8080` *(With BirdNET-Go)* or `http://192.168.1.10:8080` | Your own backyard camera mic or USB mic — live SSE arrivals, recorded call playback, Verify/Dismiss, and GPS weather. |
+    | **BirdNET-Go** *(recommended)* | `http://birdnet-go:8080` *(With BirdNET-Go)* or `http://192.168.1.10:8080` | Your own backyard camera mic or USB mic (live SSE arrivals, recorded call playback, Verify/Dismiss, and GPS weather). |
     | **BirdNET-Pi** | `birdnetpi.local` or IP address | Existing Raspberry Pi [BirdNET-Pi](https://github.com/Nachtzuster/BirdNET-Pi) station (polls detections every 25s). |
     | **BirdWeather** | Numeric Station ID (e.g. `18711`) | Your own BirdWeather PUC or any public station from the [BirdWeather Map](https://app.birdweather.com) (includes local station weather). |
-    | **Demo Yard** | Click **Demo Yard** | Try PerchFrame immediately with simulated backyard visitors, calls, and weather — zero hardware needed. |
+    | **Demo Yard** | Click **Demo Yard** | Try PerchFrame immediately with simulated backyard visitors, calls, and weather with zero hardware needed. |
 
 2. **Look & Art:** Name your yard, preview the **6 color themes** live, and enable any combination of **PaperBIRB**, **Classic Cuts**, **Inky Plates**, and **HD Photos**.
 3. **Frame & Night:** Choose arrival chime defaults and optional overnight quiet hours (**Sunset–Sunrise** or fixed hours).
@@ -218,21 +218,21 @@ Open **`http://<your-host>:8082`** in any browser on your computer or phone. On 
 
 ## Step 3: Put It on a Dedicated Screen
 
-One PerchFrame server can drive as many screens across your home (or family) as you want — each with its own independent theme, artwork, reel, UI scale, timezone, and night schedule.
+One PerchFrame server can drive multiple screens across your home or family, each with its own theme, artwork, reel, UI scale, timezone, and night schedule.
 
 === "Android Photo Frame"
 
     Inexpensive **Frameo** Wi-Fi picture frames (like the ~$59 **Walmart Onn 10.1"**, **Pexar**, or **Akimart / Aeezo** Android 10+ models) and budget Android tablets (**Amazon Fire**, **Lenovo**, **Samsung**) turn into dedicated, wall-powered bird frames in about two minutes:
 
-    1. **Verify Android 10+:** Before peeling off the screen protector, check **Settings → About** to confirm the frame runs **Android 10, 11, or 13+** *(skip locked cloud frames like Aura, Nixplay, or Skylight — see the [Hardware Guide](hardware-guide.md) for tested models)*.
+    1. **Verify Android 10+:** Before peeling off the screen protector, check **Settings → About** to confirm the frame runs **Android 10, 11, or 13+** *(skip locked cloud frames like Aura, Nixplay, or Skylight; see the [Hardware Guide](hardware-guide.md) for tested models)*.
     2. **Turn on ADB Access once before flashing:**
         - *Frameo photo frames (Walmart Onn, Elime, Pexar, Akimart, Aeezo, NexFoto):* Connect to Wi-Fi in Frameo, then open **Frameo Settings → About** → toggle **Beta Program ON** → toggle **ADB Access ON** *(if the frame just rebooted into stock Frameo before flashing, toggle **ADB Access OFF and back ON** once with your USB cable plugged in so USB wakes up)*.
         - *Standard Android tablets (Amazon Fire, Lenovo, Samsung):* Open **Android Settings → About tablet** → tap **Build number** 7 times → **System → Developer options → USB debugging ON**.
-    3. **Flash in 10 seconds over USB:** Connect the frame to your computer with a **data-capable USB cable** *(most cables packed inside photo frame boxes are charge-only and will not appear!)*. Open **[perchframe.org/flash/](flash/)** — or **`https://<your-host>:8082/flash/`** on your LAN and click **`+ Use This Server`** — in Chrome, Edge, or Brave, click **⚡ Connect & Flash Frame**, and tap **Always allow → Allow** on the frame.
+    3. **Flash in 10 seconds over USB:** Connect the frame to your computer with a **data-capable USB cable** *(most cables packed inside photo frame boxes are charge-only and will not appear)*. Open **[perchframe.org/flash/](flash/)** (or **`https://<your-host>:8082/flash/`** on your LAN and click **`+ Use This Server`**) in Chrome, Edge, or Brave, click **Connect & Flash Frame**, and tap **Always allow → Allow** on the frame.
     4. **Plug into wall power on your counter:** Unplug from your computer and use the frame's included `5V/2A` wall adapter. PerchFrame Kiosk connects over Wi-Fi, disables stock Frameo, registers itself in **Yard → Frames**, and unlocks physical brightness, volume, and overnight backlight sleep.
-    5. **Easy to revert anytime:** Click **↺ Restore Stock Frame** on **[perchframe.org/flash/](flash/)** over USB to return to Frameo while keeping your Wi-Fi and photos, or factory-reset directly on the touchscreen via the top-left **`⚙`** gear → **Android System Settings → System → Reset options → Erase all data (factory reset)**.
+    5. **Easy to revert anytime:** Click **Restore Stock Frame** on **[perchframe.org/flash/](flash/)** over USB to return to Frameo while keeping your Wi-Fi and photos, or factory-reset directly on the touchscreen via the top-left corner gear icon → **Android System Settings → System → Reset options → Erase all data (factory reset)**.
 
-    *(Using Safari or Firefox? Run `curl -fsSL https://perchframe.org/flash/setup-frame.sh | bash` instead — see the full [Android Photo Frames Guide](displays/android-frames.md).)*
+    *(Using Safari or Firefox? Run `curl -fsSL https://perchframe.org/flash/setup-frame.sh | bash` instead. See the full [Android Photo Frames Guide](displays/android-frames.md).)*
 
 === "TV, Monitor, or iPad"
 
@@ -252,11 +252,11 @@ One PerchFrame server can drive as many screens across your home (or family) as 
 <div class="shot-grid">
   <figure class="shot-card">
     <img src="images/frame-gallery.webp" alt="10.1-inch Frameo digital picture frame running PerchFrame Gallery view on a desk" loading="lazy" />
-    <figcaption><strong>Gallery Portrait</strong> — A 10.1" Frameo picture frame flashed via WebUSB running PerchFrame Kiosk over Wi-Fi.</figcaption>
+    <figcaption><strong>Gallery Portrait:</strong> A 10.1" Frameo picture frame flashed via WebUSB running PerchFrame Kiosk over Wi-Fi.</figcaption>
   </figure>
   <figure class="shot-card">
     <img src="images/frame-shadowbox.webp" alt="10.1-inch Frameo digital picture frame running PerchFrame Shadowbox oak tree view" loading="lazy" />
-    <figcaption><strong>Shadowbox Oak Tree</strong> — Today's visitors gathered in PaperBIRB cut-paper art on the countertop display.</figcaption>
+    <figcaption><strong>Shadowbox Oak Tree:</strong> Today's visitors gathered in PaperBIRB cut-paper art on the countertop display.</figcaption>
   </figure>
 </div>
 
@@ -322,7 +322,7 @@ All bird sources, art packs, frames, Frigate cameras, alerts, and passcodes are 
 | :--- | :--- | :--- | :--- |
 | `PERCHFRAME_LISTEN` | `-listen` | `:8082` | HTTP listen address and port |
 | `PERCHFRAME_DATA_DIR` | `-data-dir` | `/data` (or `./data`) | Persistent directory for settings, frames, and cached art |
-| `TZ` | — | System timezone | Default server timezone |
+| `TZ` | - | System timezone | Default server timezone |
 
 ??? note "Optional headless & Compose overrides"
 
@@ -332,7 +332,7 @@ All bird sources, art packs, frames, Frigate cameras, alerts, and passcodes are 
     | :--- | :--- | :--- |
     | `PERCHFRAME_BIRDNET_URL` | `-birdnet-url` | Pre-seed BirdNET-Go URL, `birdnetpi://...`, or `birdweather://<id\|demo>` (skips the first-run Setup Wizard when reachable) |
     | `PERCHFRAME_GO2RTC_URL` | `-go2rtc-url` | Optional standalone `go2rtc` URL for live microphone stream status |
-    | `BIRDNET_HOST_PORT` / `GO2RTC_HOST_PORT` | — | Published host port for the **Open BirdNET-Go ↗** and **Open go2rtc ↗** browser launchers when remapped in Compose |
+    | `BIRDNET_HOST_PORT` / `GO2RTC_HOST_PORT` | - | Published host port for the **Open BirdNET-Go** and **Open go2rtc** browser launchers when remapped in Compose |
     | `PERCHFRAME_ADMIN_PIN` | `-edit-pin` | Pre-seed an optional Caretaker passcode |
 
     Optional environment overrides for Frigate NVR, `/api/ingest` tokens, and alert webhooks are covered in [Sources, Frigate & Alerts](integrations.md).

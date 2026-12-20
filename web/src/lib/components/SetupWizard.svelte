@@ -360,7 +360,7 @@
       }
       const isLocalhost = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(normalized);
       const hint = isLocalhost
-        ? " — if PerchFrame is running in Docker/Podman, enter your server's LAN IP (e.g. http://192.168.1.50:8080) or use --network host, or pick Demo Yard above."
+        ? " (if PerchFrame is running in Docker/Podman, enter your server's LAN IP such as http://192.168.1.50:8080, use --network host, or pick Demo Yard above)"
         : '';
       probeResult = { ok: false, msg: `${res.error || 'Could not reach bird source'}${hint}` };
       return false;
@@ -644,7 +644,7 @@
               {#if confirmDemoSwitch}
                 <strong>Confirm switch to Demo Yard?</strong> This will replace your live station (<code>{settings.birdnet_url}</code>) with simulated demo birds. Click <strong>Save</strong> again to confirm, or select <strong>BirdNET-Go</strong> above to keep your live station.
               {:else}
-                ⚠ Your yard is currently connected to <code>{settings.birdnet_url}</code>. Saving <strong>Demo Yard</strong> will replace live detections with simulated birds.
+                Your yard is currently connected to <code>{settings.birdnet_url}</code>. Saving <strong>Demo Yard</strong> will replace live detections with simulated birds.
               {/if}
             </div>
           {:else if probeResult}
@@ -654,7 +654,7 @@
           {/if}
         {:else if step === 1}
           <p class="lead">
-            Choose how PerchFrame looks on your kitchen counter or wall.{settings.setup_completed ? ' (Applies to House Style — custom room frames keep their own overrides.)' : ''}
+            Choose how PerchFrame looks on your kitchen counter or wall.{settings.setup_completed ? ' (Applies to House Style; custom room frames keep their own overrides.)' : ''}
           </p>
           <div class="field">
             <label for="yardTitle">Yard Title</label>
@@ -688,7 +688,7 @@
                 <div class="lbl">Artwork Styles</div>
                 <div class="sub">
                   {#if selectedPacks.length === 1}
-                    Showing only <strong>{ART_PACKS.find((p) => p.id === selectedPacks[0])?.name}</strong> — select more to mix styles automatically.
+                    Showing only <strong>{ART_PACKS.find((p) => p.id === selectedPacks[0])?.name}</strong>. Select more to mix styles automatically.
                   {:else}
                     Mixing <strong>{selectedPacks.length} of {ART_PACKS.length}</strong> selected styles across your display (customizable per slide in Studio).
                   {/if}
@@ -785,13 +785,13 @@
                 <div class="lbl">Night Schedule</div>
                 <div class="sub">
                   {#if nightMode === 'off'}
-                    Disabled — stays awake all night
+                    Disabled (stays awake all night)
                   {:else if !weather?.available && (nightDimKind === 'sun' || nightWakeKind === 'sun')}
                     Auto-dims at local sunset and wakes at sunrise using your station location
                   {:else if wizNightWindow.active}
                     Today: Dim at {formatClockMinutes(wizNightWindow.dimMin)} · Wake at {formatClockMinutes(wizNightWindow.wakeMin)}
                   {:else}
-                    Dim and wake times are identical — stays awake
+                    Dim and wake times are identical (stays awake)
                   {/if}
                 </div>
               </div>
@@ -904,8 +904,8 @@
 
           <p class="sub">
             Using an Android photo frame?
-            <a class="ext-link" href={localFlasherUrl} target="_blank" rel="noopener noreferrer">⚡ Flash PerchFrame Kiosk in your browser ↗</a>
-            for zero-touch Wi-Fi discovery and hardware backlight sleep, or add a WallPanel / Fully Kiosk URL under <strong>Yard → Frames</strong>.
+            <a class="ext-link" href={localFlasherUrl} target="_blank" rel="noopener noreferrer">Flash PerchFrame Kiosk in your browser ↗</a>
+            for automatic Wi-Fi discovery and hardware backlight sleep, or add a WallPanel / Fully Kiosk URL under <strong>Yard → Frames</strong>.
           </p>
         {:else}
           <p class="lead">Everything is ready. Open this address on any tablet, TV browser, or kiosk frame:</p>
@@ -916,7 +916,7 @@
 
           <div class="inline-row" style="flex-wrap:wrap;gap:8px">
             <a class="action-btn" href={localFlasherUrl} target="_blank" rel="noopener noreferrer">
-              ⚡ Flash an Android Frame ↗
+              Flash an Android Frame ↗
             </a>
             <span class="sub">Or pair a TRMNL / Raspberry Pi E-Ink display anytime under <strong>Yard → Frames</strong>.</span>
           </div>
@@ -983,8 +983,8 @@
                   removePinRequested
                     ? 'PIN will be removed on Save (or enter 4+ digits to set a new one)'
                     : hasPin
-                      ? 'Enter new PIN (4+ digits) to change — leave blank to keep current'
-                      : 'Optional PIN (4+ digits) — leave blank to keep LAN-open'
+                      ? 'Enter new PIN (4+ digits) to change, or leave blank to keep current'
+                      : 'Optional PIN (4+ digits), or leave blank to keep LAN-open'
                 }
               />
               {#if pinTooShort}

@@ -623,7 +623,7 @@
             type="button"
             class="acorn-btn"
             aria-label="Pick up acorn and drag to the squirrel"
-            title="Pick up acorn — drag to the squirrel!"
+            title="Pick up acorn and drag it to the squirrel"
             onpointerdown={pickUpAcorn}
           >
             <svg viewBox="0 0 36 42" width="34" height="40" aria-hidden="true">
@@ -692,7 +692,7 @@
           {:else}
             <div class="sb-empty">
               <h2>Quiet tree for now</h2>
-              <p>Listening to the yard — birds will perch on these branches as they arrive.</p>
+              <p>Listening to the yard. Birds will perch on these branches as they arrive.</p>
             </div>
           {/each}
         </div>

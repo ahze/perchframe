@@ -240,7 +240,7 @@
 
   {#if celebrateBird}
     <div class="life-celebration" aria-live="polite">
-      <div class="life-banner">★ New Life Bird! {celebrateBird} — First time ever in your yard!</div>
+      <div class="life-banner">★ New Life Bird! {celebrateBird}: First time in your yard!</div>
       {#each Array.from({ length: 14 }, (_, i) => i) as idx}
         <span
           class="feather"

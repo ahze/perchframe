@@ -1,15 +1,15 @@
 # E-Ink Displays (TRMNL, Inky, Kindle, ESP32)
 
-PerchFrame includes a pure-Go 12×8 grid compositor and native **TRMNL BYOS** server designed specifically for battery- and wall-powered e-ink panels — with zero headless browser overhead.
+PerchFrame includes a pure-Go 12×8 grid compositor and native **TRMNL BYOS** server designed specifically for battery- and wall-powered e-ink panels with zero headless browser overhead.
 
 ## 1. Create an E-Ink Frame in Yard
 
 Open **Yard → Frames → + Add Frame**, select **E-Ink & Snapshot**, enter a **Name** (e.g. *Study Desk* or *Hallway E-Ink*), and click **Create →**.
 
-Your new frame opens directly with **E-Ink Hardware** and **Setup & URL** expanded so any custom or commercial panel works without friction:
+Your new frame opens directly with **E-Ink Hardware** and **Setup & URL** expanded so any custom or commercial panel works right away:
 
-- **Custom Resolution / Any Panel** *(default)* — Enter any width and height (`200`–`1600` px, `800×480` out of the box), pick **Color & Dithering** (`1-bit B&W`, `7-Color`, or `Full Color`), and choose **Image Format** (`PNG` or uncompressed `BMP`).
-- **One-Click Hardware Presets** — Or pick a preset to pre-fill exact panel specs:
+- **Custom Resolution / Any Panel** *(default)*: Enter any width and height (`200`–`1600` px, `800×480` out of the box), pick **Color & Dithering** (`1-bit B&W`, `7-Color`, or `Full Color`), and choose **Image Format** (`PNG` or uncompressed `BMP`).
+- **One-Click Hardware Presets**: Or pick a preset to pre-fill exact panel specs:
   - **TRMNL 7.5"** (`800×480` · 1-bit Atkinson B&W PNG)
   - **Inky 7.3" Spectra 6** (`800×480` · Full-Color PNG for Pimoroni's Python Spectra 6 driver)
   - **Inky 13.3" Spectra 6** (`1600×1200` · Full-Color PNG for Pimoroni's Python Spectra 6 driver)
@@ -19,7 +19,7 @@ Your new frame opens directly with **E-Ink Hardware** and **Setup & URL** expand
 
 > **Why Spectra 6 uses `Full Color`:** Pimoroni's `inky` Python driver (`inky.auto`) applies its own calibrated Spectra 6 dithering on the Raspberry Pi, so sending a clean `Full Color` PNG avoids double-dithering artifacts. Raw ESP32, Waveshare, TRMNL, and Legacy 7-Color scripts use PerchFrame's server-side `1-bit B&W` or `7-Color` dithering directly.
 
-New E-Ink frames start with a battery-friendly 3-slide reel (**Field Guide**, **Last 4 Birds**, **Dashboard**) without minute-ticking clocks so quiet wakeups return `304 Not Modified` instead of reflashing the screen. Single-hero slides automatically rotate through today's detected birds across pulls, per-slide **Frequency** repeats are honored, and slide/bird advancement freezes during the frame's **Night Schedule** so panels sleep cleanly overnight.
+New E-Ink frames start with a battery-friendly 3-slide reel (**Field Guide**, **Last 4 Birds**, **Dashboard**) without minute-ticking clocks so quiet wakeups return `304 Not Modified` instead of reflashing the screen. Single-hero slides automatically rotate through today's detected birds across pulls, per-slide **Frequency** repeats are honored, and slide/bird advancement freezes during the frame's **Night Schedule** so panels stay asleep overnight.
 
 Open **Studio** anytime to customize widgets or click **E-Ink** in the Studio toolbar to preview the exact server-rendered bitmap.
 
@@ -66,7 +66,7 @@ Responses include `Cache-Control: no-cache` and a content `ETag` (plus a 3-secon
 | `slide` | _(auto-advance)_ | Optional 0-based slide index (`0`, `1`, `2`, ...) to pin a specific slide instead of advancing on each pull |
 | `hero` | _(auto-rotate)_ | Optional 0-based visitor offset when `slide` is pinned on a single-hero layout |
 | `w` / `h` | _(from frame, `800`×`480`)_ | Output dimensions in pixels (`200`–`1600`) |
-| `theme` | _(from frame)_ | `paper`, `light`, `sage` (crisp dark ink on white/paper) or `dark`, `slate`, `dusk` (inverted) |
+| `theme` | _(from frame)_ | `paper`, `light`, `sage` (dark ink on white/paper) or `dark`, `slate`, `dusk` (inverted) |
 | `style` | _(from slide/frame)_ | Optional artwork override (`paperbirb`, `illustrated`, `photo`, or `pack:<id>`) |
 | `dither` | _(from frame)_ | `none` (full color), `1bit` (Atkinson B&W), or `7color` (ACeP 7-color) |
 | `critters` | _(from frame)_ | Non-bird detection filter (`hide`, `badge`, or `show`) |

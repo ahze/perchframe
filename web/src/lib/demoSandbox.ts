@@ -54,7 +54,7 @@ const DEMO_BIRDS: DemoBirdSeed[] = [
       size: '8.3–9.1 in · 1.5 oz',
       season: 'Year-round resident',
       song: 'Clear whistled "cheer-cheer-cheer, purty-purty-purty"',
-      note: 'Both male and female cardinals sing — females often whistle from the nest to signal their mate.',
+      note: 'Both male and female cardinals sing. Females often whistle from the nest to signal their mate.',
       conservation: 'Least Concern'
     },
     call_hz: [2450, 1750, 2650]
@@ -77,7 +77,7 @@ const DEMO_BIRDS: DemoBirdSeed[] = [
       size: '9.8–11.8 in · 3.0 oz',
       season: 'Year-round resident',
       song: 'Ringing "jeer-jeer" call plus bell-like flute notes',
-      note: 'Their feathers contain zero blue pigment — microscopic air pockets scatter light into vivid cobalt blue.',
+      note: 'Their feathers contain no blue pigment; microscopic air pockets scatter light into cobalt blue.',
       conservation: 'Least Concern'
     },
     call_hz: [1650, 1480, 1720]
@@ -364,14 +364,14 @@ const BUILTIN_WIDGETS: WidgetManifest[] = [
     name: 'Field Guide',
     author: 'PerchFrame',
     version: '1.0.0',
-    description: 'Habitat, diet, size, and curated bird note',
+    description: 'Habitat, diet, size, and field note',
     builtin: true,
     has_header: true,
     default_size: { w: 6, h: 3 },
     min_size: { w: 3, h: 2 },
     config_fields: [
       { key: 'show_traits', label: 'Show Traits', type: 'bool', default: true },
-      { key: 'show_note', label: 'Show Curated Note', type: 'bool', default: true }
+      { key: 'show_note', label: 'Show Field Note', type: 'bool', default: true }
     ]
   },
   {
@@ -1531,14 +1531,14 @@ function mountDemoBanner() {
     </style>
     <div class="pf-db-left">
       <span class="pf-db-badge">Interactive Demo</span>
-      <span class="pf-db-sub">Browser sandbox — try arrivals, art styles, the squirrel &amp; Studio</span>
+      <span class="pf-db-sub">Browser sandbox: try arrivals, art styles, the squirrel &amp; Studio</span>
     </div>
     <div class="pf-db-right">
-      <button type="button" data-demo-act="bird" title="Simulate a live backyard bird detection">🐦 Arrival</button>
-      <button type="button" data-demo-act="life" title="Simulate a brand-new Life Bird celebration">✨ Life Bird</button>
-      <button type="button" data-demo-act="art" title="Cycle through PaperBIRB, Classic Cuts, Inky Plates & HD Photos">🎨 Cycle Art</button>
-      <button type="button" data-demo-act="tree" title="Jump to the PaperBIRB Shadowbox oak tree and feed the squirrel">🌳 Squirrel</button>
-      <button type="button" data-demo-act="studio" title="Open the 12x8 multi-slide Frame Studio editor">🎬 Studio</button>
+      <button type="button" data-demo-act="bird" title="Simulate a live backyard bird detection">Arrival</button>
+      <button type="button" data-demo-act="life" title="Simulate a new Life Bird celebration">Life Bird</button>
+      <button type="button" data-demo-act="art" title="Cycle through PaperBIRB, Classic Cuts, Inky Plates & HD Photos">Cycle Art</button>
+      <button type="button" data-demo-act="tree" title="Jump to the PaperBIRB Shadowbox oak tree and feed the squirrel">Squirrel</button>
+      <button type="button" data-demo-act="studio" title="Open the 12x8 multi-slide Frame Studio editor">Studio</button>
       <button type="button" data-demo-act="reset" title="Reset local demo edits">↺ Reset</button>
       <a class="pf-db-cta" href="${installHref}">Build Your Own →</a>
       <button type="button" class="pf-db-close" data-demo-act="close" title="Minimize demo bar" aria-label="Minimize demo bar">✕</button>
@@ -1596,7 +1596,7 @@ function mountDemoBanner() {
     if (artBtn) {
       artBtn.hidden = inShadowbox || inYard || inStudio || inArtwork;
       const curName = SHORT_DEMO_ART_NAMES[currentDemoArtStyle()] || 'PaperBIRB';
-      artBtn.textContent = `🎨 Art: ${curName}`;
+      artBtn.textContent = `Art: ${curName}`;
     }
     if (treeBtn) {
       treeBtn.hidden = inShadowbox;
@@ -1672,7 +1672,7 @@ export function installDemoSandbox(routeBase = '') {
       const st = loadStore();
       const next = JSON.parse(String(init?.body || '{}')) as UISettings;
       if (next.birdnet_url && next.birdnet_url !== 'birdweather://demo') {
-        showDemoNotice('Live BirdNET & BirdWeather connections require running PerchFrame locally — keeping Demo Yard sample birds.');
+        showDemoNotice('Live BirdNET & BirdWeather connections require running PerchFrame locally. Keeping Demo Yard sample birds.');
         next.birdnet_url = 'birdweather://demo';
       }
       st.settings = { ...st.settings, ...next, setup_completed: true };
@@ -1726,7 +1726,7 @@ export function installDemoSandbox(routeBase = '') {
       if (rest[1] === 'command' && method === 'POST') {
         const cmd = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
         if (cmd.action === 'update_app' || cmd.action === 'night' || cmd.action === 'wake') {
-          showDemoNotice('Hardware frame commands are simulated here — run PerchFrame locally to control physical screens.');
+          showDemoNotice('Hardware frame commands are simulated here. Run PerchFrame locally to control physical screens.');
         }
         broadcastSSE('frame_command', cmd);
         return jsonResponse({ ok: true, frame_id: id, action: cmd.action });
@@ -1749,7 +1749,7 @@ export function installDemoSandbox(routeBase = '') {
       });
     }
     if (path === '/api/notify/test' && method === 'POST') {
-      showDemoNotice('Webhook alerts are disabled in Demo Mode — install PerchFrame locally to send ntfy or Discord notifications.');
+      showDemoNotice('Webhook alerts are disabled in Demo Mode. Install PerchFrame locally to send ntfy or Discord notifications.');
       return jsonResponse({ ok: false, error: 'In Demo Mode: Webhook notifications require a local PerchFrame server.' });
     }
     if (path === '/api/cache/precache') {
@@ -1768,7 +1768,7 @@ export function installDemoSandbox(routeBase = '') {
     }
     if (path === '/api/auth/pin' || path === '/api/widgets/install') {
       showDemoNotice('Caretaker Passcode & external widget plugins require a local PerchFrame server.');
-      return jsonResponse({ error: 'Disabled in Demo Mode — run PerchFrame locally.' }, 400);
+      return jsonResponse({ error: 'Disabled in Demo Mode. Run PerchFrame locally.' }, 400);
     }
     if (path.startsWith('/api/detections/') && method === 'POST') {
       const st = loadStore();
@@ -1789,7 +1789,7 @@ export function installDemoSandbox(routeBase = '') {
           {
             id: 'server',
             source: 'server',
-            label: 'This Server — v0.1.0 (build 100)',
+            label: 'This Server: v0.1.0 (build 100)',
             version: 'v0.1.0',
             version_code: 100,
             apk_url: '/flash/perchframe-kiosk.apk',
@@ -1798,7 +1798,7 @@ export function installDemoSandbox(routeBase = '') {
           {
             id: 'github:v0.1.0',
             source: 'github',
-            label: 'GitHub Release — v0.1.0',
+            label: 'GitHub Release: v0.1.0',
             version: 'v0.1.0',
             version_code: 100,
             apk_url: '/flash/apk?tag=v0.1.0'
@@ -1818,7 +1818,7 @@ export function installDemoSandbox(routeBase = '') {
       });
     }
     if (path === '/api/restore' && method === 'POST') {
-      showDemoNotice('Backup restore is simulated in Demo Mode — run PerchFrame locally to restore your Yard configuration.');
+      showDemoNotice('Backup restore is simulated in Demo Mode. Run PerchFrame locally to restore your Yard configuration.');
       const st = loadStore();
       return jsonResponse({ ok: true, frames_restored: st.frames.length, detections_restored: st.detections.length });
     }

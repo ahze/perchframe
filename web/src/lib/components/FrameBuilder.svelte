@@ -1420,7 +1420,7 @@
                 <span class="tb-caret">▾</span>
               </button>
             {:else}
-              <span class="tb-view-tag" title="Full-screen live view — click Layout to switch to a custom widget grid">
+              <span class="tb-view-tag" title="Full-screen live view. Click Layout to switch to a custom widget grid.">
                 {#if activeSlide.kind && activeSlide.kind !== 'custom'}
                   {@render builtinGlyph(activeSlide.kind, 14)}
                 {/if}
@@ -2195,7 +2195,7 @@
                             <div><b>Diet:</b> {topFacts?.diet || 'Seeds, berries & insects'}</div>
                           {/if}
                           {#if cfgBool(t, 'show_note', true)}
-                            <div class="w-fg-note">{topFacts?.note || 'Curated backyard field guide note.'}</div>
+                            <div class="w-fg-note">{topFacts?.note || 'Backyard field guide note.'}</div>
                           {/if}
                         </div>
                       {:else if t.type === 'recent_log'}
@@ -2672,7 +2672,7 @@
             {:else}
               <div class="empty-insp">
                 <strong>No Widget Selected</strong>
-                <p>Click any widget on the canvas to format its style, options, or layer order — or click <b>+ Widget</b> above to add one.</p>
+                <p>Click any widget on the canvas to edit its style, options, or layer order, or click <b>+ Widget</b> above to add one.</p>
                 {#if sortedTiles.length > 0}
                   <div class="layer-list" style="margin-top:8px">
                     {#each layersTopDown as lt (lt.id)}

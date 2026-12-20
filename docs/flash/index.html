@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PerchFrame — Web Flasher (Android Photo Frames)</title>
+  <title>PerchFrame: Web Flasher (Android Photo Frames)</title>
   <script>
     if (/\/flash$/i.test(window.location.pathname)) {
       window.location.replace(window.location.pathname + "/" + window.location.search + window.location.hash);
@@ -776,7 +776,7 @@
       <div class="hero-kicker">PerchFrame WebUSB Flasher</div>
       <h1>Flash an Android Photo Frame from Your Browser</h1>
       <p class="lead">
-        Turn an Android photo frame (Walmart Onn 10.1", Pexar, Akimart, Aeezo) or Fire / Lenovo tablet into a zero-touch PerchFrame display directly from Chrome, Edge, or Brave — no terminal or <code>adb</code> install needed.
+        Turn an Android photo frame (Walmart Onn 10.1", Pexar, Akimart, Aeezo) or Fire / Lenovo tablet into a zero-touch PerchFrame display directly from Chrome, Edge, or Brave, with no terminal or <code>adb</code> install needed.
       </p>
     </div>
 
@@ -799,14 +799,14 @@
           <div class="vg-screen">
             <div class="vg-ui-bar">
               <span>Frameo · Wi-Fi connected</span>
-              <span class="vg-pill">Tap ⚙</span>
+              <span class="vg-pill">Settings</span>
             </div>
             <div class="vg-row"><span>Finish Wi-Fi setup in Frameo</span></div>
-            <div class="vg-row tap"><span>⚙ Settings → About</span><span>Tap →</span></div>
+            <div class="vg-row tap"><span>Settings → About</span><span>Tap →</span></div>
           </div>
           <figcaption class="vg-caption">
             <span class="vg-title">1. Open Frameo Settings → About</span>
-            Connect the frame to your main Wi-Fi network, then open Frameo's <strong>⚙ Settings</strong> menu and tap <strong>About</strong>.
+            Connect the frame to your main Wi-Fi network, then open Frameo's <strong>Settings</strong> menu and tap <strong>About</strong>.
           </figcaption>
         </figure>
 
@@ -837,17 +837,17 @@
         <figure class="vg-card" data-photo-slot="step-4">
           <div class="vg-screen">
             <div class="vg-ui-bar"><span>Allow USB debugging?</span></div>
-            <div class="vg-row"><span>☑ Always allow from this computer</span></div>
+            <div class="vg-row"><span>[x] Always allow from this computer</span></div>
             <div class="vg-row tap"><span>Connect data USB-C cable</span><span class="vg-pill">Tap Allow</span></div>
           </div>
           <figcaption class="vg-caption">
             <span class="vg-title">4. Plug In With Your Own Data USB-C Cable</span>
-            <strong>Do not use the USB cable included in the frame box</strong> — it is charge-only (no data wires) and will never appear. Connect with a real phone/laptop USB-C data cable, click <strong>Connect &amp; Flash Frame</strong> below, check <strong>Always allow</strong>, and tap <strong>Allow</strong>.
+            <strong>Do not use the USB cable included in the frame box</strong>: it is charge-only (no data wires) and will never appear. Connect with a real phone/laptop USB-C data cable, click <strong>Connect &amp; Flash Frame</strong> below, check <strong>Always allow</strong>, and tap <strong>Allow</strong>.
           </figcaption>
         </figure>
       </div>
       <div class="hint" style="margin-top:2px;padding:10px 12px;border-radius:10px;background:var(--warn-bg);border:1px solid var(--warn-border);color:var(--warn-text)">
-        <strong>Two Common USB Gotchas:</strong> (1) <strong>The USB cable in the frame box is charge-only</strong> (no data lines) — swap to a known data-capable USB-C cable from a phone or laptop. (2) While running stock Frameo before you flash, USB ADB sometimes sleeps after a reboot — toggle <strong>Frameo Settings → About → Beta Program → ADB Access</strong> OFF and back ON once before clicking <strong>Connect &amp; Flash Frame</strong>. Once PerchFrame is flashed, USB is no longer needed.<br />
+        <strong>Two Common USB Gotchas:</strong> (1) <strong>The USB cable in the frame box is charge-only</strong> (no data lines); swap to a known data-capable USB-C cable from a phone or laptop. (2) While running stock Frameo before you flash, USB ADB sometimes sleeps after a reboot, so toggle <strong>Frameo Settings → About → Beta Program → ADB Access</strong> OFF and back ON once before clicking <strong>Connect &amp; Flash Frame</strong>. Once PerchFrame is flashed, USB is no longer needed.<br />
         <span style="opacity:0.9"><strong>Using a regular Android tablet (Lenovo, Samsung, Amazon Fire)?</strong> Open <strong>Android Settings → About tablet</strong>, tap <strong>Build number</strong> 7 times, then enable <strong>Developer options → USB debugging</strong>.</span>
       </div>
     </section>
@@ -880,7 +880,7 @@
       <div class="field">
         <label for="wifiAdbSelect">Wi-Fi ADB Debugging (Port 5555)</label>
         <select id="wifiAdbSelect">
-          <option value="disable" selected>Disable after setup — Recommended (closes factory wireless ADB port)</option>
+          <option value="disable" selected>Disable after setup (Recommended: closes factory wireless ADB port)</option>
           <option value="keep">Keep device's current setting</option>
           <option value="enable">Enable on port 5555 (for wireless adb connect / homelab debugging)</option>
         </select>
@@ -896,7 +896,7 @@
           </label>
         </div>
         <select id="apkVersionSelect">
-          <option value="./perchframe-kiosk.apk" id="apkBundledOption">Bundled Release — perchframe-kiosk.apk</option>
+          <option value="./perchframe-kiosk.apk" id="apkBundledOption">Bundled Release: perchframe-kiosk.apk</option>
         </select>
         <div class="hint" id="apkHint">Signed Android 7–16 Kiosk APK flashed directly in your browser.</div>
       </div>
@@ -908,8 +908,8 @@
       </div>
 
       <div class="flash-cta-row">
-        <button type="button" id="flashBtn" class="flash-btn">⚡ Connect &amp; Flash Frame</button>
-        <button type="button" id="restoreBtn" class="restore-btn" title="Uninstall PerchFrame Kiosk over WebUSB and re-enable stock Frameo / Android Home launcher">↺ Restore Stock Frame</button>
+        <button type="button" id="flashBtn" class="flash-btn">Connect &amp; Flash Frame</button>
+        <button type="button" id="restoreBtn" class="restore-btn" title="Uninstall PerchFrame Kiosk over WebUSB and re-enable stock Frameo / Android Home launcher">Restore Stock Frame</button>
         <span class="hint" id="ctaHint">Everything runs locally in your browser over WebUSB.</span>
       </div>
 
@@ -963,8 +963,8 @@
       <details class="faq-drawer">
         <summary>Want to go back to stock Frameo or factory reset?</summary>
         <div class="faq-body">
-          <div><strong>Option 1 — Keep Wi-Fi &amp; photos (WebUSB, ~5 seconds):</strong> Plug the frame into this computer with a USB data cable and click <strong>↺ Restore Stock Frame</strong> above. That re-enables stock Frameo as the Home launcher and uninstalls PerchFrame Kiosk cleanly.</div>
-          <div><strong>Option 2 — Full out-of-the-box factory reset right on the frame (no computer needed):</strong> Tap the <strong>top-left ⚙ corner gear</strong> in PerchFrame (or tap the top-left corner 5 times if hidden) → <strong>Restore Stock Frame / Factory Reset</strong> (or <strong>Android System Settings → System → Reset options → Erase all data (factory reset)</strong>).</div>
+          <div><strong>Option 1 (Keep Wi-Fi &amp; photos via WebUSB, ~5 seconds):</strong> Plug the frame into this computer with a USB data cable and click <strong>Restore Stock Frame</strong> above. That re-enables stock Frameo as the Home launcher and uninstalls PerchFrame Kiosk.</div>
+          <div><strong>Option 2 (Full out-of-the-box factory reset right on the frame, no computer needed):</strong> Tap the <strong>top-left corner gear icon</strong> in PerchFrame (or tap the top-left corner 5 times if hidden) → <strong>Restore Stock Frame / Factory Reset</strong> (or <strong>Android System Settings → System → Reset options → Erase all data (factory reset)</strong>).</div>
         </div>
       </details>
 
@@ -973,7 +973,7 @@
         <div class="faq-body">
           <div><strong>"USB ADB interface is busy":</strong> Only one program can claim Android's USB debugging interface at a time. If you have <code>adb</code> or Android Studio running on your computer, run <code>adb kill-server</code> in a terminal and click <strong>Connect &amp; Flash Frame</strong> again.</div>
           <div><strong>Device doesn't appear in the popup:</strong> On Frameo frames, open <strong>Frameo Settings → About → Beta Program</strong> and toggle <strong>ADB Access</strong> OFF and back ON once while plugged in (or enable <strong>USB debugging</strong> in Developer options on standard Android tablets), and use a real USB data cable (most cables bundled in frame boxes are charge-only). On Windows, Windows Update installs the standard WinUSB ADB driver automatically; on Linux desktop, ensure <code>android-udev</code> rules are installed.</div>
-          <div><strong>Using Safari or Firefox?</strong> Safari and Firefox do not support WebUSB — open this page in Chrome, Edge, or Brave, or download <a href="./setup-frame.sh" download="setup-frame.sh" style="color:var(--accent);font-weight:700">setup-frame.sh</a> (macOS / Linux / FreeBSD) or <a href="./setup-frame.ps1" download="setup-frame.ps1" style="color:var(--accent);font-weight:700">setup-frame.ps1</a> (Windows PowerShell). Both scripts auto-download <code>adb</code> and <code>perchframe-kiosk.apk</code> automatically.</div>
+          <div><strong>Using Safari or Firefox?</strong> Safari and Firefox do not support WebUSB. Open this page in Chrome, Edge, or Brave, or download <a href="./setup-frame.sh" download="setup-frame.sh" style="color:var(--accent);font-weight:700">setup-frame.sh</a> (macOS / Linux / FreeBSD) or <a href="./setup-frame.ps1" download="setup-frame.ps1" style="color:var(--accent);font-weight:700">setup-frame.ps1</a> (Windows PowerShell). Both scripts auto-download <code>adb</code> and <code>perchframe-kiosk.apk</code> automatically.</div>
         </div>
       </details>
       <details class="faq-drawer">
@@ -981,9 +981,9 @@
         <div class="faq-body">
           <div>Both helper scripts auto-download <code>adb</code> and <code>perchframe-kiosk.apk</code> for headless or multi-frame provisioning:</div>
           <div class="cli-dl-row">
-            <a class="cli-dl-btn" href="./setup-frame.sh" download="setup-frame.sh">⬇ macOS / Linux / FreeBSD (setup-frame.sh)</a>
-            <a class="cli-dl-btn" href="./setup-frame.ps1" download="setup-frame.ps1">⬇ Windows PowerShell (setup-frame.ps1)</a>
-            <a class="cli-dl-btn" href="./perchframe-kiosk.apk" download="perchframe-kiosk.apk">⬇ Signed Kiosk APK (97 KB)</a>
+            <a class="cli-dl-btn" href="./setup-frame.sh" download="setup-frame.sh">macOS / Linux / FreeBSD (setup-frame.sh)</a>
+            <a class="cli-dl-btn" href="./setup-frame.ps1" download="setup-frame.ps1">Windows PowerShell (setup-frame.ps1)</a>
+            <a class="cli-dl-btn" href="./perchframe-kiosk.apk" download="perchframe-kiosk.apk">Signed Kiosk APK (97 KB)</a>
           </div>
         </div>
       </details>
@@ -1148,26 +1148,26 @@
 
         compatBanner.className = "banner warn";
         compatBanner.innerHTML = `
-          <div><strong>Safari &amp; Firefox don't implement WebUSB:</strong> Open this page in <strong>Google Chrome</strong>, <strong>Microsoft Edge</strong>, or <strong>Brave</strong> for 1-click browser flashing — or run our standalone USB script right from here (auto-downloads <code>adb</code> and <code>perchframe-kiosk.apk</code>):</div>
+          <div><strong>Safari &amp; Firefox don't implement WebUSB:</strong> Open this page in <strong>Google Chrome</strong>, <strong>Microsoft Edge</strong>, or <strong>Brave</strong> for 1-click browser flashing, or run the standalone USB script right from here (auto-downloads <code>adb</code> and <code>perchframe-kiosk.apk</code>):</div>
           <div class="cli-fallback">
             <div>
-              <div class="cli-os-label">macOS, Linux &amp; FreeBSD (Terminal — reflects your Step 2 options below):</div>
+              <div class="cli-os-label">macOS, Linux &amp; FreeBSD (Terminal, reflects your Step 2 options below):</div>
               <div class="cli-cmd-box">
                 <code id="shOneLiner"></code>
                 <button type="button" class="cli-copy-btn" data-copy-target="shOneLiner">Copy</button>
               </div>
             </div>
             <div>
-              <div class="cli-os-label">Windows (PowerShell — or open this URL in pre-installed Microsoft Edge):</div>
+              <div class="cli-os-label">Windows (PowerShell, or open this URL in pre-installed Microsoft Edge):</div>
               <div class="cli-cmd-box">
                 <code id="psOneLiner"></code>
                 <button type="button" class="cli-copy-btn" data-copy-target="psOneLiner">Copy</button>
               </div>
             </div>
             <div class="cli-dl-row">
-              <a class="cli-dl-btn" href="./setup-frame.sh" download="setup-frame.sh">⬇ Download setup-frame.sh (macOS / Linux / FreeBSD)</a>
-              <a class="cli-dl-btn" href="./setup-frame.ps1" download="setup-frame.ps1">⬇ Download setup-frame.ps1 (Windows)</a>
-              <a class="cli-dl-btn" href="./perchframe-kiosk.apk" download="perchframe-kiosk.apk">⬇ Download APK (97 KB)</a>
+              <a class="cli-dl-btn" href="./setup-frame.sh" download="setup-frame.sh">Download setup-frame.sh (macOS / Linux / FreeBSD)</a>
+              <a class="cli-dl-btn" href="./setup-frame.ps1" download="setup-frame.ps1">Download setup-frame.ps1 (Windows)</a>
+              <a class="cli-dl-btn" href="./perchframe-kiosk.apk" download="perchframe-kiosk.apk">Download APK (97 KB)</a>
             </div>
           </div>
         `;
@@ -1272,7 +1272,7 @@
         if (mres.ok && apkBundledOption) {
           const meta = await mres.json();
           if (meta && meta.apk_version) {
-            apkBundledOption.textContent = `Bundled Release — v${meta.apk_version} (build ${meta.apk_version_code || 100})`;
+            apkBundledOption.textContent = `Bundled Release: v${meta.apk_version} (build ${meta.apk_version_code || 100})`;
           }
         }
       } catch {
@@ -1316,8 +1316,8 @@
       const localHttpsUrl = `https://${window.location.host}${window.location.pathname}${window.location.search}`;
       compatBanner.className = "banner warn";
       compatBanner.innerHTML =
-        `<div><strong>HTTPS Required for WebUSB:</strong> Chrome, Edge, and Brave disable WebUSB on plain <code>http://</code> LAN addresses. PerchFrame serves automatic local HTTPS on this exact same port — click below (and choose <strong>Advanced → Proceed</strong> once on the local self-signed certificate prompt) to unlock WebUSB right here:</div>` +
-        `<div><a class="https-cta" href="${localHttpsUrl}">🔒 Switch to Local HTTPS (${window.location.host}) →</a></div>`;
+        `<div><strong>HTTPS Required for WebUSB:</strong> Chrome, Edge, and Brave disable WebUSB on plain <code>http://</code> LAN addresses. PerchFrame serves automatic local HTTPS on this exact same port. Click below (and choose <strong>Advanced → Proceed</strong> once on the local self-signed certificate prompt) to unlock WebUSB right here:</div>` +
+        `<div><a class="https-cta" href="${localHttpsUrl}">Switch to Local HTTPS (${window.location.host}) →</a></div>`;
       flashBtn.disabled = true;
       if (restoreBtn) restoreBtn.disabled = true;
     } else if (!isWebUsbSupported()) {
@@ -1453,7 +1453,7 @@
       }, 1000);
       flashBtn.disabled = true;
       if (restoreBtn) restoreBtn.disabled = true;
-      flashBtn.textContent = "⏳ Flashing Frame…";
+      flashBtn.textContent = "Flashing Frame…";
 
       try {
         const apkBytes = await loadApkBytes();
@@ -1473,7 +1473,7 @@
           `<strong>✓ ${result.model} flashed &amp; configured!</strong>` +
           `<ol class="handoff-steps">` +
           `<li><strong>Move to wall power:</strong> Unplug the USB-C cable from your computer and plug in the frame's 5V/2A power adapter.</li>` +
-          `<li><strong>Connect Wi-Fi:</strong> If not on Wi-Fi yet, tap <strong>Open Wi-Fi Settings</strong> (or <strong>⚙ → Wi-Fi Settings</strong>), join your network, and tap <strong>← Back to PerchFrame</strong>.</li>` +
+          `<li><strong>Connect Wi-Fi:</strong> If not on Wi-Fi yet, tap <strong>Open Wi-Fi Settings</strong> (or <strong>Settings → Wi-Fi Settings</strong>), join your network, and tap <strong>← Back to PerchFrame</strong>.</li>` +
           `<li><strong>Onn 10.1" Ambient Light tip:</strong> Short-press the rear power button once to turn off the back accent LED while keeping the screen awake.</li>` +
           `</ol>`;
       } catch (err) {
@@ -1487,7 +1487,7 @@
       } finally {
         flashBtn.disabled = false;
         if (restoreBtn) restoreBtn.disabled = false;
-        flashBtn.textContent = "⚡ Connect & Flash Frame";
+        flashBtn.textContent = "Connect & Flash Frame";
       }
     });
 
@@ -1514,7 +1514,7 @@
         }, 1000);
         flashBtn.disabled = true;
         restoreBtn.disabled = true;
-        restoreBtn.textContent = "⏳ Restoring…";
+        restoreBtn.textContent = "Restoring…";
 
         try {
           const result = await restoreAndroidFrame({
@@ -1539,7 +1539,7 @@
         } finally {
           flashBtn.disabled = false;
           restoreBtn.disabled = false;
-          restoreBtn.textContent = "↺ Restore Stock Frame";
+          restoreBtn.textContent = "Restore Stock Frame";
         }
       });
     }

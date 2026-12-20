@@ -242,7 +242,7 @@
 
     <footer class="sc-footer">
       <div>
-        <strong>Bring Your Own Art Pack (<code>pack.json</code>)</strong> — Drop any folder of WebP, SVG, PNG, or JPEG plates into <code>&lt;DATA_DIR&gt;/packs/&lt;pack-id&gt;/</code> (for example public-domain Audubon plates or your own feeder photos) and PerchFrame discovers it automatically with zero code changes.
+        <strong>Bring Your Own Art Pack (<code>pack.json</code>):</strong> Drop any folder of WebP, SVG, PNG, or JPEG plates into <code>&lt;DATA_DIR&gt;/packs/&lt;pack-id&gt;/</code> (for example, public-domain Audubon plates or your own feeder photos), and PerchFrame picks them up automatically.
       </div>
     </footer>
   </div>

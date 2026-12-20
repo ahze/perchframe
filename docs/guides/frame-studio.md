@@ -1,6 +1,6 @@
 # Frame Studio & Multi-Slide Reels
 
-Every display in PerchFrame runs a **Reel** — a loop of one or more slides designed on a crisp **12×8 grid** inside **Frame Builder Studio**. You can keep a frame as simple as a single full-screen bird portrait, or mix illustrated field guides, 4-bird strips, the living Shadowbox tree, and your Field Journal into a calm room-by-room broadcast.
+Every display in PerchFrame runs a **Reel**: a loop of one or more slides built on a **12×8 grid** inside **Frame Builder Studio**. You can keep a frame as simple as a single full-screen bird portrait, or mix field guides, 4-bird strips, the Shadowbox oak tree, and your Field Journal into a rotating display.
 
 Open Studio for any frame under **Yard → Frames → select frame → Open Studio**.
 
@@ -58,12 +58,12 @@ Click **+ Widget ▾** in the top Studio toolbar to add any of the 9 built-in wi
 | Widget | Default Size | Purpose & Key Options |
 | :--- | :---: | :--- |
 | **Bird Hero** (`bird_hero`) | `6×6` | Bird artwork with optional Common Name, Scientific Name, and Confidence/Time badge (`slot`, `show_name`, `show_sci`, `show_badge`). |
-| **Field Guide** (`field_guide`) | `6×3` | Family, Habitat, Diet, Size, Song description, and curated natural-history note (`show_traits`, `show_note`). |
+| **Field Guide** (`field_guide`) | `6×3` | Family, Habitat, Diet, Size, Song description, and natural-history note (`show_traits`, `show_note`). |
 | **Recent Birds Strip** (`bird_strip`) | `12×3` | Horizontal strip of `3`–`6` unique recent species (`start_at`, `count`, `show_time`). |
 | **Last Seen Log** (`recent_log`) | `6×3` | Timestamped feed of recent detections (`limit`: `3`/`5`/`8`/`10`, `show_time`). |
 | **Hourly Activity** (`hourly_chart`) | `6×2` | Dawn Chorus bar chart of today's call activity by hour (`show_labels`). |
 | **Local Weather** (`weather`) | `3×2` | Current temperature (`°F` or `°C`), sky condition, and sunrise/sunset times (`unit`, `show_sun`). |
-| **Clock & Date** (`clock`) | `3×2` | Crisp local time (`12h` or `24h`) and weekday/date (`hour24`, `show_date`). *Tip: Omit on battery E-Ink slides so quiet wakeups skip redraws.* |
+| **Clock & Date** (`clock`) | `3×2` | Local time (`12h` or `24h`) and weekday/date (`hour24`, `show_date`). *Tip: Omit on battery E-Ink slides so quiet wakeups skip redraws.* |
 | **Yard Tally** (`yard_tally`) | `6×1` | Compact footer bar with today's species count, total calls, and optional PerchFrame stamp (`show_brand`). |
 | **Yard Header** (`yard_title`) | `6×1` | Yard title and live microphone status dot (`show_status`). |
 

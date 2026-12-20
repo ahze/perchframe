@@ -734,7 +734,7 @@
                 </div>
               </div>
             {:else}
-              <div class="sub">Curated species facts appear here.</div>
+              <div class="sub">Species facts appear here.</div>
             {/if}
           {:else if t.type === 'recent_log'}
             {#if t.show_header}<div class="kicker">Last Seen</div>{/if}
