@@ -1145,6 +1145,7 @@
     {:else if view === 'shadowbox'}
       <ShadowboxView
         state={data}
+        dockHidden={Boolean(activeFrame?.hide_dock)}
         paused={Boolean(modalSpecies || setupOpen || nightActive)}
         onPlay={handlePlay}
         {playingUrl}
@@ -1154,6 +1155,7 @@
     {:else if view === 'journal'}
       <JournalView
         state={data}
+        dockHidden={Boolean(activeFrame?.hide_dock)}
         {playingUrl}
         {isPlaying}
         {audioProgress}
@@ -1163,6 +1165,7 @@
     {:else if view === 'species'}
       <SpeciesView
         state={data}
+        dockHidden={Boolean(activeFrame?.hide_dock)}
         {range}
         onRangeChange={handleRangeChange}
         onOpenModal={openModal}

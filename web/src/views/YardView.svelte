@@ -1905,27 +1905,7 @@
                       Hardware via WallPanel ({editingFrame.wallpanel_url?.replace(/^https?:\/\//i, '')})
                     {/if}
                   </span>
-                  {#if editingFrame.native_app}
-                    <div class="apk-ota-controls">
-                      <select class="apk-ver-select" aria-label="Android app version to send" bind:value={selectedApkId}>
-                        {#each apkVersions as opt (opt.id)}
-                          <option value={opt.id}>{opt.label}{opt.sha256 ? ` · ${opt.sha256.slice(0, 8)}` : ''}</option>
-                        {/each}
-                        <option value="auto">Auto-Check Latest</option>
-                      </select>
-                      <button type="button" class="action-btn sm-btn" onclick={() => remoteCmd('update_app')}>
-                        Send Update →
-                      </button>
-                    </div>
-                  {:else if editingFrame.wallpanel_url}
-                    <button type="button" class="link-inline" onclick={openFrameAdvanced}>Change / Clear →</button>
-                  {/if}
                 </div>
-                {#if editingFrame.native_app && editingFrame.current?.ota_status}
-                  <div class="ota-live-echo">
-                    <strong>{editingFrame.name}:</strong> {editingFrame.current.ota_status}
-                  </div>
-                {/if}
                 <div class="brt-hdr">
                   <span class="st-title">Screen Brightness</span>
                   <span class="st-sub">{Math.round((brightnessVal / 255) * 100)}%</span>
@@ -2257,16 +2237,6 @@
                     <button class="action-btn sm-btn" onclick={() => remoteCmd('reload')}>Reload</button>
                   {/if}
                   {#if editingFrame.id !== 'default'}
-                    <button
-                      class="action-btn sm-btn"
-                      class:primary={detailDrawer === 'rename'}
-                      onclick={() => {
-                        renameInput = editingFrame.name;
-                        detailDrawer = detailDrawer === 'rename' ? '' : 'rename';
-                      }}
-                    >
-                      ✎ Rename
-                    </button>
                     <button
                       class="action-btn sm-btn"
                       class:primary={detailDrawer === 'pair'}
@@ -2829,13 +2799,6 @@
                   </select>
                 {/if}
               </div>
-              {#if (curDimKind === 'sun' || curWakeKind === 'sun') && !hasAnyNightBounds}
-                <div>
-                  <button type="button" class="link-btn" onclick={() => (nightBoundsOpen = !nightBoundsOpen)}>
-                    {nightBoundsOpen ? 'Hide time limits' : '+ Add earliest / latest time limits'}
-                  </button>
-                </div>
-              {/if}
             </div>
           {/if}
         </div>
@@ -3528,13 +3491,6 @@
                   </select>
                 {/if}
               </div>
-              {#if (curDimKind === 'sun' || curWakeKind === 'sun') && !hasAnyNightBounds}
-                <div>
-                  <button type="button" class="link-btn" onclick={() => (nightBoundsOpen = !nightBoundsOpen)}>
-                    {nightBoundsOpen ? 'Hide time limits' : '+ Add earliest / latest time limits'}
-                  </button>
-                </div>
-              {/if}
             </div>
           {/if}
         </div>
@@ -3574,8 +3530,8 @@
 
         <div class="setting-row">
           <div>
-            <div class="st-title">Frame Timezone &amp; Units</div>
-            <div class="st-sub">Optional local timezone and temperature override for remote family gift frames</div>
+            <div class="st-title">Frame Timezone</div>
+            <div class="st-sub">Optional local timezone override for remote displays</div>
           </div>
           <div class="ctrl-group" style="flex-wrap:wrap">
             <input

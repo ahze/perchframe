@@ -320,29 +320,34 @@
         onclick={() => onOpenModal(current)}
         onkeydown={(e) => e.key === 'Enter' && onOpenModal(current)}
       >
-        <div class="meta-row">
-          {#if current.is_life_bird}
-            <span class="meta-tag gold">★ New Life Bird!</span>
-          {:else if current.is_rare}
-            <span class="meta-tag rare">✦ Uncommon Visitor</span>
-          {:else if current.from_yesterday && !data.is_yesterday_fallback}
-            <span class="meta-tag">From yesterday</span>
-          {/if}
-          {#if current.is_critter && data.frame.critter_mode !== 'show'}
-            <span class="meta-tag critter">✦ Yard Critter</span>
-          {/if}
-          <span class="meta-tag emerald">{current.max_confidence}% match</span>
-          {#if current.last_source || current.last_time}
-            <span class="meta-tag">
-              {[current.last_source, current.last_time].filter(Boolean).join(' · ')}
-            </span>
-          {/if}
-          <span class="meta-tag">{current.count}×</span>
-        </div>
+        {#if current.is_life_bird || current.is_rare || (current.from_yesterday && !data.is_yesterday_fallback) || (current.is_critter && data.frame.critter_mode !== 'show')}
+          <div class="meta-row">
+            {#if current.is_life_bird}
+              <span class="meta-tag gold">★ New Life Bird!</span>
+            {:else if current.is_rare}
+              <span class="meta-tag rare">✦ Uncommon Visitor</span>
+            {:else if current.from_yesterday && !data.is_yesterday_fallback}
+              <span class="meta-tag">From yesterday</span>
+            {/if}
+            {#if current.is_critter && data.frame.critter_mode !== 'show'}
+              <span class="meta-tag critter">✦ Yard Critter</span>
+            {/if}
+          </div>
+        {/if}
         <h1 class="bird-name">{current.common_name}</h1>
         {#if current.scientific_name}
           <div class="bird-sci">{current.scientific_name}</div>
         {/if}
+        <div class="bird-meta">
+          {[
+            current.last_source,
+            current.last_time,
+            `${current.max_confidence}% match`,
+            `${current.count}×`
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </div>
         {#if current.blurb}
           <p class="bird-blurb">{current.blurb}</p>
         {/if}
@@ -698,6 +703,10 @@
     z-index: 5;
   }
 
+  :global(body.native-kiosk) .top-bar {
+    left: 44px;
+  }
+
   .status-pill {
     display: inline-flex;
     align-items: center;
@@ -807,6 +816,15 @@
     font-size: 21px;
     color: rgba(243, 241, 236, 0.82);
     text-shadow: 0 2px 14px rgba(0, 0, 0, 0.65);
+  }
+
+  .bird-meta {
+    margin-top: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    color: rgba(243, 241, 236, 0.72);
+    text-shadow: 0 2px 12px rgba(0, 0, 0, 0.6);
   }
 
   .bird-blurb {
@@ -1078,6 +1096,7 @@
   }
 
   :global(body.theme-paper) .gallery:not(.is-photo) .bird-sci,
+  :global(body.theme-paper) .gallery:not(.is-photo) .bird-meta,
   :global(body.theme-paper) .gallery:not(.is-photo) .bird-blurb {
     color: var(--muted);
     text-shadow: none;
