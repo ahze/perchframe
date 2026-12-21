@@ -2125,6 +2125,9 @@
                       {/if}
                     </span>
                     <span class="fleet-badges">
+                      {#if f.current?.ip}
+                        <span class="ip-pill" title="Frame LAN IP">{f.current.ip}</span>
+                      {/if}
                       <span class="fms-badge" class:kiosk={f.native_app} class:eink={f.device_type === 'eink'}>{frameKindLabel(f)}</span>
                       {#if f.id === data.frame_id && f.id !== 'default'}
                         <span class="this-tag">this</span>
@@ -2224,6 +2227,9 @@
                         <strong>{editingFrame.name}</strong>
                       {/if}
                       <span class="fms-badge" class:kiosk={editingFrame.native_app} class:eink={editingFrame.device_type === 'eink'}>{frameKindLabel(editingFrame)}</span>
+                      {#if editingFrame.current?.ip}
+                        <span class="ip-pill" title="Frame LAN IP">{editingFrame.current.ip}</span>
+                      {/if}
                       {#if renameSaved}
                         <span class="saved-tag">Saved ✓</span>
                       {/if}
@@ -6937,6 +6943,17 @@
     background: var(--surface-2);
     color: var(--text);
     border: 1px solid var(--border);
+  }
+
+  .ip-pill {
+    font-size: 11px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--muted);
   }
 
   .preview-card {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -31,10 +32,32 @@ type FrameNow struct {
 	Style        string `json:"style,omitempty"`
 	Layout       string `json:"layout,omitempty"`
 	Night        bool   `json:"night,omitempty"`
+	IP           string `json:"ip,omitempty"`
 	HasRearLight bool   `json:"has_rear_light,omitempty"`
 	OTAStatus    string `json:"ota_status,omitempty"`
 	OTAAt        string `json:"ota_at,omitempty"`
 	UpdatedAt    string `json:"updated_at,omitempty"`
+}
+
+func requestClientIP(r *http.Request) string {
+	for _, hdr := range []string{"X-Forwarded-For", "X-Real-IP"} {
+		if raw := strings.TrimSpace(r.Header.Get(hdr)); raw != "" {
+			if idx := strings.IndexByte(raw, ','); idx >= 0 {
+				raw = strings.TrimSpace(raw[:idx])
+			}
+			if ip := net.ParseIP(raw); ip != nil && !ip.IsLoopback() {
+				return ip.String()
+			}
+		}
+	}
+	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
+	if err != nil {
+		host = strings.TrimSpace(r.RemoteAddr)
+	}
+	if ip := net.ParseIP(host); ip != nil && !ip.IsLoopback() {
+		return ip.String()
+	}
+	return ""
 }
 
 // FrameProfile holds per-device display settings for one physical frame or browser.
@@ -1389,6 +1412,17 @@ echo "PerchFrame Inky frame '$FRAME_ID' (script v$PF_SCRIPT_VERSION) installed a
 		nowState.Bird = strings.TrimSpace(nowState.Bird)
 		nowState.Style = strings.TrimSpace(nowState.Style)
 		nowState.Layout = strings.TrimSpace(nowState.Layout)
+		nowState.IP = strings.TrimSpace(nowState.IP)
+		if nowState.IP != "" {
+			if ip := net.ParseIP(nowState.IP); ip != nil && !ip.IsLoopback() {
+				nowState.IP = ip.String()
+			} else {
+				nowState.IP = ""
+			}
+		}
+		if nowState.IP == "" {
+			nowState.IP = requestClientIP(r)
+		}
 		nowState.OTAStatus = strings.TrimSpace(nowState.OTAStatus)
 		if len(nowState.OTAStatus) > 360 {
 			nowState.OTAStatus = nowState.OTAStatus[:360]
@@ -1417,6 +1451,9 @@ echo "PerchFrame Inky frame '$FRAME_ID' (script v$PF_SCRIPT_VERSION) installed a
 				nowState.Style = prev.Style
 				nowState.Layout = prev.Layout
 				nowState.Night = prev.Night
+			}
+			if nowState.IP == "" && prev.IP != "" {
+				nowState.IP = prev.IP
 			}
 			if !nowState.HasRearLight && prev.HasRearLight {
 				nowState.HasRearLight = true

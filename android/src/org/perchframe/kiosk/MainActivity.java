@@ -1219,7 +1219,9 @@ public class MainActivity extends Activity {
             String shortSha = sha.length() >= 8 ? sha.substring(0, 8) : sha;
             boolean hasRear = act.hasRearLight();
             boolean rearOn = hasRear && act.readRearLight();
-            return "{\"app\":\"perchframe-kiosk\",\"bridge\":3,\"version\":\"" + act.getAppVersion() + "\",\"version_code\":" + act.getAppVersionCode() + ",\"sha256\":\"" + shortSha + "\",\"device_id\":\"" + act.getFrameDeviceId() + "\",\"day_brightness\":" + act.getSavedDayBrightness() + ",\"has_rear_light\":" + hasRear + ",\"rear_light\":" + rearOn + "}";
+            String ip = act.getDeviceIP();
+            if ("no IP".equals(ip)) ip = "";
+            return "{\"app\":\"perchframe-kiosk\",\"bridge\":3,\"version\":\"" + act.getAppVersion() + "\",\"version_code\":" + act.getAppVersionCode() + ",\"sha256\":\"" + shortSha + "\",\"device_id\":\"" + act.getFrameDeviceId() + "\",\"ip\":\"" + ip + "\",\"day_brightness\":" + act.getSavedDayBrightness() + ",\"has_rear_light\":" + hasRear + ",\"rear_light\":" + rearOn + "}";
         }
 
         @JavascriptInterface

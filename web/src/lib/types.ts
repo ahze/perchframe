@@ -136,6 +136,7 @@ export interface FrameNow {
   style?: string;
   layout?: string;
   night?: boolean;
+  ip?: string;
   has_rear_light?: boolean;
   ota_status?: string;
   ota_at?: string;

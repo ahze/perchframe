@@ -184,7 +184,7 @@ describe('PerchFrame live Chromium E2E', () => {
     }
   });
 
-  it('completes 4-step Setup Wizard, renders all 5 views, enforces Admin PIN, and loads WebUSB flasher', async () => {
+  it('completes 3-step Setup Wizard, renders all 5 views, enforces Admin PIN, and loads WebUSB flasher', async () => {
     const page = await browser!.newPage();
     const pageErrors: string[] = [];
     page.on('pageerror', (err) => pageErrors.push(err.message));
@@ -199,14 +199,9 @@ describe('PerchFrame live Chromium E2E', () => {
     await clickButtonByText(page, 'button.wiz-theme-chip', /Museum Paper/i);
     await clickButtonByText(page, '.wiz-ftr button', /Next/i);
 
-    // Step 3: Audio & quiet hours -> Next
-    await page.waitForFunction(
-      () => document.body.textContent?.includes('Quiet Hours') || document.body.textContent?.includes('Has Audio'),
-      { timeout: 5_000 }
-    );
-    await clickButtonByText(page, '.wiz-ftr button', /Next/i);
-
-    // Step 4: Set Optional Admin Passcode 2468 -> Start Watching
+    // Step 3 (Ready): Expand optional Admin Passcode drawer, set 2468 -> Start Watching
+    await page.waitForSelector('details.pin-drawer summary', { visible: true, timeout: 5_000 });
+    await page.click('details.pin-drawer summary');
     const pinSelector = 'input[aria-label="Optional Admin Passcode"]';
     await page.waitForSelector(pinSelector, { visible: true, timeout: 5_000 });
     await page.type(pinSelector, '2468');
