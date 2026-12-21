@@ -123,7 +123,7 @@
               compact={true}
             />
           {:else}
-            <img class:contain={isContainedArt} src={thumbUrl(speciesPhoto(sp.photo_url), 480)} alt={sp.common_name} loading="lazy" onerror={handleBirdImgError} />
+            <img class:contain={isContainedArt} src={thumbUrl(speciesPhoto(sp.photo_url), 480)} alt={sp.common_name} loading="lazy" decoding="async" onerror={handleBirdImgError} />
           {/if}
           <div class="count">{sp.count}×</div>
           {#if sp.is_life_bird}
@@ -232,7 +232,13 @@
     cursor: pointer;
     display: flex;
     flex-direction: column;
+    content-visibility: auto;
+    contain-intrinsic-size: 260px;
     transition: transform 0.15s ease, border-color 0.15s ease;
+  }
+
+  :global(body.native-kiosk) .card {
+    transition: none;
   }
 
   .card:hover {

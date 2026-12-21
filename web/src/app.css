@@ -164,7 +164,7 @@ select,
   touch-action: manipulation;
 }
 
-/* Cheap Android/Pi touchscreens (PowerVR GE8300 etc.) stall on backdrop-filter blur */
+/* Cheap Android/Pi touchscreens (PowerVR GE8300, Mali-G31 etc.) stall on backdrop-filter blur */
 @media (pointer: coarse) {
   :root {
     --glass: rgba(14, 18, 20, 0.92);
@@ -176,6 +176,21 @@ select,
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }
+}
+
+/* Native Android Kiosk frames may report pointer: fine; always disable blur & idle compositor loops */
+body.native-kiosk {
+  --glass: rgba(14, 18, 20, 0.94);
+}
+body.native-kiosk.theme-paper {
+  --glass: rgba(251, 248, 242, 0.96);
+}
+body.native-kiosk * {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+body.native-kiosk .live-dot {
+  animation: none;
 }
 
 html,

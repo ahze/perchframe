@@ -175,7 +175,7 @@
           class:selected={selected?.id === det.id}
           onclick={() => (selectedId = det.id)}
         >
-          <img class="thumb" class:contain={isContainedArt} class:plate={activeStyle === 'illustrated' || activeStyle === 'classic'} src={thumbUrl(journalPhoto(det.photo_url), 480)} alt={det.common_name} loading="lazy" onerror={handleBirdImgError} />
+          <img class="thumb" class:contain={isContainedArt} class:plate={activeStyle === 'illustrated' || activeStyle === 'classic'} src={thumbUrl(journalPhoto(det.photo_url), 480)} alt={det.common_name} loading="lazy" decoding="async" onerror={handleBirdImgError} />
           <div class="info">
             <div class="name">{det.common_name}</div>
             <div class="sub">{det.source}</div>

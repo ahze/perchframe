@@ -397,6 +397,10 @@
     filter: drop-shadow(0 18px 42px rgba(0, 0, 0, 0.55));
   }
 
+  :global(body.native-kiosk) .bird-img.plate-fallback {
+    filter: none;
+  }
+
   .stage {
     position: relative;
     width: 100%;

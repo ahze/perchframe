@@ -43,14 +43,15 @@ Most Wi-Fi digital photo frames running the **Frameo** app are actually fanless,
    - **Avoid older Android 6.0 / 8.1 frames (`Rockchip RK3126` / `Allwinner A33`):** Those ultra-cheap boards ship with a frozen 2016–2018 WebView (`v44–v61`) that cannot run modern web apps without root/WebView replacement.
 2. **Stick to the Frameo Ecosystem (or Stock Android Tablets):**
    - Frameo-based frames expose USB ADB directly inside Frameo via **`Settings → About → Beta Program → ADB Access`** (no swipe-down shade required), while standard Android tablets use **`Settings → About tablet → Build number (7×) → USB debugging`**.
-3. **Bring Your Own Data-Capable USB-C Cable:**
-   - Nearly every USB cable bundled inside a digital photo frame box is **charge-only** (missing the `D+`/`D-` data wires) and will never show up in your computer's WebUSB popup. Use any real phone/laptop USB data cable for the one-time 10-second flash at [perchframe.org/flash/](flash/), then plug the frame back into its included `5V/2A` wall power adapter.
+3. **Bring Your Own Data-Capable USB Cable (USB-C or Micro-USB):**
+   - Nearly every USB cable bundled inside a digital photo frame box is **charge-only** (missing the `D+`/`D-` data wires), and some models (like the Onn 10" White `SKU 100147212`, which uses **Micro-USB**) do not include a USB cable at all. Use any real phone/laptop USB data cable for the one-time 10-second flash at [perchframe.org/flash/](flash/), then plug the frame back into its included `5V/2A` wall power adapter.
 
 ### Brand-by-Brand Compatibility Matrix
 
 | Brand / Model | Typical Price | Status | Chipset / ADB Notes |
 | :--- | :---: | :---: | :--- |
-| **Walmart Onn 10.1" Wi-Fi Frameo** *(Standard & Ambient Light)* | ~$59–$69 retail *(~$35–$45 sale / open-box)* | **Tested (Recommended)** | **Allwinner A133 · Android 11/13 · 16GB · Speaker.** Enable `Frameo Settings → About → Beta Program → ADB Access` → WebUSB flashes in 10s. |
+| **Walmart Onn 10.1" Wi-Fi Frameo** *(Standard & Ambient Light, USB-C)* | ~$59–$69 retail *(~$35–$45 sale / open-box)* | **Tested (Recommended)** | **Allwinner A133 · Android 11/13 · 16GB · Speaker.** Enable `Frameo Settings → About → Beta Program → ADB Access` → WebUSB flashes in 10s. |
+| **Walmart Onn 10" Wi-Fi Frameo White** *(`SKU 100147212`, Model `107K`, Micro-USB)* | ~$39–$59 | **Tested (Recommended)** | **Rockchip RK3326 · Android 11 · WebView `v106` · 1GB RAM / 16GB · `1280×800` · Micro-USB (no USB cable in box; bring a Micro-USB data cable).** Flashes cleanly over WebUSB; display panel looks slightly crisper than the newer USB-C revision. |
 | **Pexar by Lexar (`10.1"` & `11"` 2K Anti-Glare Frameo)** | ~$89–$139 | **Compatible (Matte Screen)** | **Modern Android · Anti-glare matte IPS.** Enable ADB via Frameo `Settings → About → Beta Program → ADB Access`. |
 | **Akimart / Aeezo / NexFoto / Dragon Touch / ARZOPA** *(`10.1"`–`15.6"` Frameo)* | ~$45–$99 | **Compatible (Verify Android 10+)** | Enable ADB via Frameo `Settings → About → Beta Program → ADB Access` (or `Build number 7×`). **Check specs/About for Android 10+** (`A133`/`RK3566`); return/skip older `RK3126` Android 6.0 revisions. |
 | **Denver PFF Series (`10.1"` / `15.6"` Frameo, EU/UK)** | ~€55–€110 | **Compatible (Android 10+ models)** | Widely available European Frameo hardware; verify recent **Android 10+** revision rather than legacy Android 6.0 stock. |

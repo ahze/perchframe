@@ -548,6 +548,13 @@
     animation: fadein 0.8s ease, kenburns 24s ease-in-out infinite alternate;
   }
 
+  :global(body.native-kiosk) .backdrop {
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    animation: fadein 0.35s ease;
+  }
+
   .backdrop.illustrated {
     object-fit: contain;
     inset: 0;
@@ -563,6 +570,12 @@
   :global(body.theme-paper) .backdrop.illustrated {
     background: radial-gradient(circle at 50% 45%, #f5efe2 0%, #e5dcc9 80%);
     filter: drop-shadow(0 14px 32px rgba(24, 37, 30, 0.22));
+  }
+
+  :global(body.native-kiosk) .backdrop.illustrated,
+  :global(body.native-kiosk) .backdrop.classic,
+  :global(body.native-kiosk) .gallery.has-panel .backdrop.photo {
+    filter: none !important;
   }
 
   .drag-wrap {

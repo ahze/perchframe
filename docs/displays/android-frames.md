@@ -8,7 +8,8 @@ Repurposed Frameo-based Android photo frames (such as the **Walmart Onn 10.1"**,
 
 | Device | Typical Price | Status | Notes |
 | :--- | :---: | :--- | :--- |
-| **Walmart Onn 10.1" Wi-Fi Frameo** (`1280×800`, Standard & Ambient Light) | ~$59–$69 *(~$35–$45 sale/open-box)* | **Tested** | Allwinner A133, Android 11/13, USB-C ADB, built-in speaker, works out of the box with PerchFrame Kiosk APK |
+| **Walmart Onn 10.1" Wi-Fi Frameo** (`1280×800`, Standard & Ambient Light, USB-C) | ~$59–$69 *(~$35–$45 sale/open-box)* | **Tested** | Allwinner A133, Android 11/13, USB-C ADB, built-in speaker, works out of the box with PerchFrame Kiosk APK |
+| **Walmart Onn 10" Wi-Fi Frameo White** (`SKU 100147212`, `107K`, `1280×800`, Micro-USB) | ~$39–$59 | **Tested** | Rockchip RK3326, Android 11, WebView `v106`, 1GB RAM / 16GB, Micro-USB ADB (no USB cable included in box; bring a Micro-USB data cable), slightly nicer screen than the newer USB-C revision |
 | **Pexar by Lexar (`10.1"` / `11"` 2K Frameo)** | ~$89–$139 | **Compatible** | Matte anti-glare IPS, modern Android, unlock ADB via Frameo `Settings → About → Beta Program → ADB Access` |
 | **Akimart / Aeezo / NexFoto / Dragon Touch / ARZOPA / Denver PFF** | ~$45–$99 | **Compatible (Android 10+)** | Unlock ADB via Frameo `Settings → About → Beta Program → ADB Access` (or `Build number 7×`). Verify **Android 10+** (`A133`/`RK3566`); skip legacy Android 6.0 (`RK3126`) models |
 | **Android Tablets** (Fire HD 8/10 `2020+`, Lenovo Tab M8/M10, Galaxy Tab A7/A9) | ~$35–$119 | **Compatible** | Auto-updating WebView; works with PerchFrame Kiosk APK or any browser (enable Samsung 80% Battery Protect for 24/7 AC use) |
