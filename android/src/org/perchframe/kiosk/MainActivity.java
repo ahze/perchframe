@@ -47,7 +47,9 @@ import android.widget.FrameLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.io.BufferedReader;
+import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -59,6 +61,7 @@ import java.net.URL;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
+import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Enumeration;
 import java.util.UUID;
@@ -75,6 +78,8 @@ public class MainActivity extends Activity {
     private static final String KEY_URL = "server_url";
     private static final String KEY_HIDE_GEAR = "hide_gear";
     private static final String KEY_DAY_BRIGHTNESS = "day_brightness";
+    private static final String KEY_REAR_LIGHT = "rear_light";
+    private static final String REAR_LIGHT_NODE = "/dev/kb_pwr";
     private static final String MDNS_TYPE = "_perchframe._tcp.";
 
     private FrameLayout rootLayout;
@@ -243,6 +248,17 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        try {
+            if (Settings.System.canWrite(this)) {
+                Settings.System.putInt(getContentResolver(), Settings.System.SCREEN_OFF_TIMEOUT, 2147483647);
+                int dayBrt = getSavedDayBrightness();
+                Settings.System.putInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, dayBrt);
+            }
+        } catch (Exception ignored) {
+        }
+        if (hasRearLight()) {
+            writeRearLight(getSavedRearLight());
+        }
 
         webView = buildConfiguredWebView();
 
@@ -764,29 +780,26 @@ public class MainActivity extends Activity {
             boolean canWrite = Settings.System.canWrite(this);
             boolean gearHidden = isGearHidden();
             String gearLabel = gearHidden ? "Show Corner Gear Icon" : "Hide Corner Gear Icon (5-tap still works)";
+            boolean rearCapable = hasRearLight();
+            boolean rearOn = rearCapable && readRearLight();
+            String rearLabel = rearOn ? "Rear Ambient Light: ON (Tap to Turn Off)" : "Rear Ambient Light: OFF (Tap to Turn On)";
 
-            String[] items = canWrite
-                ? new String[] {
-                    "Find PerchFrame on Network (mDNS)",
-                    "Change Server URL",
-                    "Reload Page",
-                    gearLabel,
-                    "Check for App Update",
-                    "Wi-Fi Settings",
-                    "Android System Settings",
-                    "Restore Stock Frame / Factory Reset"
-                }
-                : new String[] {
-                    "Find PerchFrame on Network (mDNS)",
-                    "Change Server URL",
-                    "Reload Page",
-                    gearLabel,
-                    "Check for App Update",
-                    "Grant Backlight Permission",
-                    "Wi-Fi Settings",
-                    "Android System Settings",
-                    "Restore Stock Frame / Factory Reset"
-                };
+            ArrayList<String> list = new ArrayList<>();
+            list.add("Find PerchFrame on Network (mDNS)");
+            list.add("Change Server URL");
+            list.add("Reload Page");
+            list.add(gearLabel);
+            if (rearCapable) {
+                list.add(rearLabel);
+            }
+            list.add("Check for App Update");
+            if (!canWrite) {
+                list.add("Grant Backlight Permission");
+            }
+            list.add("Wi-Fi Settings");
+            list.add("Android System Settings");
+            list.add("Restore Stock Frame / Factory Reset");
+            String[] items = list.toArray(new String[0]);
 
             new AlertDialog.Builder(this)
                 .setTitle("PerchFrame v" + getAppVersion() + " \u00b7 " + getFrameDeviceId() + " (" + getDeviceIP() + ")")
@@ -807,6 +820,12 @@ public class MainActivity extends Activity {
                         applyImmersiveMode();
                     } else if (choice.startsWith("Hide Corner") || choice.startsWith("Show Corner")) {
                         setGearHidden(!gearHidden);
+                        applyImmersiveMode();
+                    } else if (choice.startsWith("Rear Ambient Light:")) {
+                        boolean next = !rearOn;
+                        saveRearLight(next);
+                        writeRearLight(next);
+                        Toast.makeText(this, next ? "Rear ambient light ON" : "Rear ambient light OFF", Toast.LENGTH_SHORT).show();
                         applyImmersiveMode();
                     } else if (choice.startsWith("Check for App")) {
                         checkForAppUpdate();
@@ -1198,7 +1217,21 @@ public class MainActivity extends Activity {
         public String getInfo() {
             String sha = act.getInstalledApkSha256();
             String shortSha = sha.length() >= 8 ? sha.substring(0, 8) : sha;
-            return "{\"app\":\"perchframe-kiosk\",\"bridge\":3,\"version\":\"" + act.getAppVersion() + "\",\"version_code\":" + act.getAppVersionCode() + ",\"sha256\":\"" + shortSha + "\",\"device_id\":\"" + act.getFrameDeviceId() + "\",\"day_brightness\":" + act.getSavedDayBrightness() + "}";
+            boolean hasRear = act.hasRearLight();
+            boolean rearOn = hasRear && act.readRearLight();
+            String ip = act.getDeviceIP();
+            if ("no IP".equals(ip)) ip = "";
+            return "{\"app\":\"perchframe-kiosk\",\"bridge\":3,\"version\":\"" + act.getAppVersion() + "\",\"version_code\":" + act.getAppVersionCode() + ",\"sha256\":\"" + shortSha + "\",\"device_id\":\"" + act.getFrameDeviceId() + "\",\"ip\":\"" + ip + "\",\"day_brightness\":" + act.getSavedDayBrightness() + ",\"has_rear_light\":" + hasRear + ",\"rear_light\":" + rearOn + "}";
+        }
+
+        @JavascriptInterface
+        public void setRearLight(final boolean on) {
+            act.runOnUiThread(() -> {
+                if (!verifyOriginOnUI()) return;
+                if (!act.hasRearLight()) return;
+                act.saveRearLight(on);
+                act.writeRearLight(on);
+            });
         }
 
         @JavascriptInterface
@@ -1255,6 +1288,9 @@ public class MainActivity extends Activity {
                         Settings.System.putInt(act.getContentResolver(), Settings.System.SCREEN_OFF_TIMEOUT, 15000);
                     }
                 } catch (Exception ignored) {
+                }
+                if (act.hasRearLight()) {
+                    act.writeRearLight(false);
                 }
             });
         }
@@ -1344,7 +1380,48 @@ public class MainActivity extends Activity {
             }
         } catch (Exception ignored) {
         }
+        if (hasRearLight()) {
+            writeRearLight(getSavedRearLight());
+        }
         applyImmersiveMode();
+    }
+
+    private boolean hasRearLight() {
+        try {
+            File f = new File(REAR_LIGHT_NODE);
+            return f.exists() && f.canWrite();
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private boolean readRearLight() {
+        try (FileInputStream fis = new FileInputStream(REAR_LIGHT_NODE)) {
+            int b = fis.read();
+            return b == '1';
+        } catch (Exception ignored) {
+            return getSavedRearLight();
+        }
+    }
+
+    private void writeRearLight(boolean on) {
+        try (FileOutputStream fos = new FileOutputStream(REAR_LIGHT_NODE)) {
+            fos.write(on ? '1' : '0');
+            fos.flush();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private boolean getSavedRearLight() {
+        SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+        return sp.getBoolean(KEY_REAR_LIGHT, false);
+    }
+
+    private void saveRearLight(boolean on) {
+        getSharedPreferences(PREFS, MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_REAR_LIGHT, on)
+            .apply();
     }
 
     private void emitOtaStatus(final String message) {

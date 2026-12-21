@@ -387,6 +387,7 @@
     getInfo?: () => string;
     setBrightness?: (level: number) => void;
     setVolume?: (percent: number) => void;
+    setRearLight?: (on: boolean) => void;
     screenOff?: () => void;
     screenOn?: () => void;
     reload?: () => void;
@@ -410,6 +411,35 @@
     Boolean(activeFrame?.layout && ((activeFrame.layout.slides?.length ?? 0) > 0 || activeFrame.layout.tiles.length > 0))
   );
 
+  function nativeBridgeInfo(): { has_rear_light?: boolean; ip?: string } | null {
+    const nb = nativeBridge();
+    if (!nb?.getInfo) return null;
+    try {
+      return JSON.parse(nb.getInfo()) as { has_rear_light?: boolean; ip?: string };
+    } catch {
+      return null;
+    }
+  }
+
+  let switchableFrames = $derived.by(() => {
+    if (!data?.frames) return [];
+    return [...data.frames].sort(
+      (a, b) =>
+        Number(a.id === 'default') - Number(b.id === 'default') ||
+        Number(Boolean(b.online)) - Number(Boolean(a.online)) ||
+        a.name.localeCompare(b.name)
+    );
+  });
+
+  function switchFrame(nextId: string) {
+    if (!nextId || nextId === frameId) return;
+    frameId = nextId;
+    userPickedView = false;
+    manualNight = null;
+    connectSSE();
+    void load(range);
+  }
+
   let lastReportedNowKey = '';
   $effect(() => {
     if (isPreview || !data || view === 'yard') return;
@@ -418,14 +448,29 @@
       view === 'gallery' && hasReelLayout && reelNowInfo
         ? reelNowInfo.bird
         : (data.species[galleryIdx]?.common_name ?? galleryBirdName);
-    const key = `${frameId}|${repView}|${bird}|${nightActive}`;
+    const info = nativeBridgeInfo();
+    const hasRearLight = Boolean(info?.has_rear_light);
+    const nativeIP = (info?.ip || '').trim();
+    const key = `${frameId}|${repView}|${bird}|${nightActive}|${hasRearLight}|${nativeIP}`;
     if (key === lastReportedNowKey) return;
     lastReportedNowKey = key;
     void reportFrameNow(frameId, {
       view: repView,
       bird,
-      night: nightActive
+      night: nightActive,
+      ...(nativeIP ? { ip: nativeIP } : {}),
+      ...(hasRearLight ? { has_rear_light: true } : {})
     });
+  });
+
+  let lastNativeRearLight: boolean | null = null;
+  $effect(() => {
+    const nb = nativeBridge();
+    if (!nb?.setRearLight || !data || !nativeBridgeInfo()?.has_rear_light) return;
+    const desired = nightActive ? false : Boolean(activeFrame?.rear_light);
+    if (lastNativeRearLight === desired) return;
+    lastNativeRearLight = desired;
+    nb.setRearLight(desired);
   });
 
   let lastNativeNight: boolean | null = null;
@@ -1333,7 +1378,29 @@
       <button class:active={view === 'journal'} aria-current={view === 'journal' ? 'page' : undefined} onclick={() => switchView('journal')}>Journal</button>
       <button class:active={view === 'species'} aria-current={view === 'species' ? 'page' : undefined} onclick={() => switchView('species')}>Species</button>
       {#if !activeFrame?.lock_frame || (data?.has_pin && data?.admin_unlocked)}
-        <button class:active={view === 'yard'} aria-current={view === 'yard' ? 'page' : undefined} onclick={() => switchView('yard')}>Yard</button>
+        <button class:active={view === 'yard'} aria-current={view === 'yard' ? 'page' : undefined} onclick={() => switchView('yard')}>
+          {#if data?.has_pin && !data?.admin_unlocked}
+            <svg class="dock-lock" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="4" y="11" width="16" height="10" rx="2" />
+              <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+            </svg>
+          {/if}
+          Yard
+        </button>
+      {/if}
+      {#if !nativeBridge() && switchableFrames.length > 1 && view !== 'yard'}
+        <span class="dock-sep" aria-hidden="true"></span>
+        <select
+          class="dock-frame-sel"
+          aria-label="Switch frame"
+          title="Switch displayed frame"
+          value={frameId}
+          onchange={(e) => switchFrame((e.currentTarget as HTMLSelectElement).value)}
+        >
+          {#each switchableFrames as sf (sf.id)}
+            <option value={sf.id}>{sf.id === 'default' ? 'House Style' : sf.name}{sf.online ? ' ●' : ''}</option>
+          {/each}
+        </select>
       {/if}
       <span class="dock-sep" aria-hidden="true"></span>
       <button
@@ -1580,6 +1647,26 @@
     flex-shrink: 0;
     background: var(--glass-border);
     margin: 0 2px;
+  }
+
+  .dock-lock {
+    vertical-align: -1px;
+    margin-right: 4px;
+    opacity: 0.8;
+  }
+
+  .dock-frame-sel {
+    appearance: auto;
+    border: 1px solid var(--glass-border);
+    background: color-mix(in srgb, var(--surface-2) 70%, transparent);
+    color: var(--text);
+    padding: 6px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    max-width: 150px;
+    cursor: pointer;
+    font-family: inherit;
   }
 
   .dock button.dock-night {

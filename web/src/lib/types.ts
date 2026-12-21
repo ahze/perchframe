@@ -136,6 +136,8 @@ export interface FrameNow {
   style?: string;
   layout?: string;
   night?: boolean;
+  ip?: string;
+  has_rear_light?: boolean;
   ota_status?: string;
   ota_at?: string;
   updated_at?: string;
@@ -271,6 +273,7 @@ export interface FrameProfile {
   has_audio: boolean;
   hide_dock: boolean;
   lock_frame?: boolean;
+  rear_light?: boolean;
   tv_mat?: boolean;
   ui_scale?: number;
   wallpanel_url?: string;

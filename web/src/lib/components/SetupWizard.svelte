@@ -1,15 +1,9 @@
 <script lang="ts">
-  // Guided setup wizard: four short screens, clickable stepper when re-opening,
-  // every write goes through /api/settings.
+  // Guided 3-step setup wizard: Bird Source -> Look & Art -> Ready.
+  // Per-frame hardware controls (sound, night sleep, WallPanel) live in Yard -> Frames.
   import { untrack } from 'svelte';
   import { probeBirdNET, setAdminPIN } from '../api';
-  import type { CritterMode, MediaStyle, NightMode, ThemeMode, UISettings, WeatherInfo } from '../types';
-  import {
-    effectiveDimKind,
-    effectiveWakeKind,
-    formatClockMinutes,
-    resolveNightWindow
-  } from '../night';
+  import type { MediaStyle, ThemeMode, UISettings, WeatherInfo } from '../types';
   import { FRAME_THEMES } from '../yardTheme';
 
   interface Props {
@@ -28,7 +22,6 @@
   let {
     open,
     settings,
-    weather,
     hasPin = false,
     envManagedPin = false,
     envManagedBirdNET = false,
@@ -39,64 +32,13 @@
 
   type SourceKind = 'birdnet-go' | 'birdnet-pi' | 'birdweather' | 'demo';
 
-  const STEPS = ['Bird Source', 'Look & Art', 'Frame & Night', 'Ready'];
-  const HOURS = Array.from({ length: 24 }, (_, h) => ({
-    value: h,
-    label: h === 0 ? '12 AM' : h < 12 ? `${h} AM` : h === 12 ? '12 PM' : `${h - 12} PM`
-  }));
-
-  const SUN_OFFSETS = [
-    { value: -120, label: '−2h' },
-    { value: -60, label: '−1h' },
-    { value: -30, label: '−30m' },
-    { value: 0, label: 'Exact' },
-    { value: 30, label: '+30m' },
-    { value: 60, label: '+1h' },
-    { value: 120, label: '+2h' },
-    { value: 180, label: '+3h' },
-    { value: 240, label: '+4h' }
-  ];
-
-  const DIM_BOUND_OPTIONS: Array<{ value: string; label: string }> = [
-    { value: '', label: 'No limit' },
-    { value: '17:00', label: '5:00 PM' },
-    { value: '18:00', label: '6:00 PM' },
-    { value: '19:00', label: '7:00 PM' },
-    { value: '19:30', label: '7:30 PM' },
-    { value: '20:00', label: '8:00 PM' },
-    { value: '20:30', label: '8:30 PM' },
-    { value: '21:00', label: '9:00 PM' },
-    { value: '21:30', label: '9:30 PM' },
-    { value: '22:00', label: '10:00 PM' },
-    { value: '22:30', label: '10:30 PM' },
-    { value: '23:00', label: '11:00 PM' },
-    { value: '23:30', label: '11:30 PM' },
-    { value: '00:00', label: '12:00 AM' }
-  ];
-
-  const WAKE_BOUND_OPTIONS: Array<{ value: string; label: string }> = [
-    { value: '', label: 'No limit' },
-    { value: '05:00', label: '5:00 AM' },
-    { value: '05:30', label: '5:30 AM' },
-    { value: '06:00', label: '6:00 AM' },
-    { value: '06:30', label: '6:30 AM' },
-    { value: '07:00', label: '7:00 AM' },
-    { value: '07:30', label: '7:30 AM' },
-    { value: '08:00', label: '8:00 AM' },
-    { value: '08:30', label: '8:30 AM' },
-    { value: '09:00', label: '9:00 AM' },
-    { value: '09:30', label: '9:30 AM' },
-    { value: '10:00', label: '10:00 AM' },
-    { value: '10:30', label: '10:30 AM' },
-    { value: '11:00', label: '11:00 AM' },
-    { value: '12:00', label: '12:00 PM' }
-  ];
+  const STEPS = ['Bird Source', 'Look & Art', 'Ready'];
 
   const ART_PACKS: { id: MediaStyle; name: string; desc: string }[] = [
-    { id: 'paperbirb', name: 'PaperBIRB', desc: 'Cut-paper birds with weather & seasonal props' },
-    { id: 'classic', name: 'Classic Cuts', desc: '1,500+ vintage 1800s ornithological cutouts' },
-    { id: 'illustrated', name: 'Inky Plates', desc: 'Hand-illustrated field-guide plates (205 species)' },
-    { id: 'photo', name: 'HD Photos', desc: 'Wildlife photography from iNaturalist & Wikipedia' }
+    { id: 'paperbirb', name: 'PaperBIRB', desc: 'Cut-paper birds & Shadowbox scenes' },
+    { id: 'classic', name: 'Classic Cuts', desc: 'Vintage 1800s ornithological cutouts' },
+    { id: 'illustrated', name: 'Inky Plates', desc: 'Hand-illustrated field-guide plates' },
+    { id: 'photo', name: 'Wildlife Photos', desc: 'Real photography from iNaturalist' }
   ];
 
   function artPreviewUrl(st: MediaStyle): string {
@@ -105,7 +47,7 @@
       sci: 'Cardinalis cardinalis',
       style: st,
       order: st,
-      w: '240'
+      w: '280'
     });
     return `/api/photo/northern-cardinal.jpg?${q.toString()}`;
   }
@@ -116,72 +58,11 @@
   let title = $state('');
   let theme = $state<ThemeMode>('dark');
   let selectedPacks = $state<MediaStyle[]>(['paperbirb', 'classic', 'illustrated', 'photo']);
-  let nightMode = $state<NightMode>('off');
-  let nightStart = $state(21);
-  let nightEnd = $state(6);
-  let sunsetOffsetMin = $state(0);
-  let sunriseOffsetMin = $state(0);
-  let nightDimKind = $state<'sun' | 'fixed'>('sun');
-  let nightWakeKind = $state<'sun' | 'fixed'>('sun');
-  let nightDimNotBefore = $state('');
-  let nightDimNotAfter = $state('');
-  let nightWakeNotBefore = $state('');
-  let nightWakeNotAfter = $state('');
-  let nightBoundsOpen = $state(false);
-  let hasAudio = $state(true);
-  let chime = $state(false);
-  let critterMode = $state<CritterMode>('badge');
-  let wallpanelUrl = $state('');
   let pinInput = $state('');
   let removePinRequested = $state(false);
+  let pinDrawerOpen = $state(false);
 
   let pinTooShort = $derived(pinInput.trim().length > 0 && pinInput.trim().length < 4);
-
-  let hasAnyNightBounds = $derived(
-    Boolean(nightDimNotBefore || nightDimNotAfter || nightWakeNotBefore || nightWakeNotAfter)
-  );
-  let wizNightWindow = $derived(
-    resolveNightWindow(
-      {
-        night_mode: nightMode,
-        night_start: nightStart,
-        night_end: nightEnd,
-        sunset_offset_min: sunsetOffsetMin,
-        sunrise_offset_min: sunriseOffsetMin,
-        night_dim_kind: nightDimKind,
-        night_wake_kind: nightWakeKind,
-        night_dim_not_before: nightDimNotBefore,
-        night_dim_not_after: nightDimNotAfter,
-        night_wake_not_before: nightWakeNotBefore,
-        night_wake_not_after: nightWakeNotAfter
-      },
-      weather
-    )
-  );
-
-  function setWizNightEnabled(enabled: boolean) {
-    if (!enabled) {
-      nightMode = 'off';
-      return;
-    }
-    if (nightStart === nightEnd) {
-      nightStart = 21;
-      nightEnd = 7;
-    }
-    nightMode = nightDimKind === 'sun' || nightWakeKind === 'sun' ? 'sun' : 'custom';
-  }
-
-  function setWizDimKind(kind: 'sun' | 'fixed') {
-    nightDimKind = kind;
-    if (nightStart === nightEnd) nightStart = 21;
-    nightMode = kind === 'sun' || nightWakeKind === 'sun' ? 'sun' : 'custom';
-  }
-
-  function setWizWakeKind(kind: 'sun' | 'fixed') {
-    nightWakeKind = kind;
-    if (nightStart === nightEnd) nightEnd = 7;
-    nightMode = nightDimKind === 'sun' || kind === 'sun' ? 'sun' : 'custom';
-  }
 
   let probing = $state(false);
   let probeResult = $state<{ ok: boolean; msg: string } | null>(null);
@@ -264,46 +145,9 @@
         } else {
           selectedPacks = [...allIds];
         }
-        nightStart = settings.night_start ?? 21;
-        nightEnd = settings.night_end ?? 6;
-        nightMode = settings.night_mode || 'off';
-        sunsetOffsetMin = settings.sunset_offset_min ?? 0;
-        sunriseOffsetMin = settings.sunrise_offset_min ?? 0;
-        nightDimKind =
-          settings.night_dim_kind === 'sun' || settings.night_dim_kind === 'fixed'
-            ? settings.night_dim_kind
-            : nightMode === 'off'
-              ? 'sun'
-              : effectiveDimKind({
-                  night_mode: nightMode,
-                  night_start: nightStart,
-                  night_end: nightEnd,
-                  night_dim_kind: settings.night_dim_kind
-                });
-        nightWakeKind =
-          settings.night_wake_kind === 'sun' || settings.night_wake_kind === 'fixed'
-            ? settings.night_wake_kind
-            : nightMode === 'off'
-              ? 'sun'
-              : effectiveWakeKind({
-                  night_mode: nightMode,
-                  night_start: nightStart,
-                  night_end: nightEnd,
-                  night_wake_kind: settings.night_wake_kind
-                });
-        nightDimNotBefore = settings.night_dim_not_before ?? '';
-        nightDimNotAfter = settings.night_dim_not_after ?? '';
-        nightWakeNotBefore = settings.night_wake_not_before ?? '';
-        nightWakeNotAfter = settings.night_wake_not_after ?? '';
-        nightBoundsOpen = Boolean(
-          nightDimNotBefore || nightDimNotAfter || nightWakeNotBefore || nightWakeNotAfter
-        );
-        hasAudio = settings.has_audio !== false;
-        chime = hasAudio ? Boolean(settings.chime) : false;
-        critterMode = settings.critter_mode ?? 'badge';
-        wallpanelUrl = settings.wallpanel_url || '';
         pinInput = '';
         removePinRequested = false;
+        pinDrawerOpen = Boolean(hasPin || envManagedPin);
         probeResult = null;
         allowUnverifiedNext = false;
         saveError = '';
@@ -333,10 +177,9 @@
     saveError = '';
     probeResult = null;
     if (kind === 'demo') {
-      // Never overwrite savedGoInput / birdnetUrl when clicking Demo Yard to explore
       probeResult = {
         ok: true,
-        msg: 'Built-in simulated backyard birds & weather (no hardware required).'
+        msg: 'Built-in sample backyard birds & weather (no microphone required).'
       };
     } else if (kind === 'birdweather') {
       birdnetUrl = savedBwInput;
@@ -360,7 +203,7 @@
       }
       const isLocalhost = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(normalized);
       const hint = isLocalhost
-        ? " (if PerchFrame is running in Docker/Podman, enter your server's LAN IP such as http://192.168.1.50:8080, use --network host, or pick Demo Yard above)"
+        ? ' — try your server LAN IP (e.g. http://192.168.1.50:8080) or pick Demo Yard above.'
         : '';
       probeResult = { ok: false, msg: `${res.error || 'Could not reach bird source'}${hint}` };
       return false;
@@ -402,7 +245,7 @@
     }
     const trimmedPin = pinInput.trim();
     if (!envManagedPin && trimmedPin.length > 0 && trimmedPin.length < 4) {
-      saveError = 'Passcode must be at least 4 characters (or leave blank to keep LAN-open).';
+      saveError = 'Passcode must be at least 4 digits (or leave blank to keep LAN-open).';
       return;
     }
     saving = true;
@@ -427,36 +270,15 @@
           : settings.default_media_mode === 'rotate'
             ? 'rotate'
             : 'random';
-      const effNightMode: NightMode =
-        nightMode === 'off'
-          ? 'off'
-          : nightDimKind === 'sun' || nightWakeKind === 'sun'
-            ? 'sun'
-            : 'custom';
       await onSave({
         ...settings,
         setup_completed: true,
         title: title.trim() || 'Backyard Birds',
         birdnet_url: normalizedUrl,
-        wallpanel_url: '',
         theme,
         media_style: chosenStyle,
         enabled_media: orderedMedia,
-        default_media_mode: nextMode,
-        night_mode: effNightMode,
-        night_start: Number(nightStart),
-        night_end: Number(nightEnd),
-        sunset_offset_min: Number(sunsetOffsetMin),
-        sunrise_offset_min: Number(sunriseOffsetMin),
-        night_dim_kind: nightDimKind,
-        night_wake_kind: nightWakeKind,
-        night_dim_not_before: nightDimNotBefore,
-        night_dim_not_after: nightDimNotAfter,
-        night_wake_not_before: nightWakeNotBefore,
-        night_wake_not_after: nightWakeNotAfter,
-        critter_mode: critterMode,
-        has_audio: hasAudio,
-        chime: hasAudio ? chime : false
+        default_media_mode: nextMode
       });
       onClose();
     } catch (e) {
@@ -555,7 +377,7 @@
               class:done={i < step}
               onclick={() => (step = i)}
             >
-              {i + 1} {s}
+              {i + 1}. {s}
             </button>
           {/each}
         </div>
@@ -563,7 +385,7 @@
 
       <div class="wiz-body">
         {#if step === 0}
-          <p class="lead">Choose where PerchFrame gets your backyard bird detections.</p>
+          <p class="lead">Choose where PerchFrame gets your backyard bird sightings.</p>
           {#if envManagedBirdNET}
             <div class="probe-msg ok">✓ Bird source is pre-configured by your container environment (<code>{settings.birdnet_url}</code>).</div>
           {/if}
@@ -577,7 +399,7 @@
               onclick={() => pickSourceKind('birdnet-go')}
             >
               <div class="sc-title">BirdNET-Go</div>
-              <div class="sc-sub">Live stream, audio &amp; verify</div>
+              <div class="sc-sub">Local mic or camera stream</div>
             </button>
             <button
               type="button"
@@ -597,7 +419,7 @@
               onclick={() => pickSourceKind('birdweather')}
             >
               <div class="sc-title">BirdWeather</div>
-              <div class="sc-sub">Public PUC / station ID</div>
+              <div class="sc-sub">Your station or public ID</div>
             </button>
             <button
               type="button"
@@ -607,44 +429,44 @@
               onclick={() => pickSourceKind('demo')}
             >
               <div class="sc-title">Demo Yard</div>
-              <div class="sc-sub">Try with zero hardware</div>
+              <div class="sc-sub">Sample birds, no hardware</div>
             </button>
           </div>
 
           {#if sourceKind !== 'demo'}
-          <div class="field">
-            <label for="bnUrl">
-              {sourceKind === 'birdweather' ? 'BirdWeather Station ID' : sourceKind === 'birdnet-pi' ? 'BirdNET-Pi Hostname or IP' : 'BirdNET-Go Address'}
-            </label>
-            <div class="inline-row">
-              <input
-                id="bnUrl"
-                type="text"
-                disabled={envManagedBirdNET}
-                bind:value={birdnetUrl}
-                placeholder={sourceKind === 'birdweather' ? 'e.g. 12345' : sourceKind === 'birdnet-pi' ? 'e.g. birdnetpi.local or 192.168.1.40' : 'http://127.0.0.1:8080'}
-              />
-              <button type="button" class="action-btn primary" disabled={probing} onclick={runProbe}>
-                {probing ? 'Testing...' : 'Test Connection'}
-              </button>
-            </div>
-            {#if probeResult}
-              <div class="probe-msg" class:ok={probeResult.ok} class:err={!probeResult.ok}>
-                {probeResult.ok ? '✓' : '✕'} {probeResult.msg}
-                {#if !probeResult.ok && allowUnverifiedNext}
-                  <div style="margin-top:4px;font-size:12px;opacity:0.9">
-                    Station offline right now? Click <strong>Next →</strong> again to continue anyway, or pick <strong>Demo Yard</strong> above.
-                  </div>
-                {/if}
+            <div class="field">
+              <label for="bnUrl">
+                {sourceKind === 'birdweather' ? 'BirdWeather Station ID' : sourceKind === 'birdnet-pi' ? 'BirdNET-Pi Hostname or IP' : 'BirdNET-Go Address'}
+              </label>
+              <div class="inline-row">
+                <input
+                  id="bnUrl"
+                  type="text"
+                  disabled={envManagedBirdNET}
+                  bind:value={birdnetUrl}
+                  placeholder={sourceKind === 'birdweather' ? 'e.g. 12345' : sourceKind === 'birdnet-pi' ? 'e.g. birdnetpi.local or 192.168.1.40' : 'http://127.0.0.1:8080'}
+                />
+                <button type="button" class="action-btn" disabled={probing} onclick={runProbe}>
+                  {probing ? 'Testing...' : 'Test'}
+                </button>
               </div>
-            {/if}
-          </div>
+              {#if probeResult}
+                <div class="probe-msg" class:ok={probeResult.ok} class:err={!probeResult.ok}>
+                  {probeResult.ok ? '✓' : '✕'} {probeResult.msg}
+                  {#if !probeResult.ok && allowUnverifiedNext}
+                    <div style="margin-top:4px;font-size:12px;opacity:0.9">
+                      Station offline right now? Click <strong>Next →</strong> again to continue anyway, or pick <strong>Demo Yard</strong> above.
+                    </div>
+                  {/if}
+                </div>
+              {/if}
+            </div>
           {:else if replacingLiveWithDemo}
             <div class="probe-msg err">
               {#if confirmDemoSwitch}
-                <strong>Confirm switch to Demo Yard?</strong> This will replace your live station (<code>{settings.birdnet_url}</code>) with simulated demo birds. Click <strong>Save</strong> again to confirm, or select <strong>BirdNET-Go</strong> above to keep your live station.
+                <strong>Confirm switch to Demo Yard?</strong> This replaces your live station (<code>{settings.birdnet_url}</code>) with sample birds. Click <strong>Save</strong> again to confirm, or pick <strong>BirdNET-Go</strong> above to keep your live station.
               {:else}
-                Your yard is currently connected to <code>{settings.birdnet_url}</code>. Saving <strong>Demo Yard</strong> will replace live detections with simulated birds.
+                Your yard is currently connected to <code>{settings.birdnet_url}</code>. Saving <strong>Demo Yard</strong> will replace live sightings with sample birds.
               {/if}
             </div>
           {:else if probeResult}
@@ -653,9 +475,7 @@
             </div>
           {/if}
         {:else if step === 1}
-          <p class="lead">
-            Choose how PerchFrame looks on your kitchen counter or wall.{settings.setup_completed ? ' (Applies to House Style; custom room frames keep their own overrides.)' : ''}
-          </p>
+          <p class="lead">Pick your yard title, theme, and the artwork styles you want to see.</p>
           <div class="field">
             <label for="yardTitle">Yard Title</label>
             <input id="yardTitle" type="text" bind:value={title} placeholder="Backyard Birds" />
@@ -688,9 +508,9 @@
                 <div class="lbl">Artwork Styles</div>
                 <div class="sub">
                   {#if selectedPacks.length === 1}
-                    Showing only <strong>{ART_PACKS.find((p) => p.id === selectedPacks[0])?.name}</strong>. Select more to mix styles automatically.
+                    Showing <strong>{ART_PACKS.find((p) => p.id === selectedPacks[0])?.name}</strong> — click more cards to mix styles.
                   {:else}
-                    Mixing <strong>{selectedPacks.length} of {ART_PACKS.length}</strong> selected styles across your display (customizable per slide in Studio).
+                    Mixing <strong>{selectedPacks.length} of {ART_PACKS.length}</strong> selected styles automatically.
                   {/if}
                 </div>
               </div>
@@ -715,7 +535,7 @@
                   type="button"
                   role="checkbox"
                   aria-checked={isChecked}
-                  class="art-card art-card-row"
+                  class="art-card"
                   class:active={isChecked}
                   onclick={() => toggleArtPack(pack.id)}
                 >
@@ -726,274 +546,106 @@
                     aria-hidden="true"
                   >
                     <img src={artPreviewUrl(pack.id)} alt="" loading="eager" />
+                    <span class="wiz-check" class:on={isChecked}>{isChecked ? '✓' : ''}</span>
                   </span>
                   <div class="art-copy">
                     <div class="sc-title">{pack.name}</div>
                     <div class="sc-sub">{pack.desc}</div>
                   </div>
-                  <span class="wiz-check" class:on={isChecked} aria-hidden="true">{isChecked ? '✓' : ''}</span>
                 </button>
               {/each}
             </div>
           </div>
-        {:else if step === 2}
-          <p class="lead">Configure audio, non-bird detections, and quiet hours for your House Style (identical to <strong>Yard → Frames</strong>).</p>
-
-          <div class="row-between">
-            <div>
-              <div class="lbl">Speaker &amp; Arrival Chime</div>
-              <div class="sub">Hide Play Call on speakerless frames, or play a soft chime when a new bird sings</div>
-            </div>
-            <div class="inline-row">
-              <div class="seg">
-                <button type="button" class:active={hasAudio} onclick={() => (hasAudio = true)}>Has Audio</button>
-                <button
-                  type="button"
-                  class:active={!hasAudio}
-                  onclick={() => {
-                    hasAudio = false;
-                    chime = false;
-                  }}
-                >
-                  No Audio
-                </button>
-              </div>
-              {#if hasAudio}
-                <div class="seg">
-                  <button type="button" class:active={!chime} onclick={() => (chime = false)}>Mute</button>
-                  <button type="button" class:active={chime} onclick={() => (chime = true)}>Chime</button>
-                </div>
-              {/if}
-            </div>
-          </div>
-
-          <div class="row-between">
-            <div>
-              <div class="lbl">Non-Bird Detections</div>
-              <div class="sub">Coyotes, squirrels &amp; frogs heard on your bird station</div>
-            </div>
-            <div class="seg">
-              <button type="button" class:active={critterMode === 'hide'} onclick={() => (critterMode = 'hide')}>Hide</button>
-              <button type="button" class:active={critterMode === 'badge'} onclick={() => (critterMode = 'badge')}>Badge</button>
-              <button type="button" class:active={critterMode === 'show'} onclick={() => (critterMode = 'show')}>Show</button>
-            </div>
-          </div>
-
-          <div class="night-block">
-            <div class="row-between">
-              <div>
-                <div class="lbl">Night Schedule</div>
-                <div class="sub">
-                  {#if nightMode === 'off'}
-                    Disabled (stays awake all night)
-                  {:else if !weather?.available && (nightDimKind === 'sun' || nightWakeKind === 'sun')}
-                    Auto-dims at local sunset and wakes at sunrise using your station location
-                  {:else if wizNightWindow.active}
-                    Today: Dim at {formatClockMinutes(wizNightWindow.dimMin)} · Wake at {formatClockMinutes(wizNightWindow.wakeMin)}
-                  {:else}
-                    Dim and wake times are identical (stays awake)
-                  {/if}
-                </div>
-              </div>
-              <div class="seg">
-                <button type="button" class:active={nightMode === 'off'} onclick={() => setWizNightEnabled(false)}>Off</button>
-                <button type="button" class:active={nightMode !== 'off'} onclick={() => setWizNightEnabled(true)}>Scheduled</button>
-              </div>
-            </div>
-
-            {#if nightMode !== 'off'}
-              <div class="night-rules">
-                <div class="night-rule-row">
-                  <span class="rule-lbl">Dim</span>
-                  <select
-                    class="hour-sel"
-                    aria-label="Dim trigger"
-                    value={nightDimKind}
-                    onchange={(e) => setWizDimKind((e.currentTarget as HTMLSelectElement).value as 'sun' | 'fixed')}
-                  >
-                    <option value="sun">Sunset</option>
-                    <option value="fixed">Fixed time</option>
-                  </select>
-                  {#if nightDimKind === 'sun'}
-                    <select class="hour-sel" aria-label="Sunset offset" bind:value={sunsetOffsetMin}>
-                      {#each SUN_OFFSETS as o}
-                        <option value={o.value}>{o.label}</option>
-                      {/each}
-                    </select>
-                    {#if nightBoundsOpen || hasAnyNightBounds}
-                      <label class="off-item">
-                        <span>not before</span>
-                        <select class="hour-sel" aria-label="Never dim before" bind:value={nightDimNotBefore}>
-                          {#each DIM_BOUND_OPTIONS as o}
-                            <option value={o.value}>{o.label}</option>
-                          {/each}
-                        </select>
-                      </label>
-                      <label class="off-item">
-                        <span>not after</span>
-                        <select class="hour-sel" aria-label="Never dim after" bind:value={nightDimNotAfter}>
-                          {#each DIM_BOUND_OPTIONS as o}
-                            <option value={o.value}>{o.label}</option>
-                          {/each}
-                        </select>
-                      </label>
-                    {/if}
-                  {:else}
-                    <select class="hour-sel" aria-label="Fixed dim hour" bind:value={nightStart}>
-                      {#each HOURS as h}
-                        <option value={h.value}>{h.label}</option>
-                      {/each}
-                    </select>
-                  {/if}
-                </div>
-
-                <div class="night-rule-row">
-                  <span class="rule-lbl">Wake</span>
-                  <select
-                    class="hour-sel"
-                    aria-label="Wake trigger"
-                    value={nightWakeKind}
-                    onchange={(e) => setWizWakeKind((e.currentTarget as HTMLSelectElement).value as 'sun' | 'fixed')}
-                  >
-                    <option value="sun">Sunrise</option>
-                    <option value="fixed">Fixed time</option>
-                  </select>
-                  {#if nightWakeKind === 'sun'}
-                    <select class="hour-sel" aria-label="Sunrise offset" bind:value={sunriseOffsetMin}>
-                      {#each SUN_OFFSETS as o}
-                        <option value={o.value}>{o.label}</option>
-                      {/each}
-                    </select>
-                    {#if nightBoundsOpen || hasAnyNightBounds}
-                      <label class="off-item">
-                        <span>not before</span>
-                        <select class="hour-sel" aria-label="Never wake before" bind:value={nightWakeNotBefore}>
-                          {#each WAKE_BOUND_OPTIONS as o}
-                            <option value={o.value}>{o.label}</option>
-                          {/each}
-                        </select>
-                      </label>
-                      <label class="off-item">
-                        <span>not after</span>
-                        <select class="hour-sel" aria-label="Never wake after" bind:value={nightWakeNotAfter}>
-                          {#each WAKE_BOUND_OPTIONS as o}
-                            <option value={o.value}>{o.label}</option>
-                          {/each}
-                        </select>
-                      </label>
-                    {/if}
-                  {:else}
-                    <select class="hour-sel" aria-label="Fixed wake hour" bind:value={nightEnd}>
-                      {#each HOURS as h}
-                        <option value={h.value}>{h.label}</option>
-                      {/each}
-                    </select>
-                  {/if}
-                </div>
-
-                {#if (nightDimKind === 'sun' || nightWakeKind === 'sun') && !hasAnyNightBounds}
-                  <div>
-                    <button type="button" class="link-btn" onclick={() => (nightBoundsOpen = !nightBoundsOpen)}>
-                      {nightBoundsOpen ? 'Hide time limits' : '+ Add earliest / latest time limits'}
-                    </button>
-                  </div>
-                {/if}
-              </div>
-            {/if}
-          </div>
-
-          <p class="sub">
-            Using an Android photo frame?
-            <a class="ext-link" href={localFlasherUrl} target="_blank" rel="noopener noreferrer">Flash PerchFrame Kiosk in your browser ↗</a>
-            for automatic Wi-Fi discovery and hardware backlight sleep, or add a WallPanel / Fully Kiosk URL under <strong>Yard → Frames</strong>.
-          </p>
         {:else}
-          <p class="lead">Everything is ready. Open this address on any tablet, TV browser, or kiosk frame:</p>
+          <p class="lead">Your yard is ready. Open this address on any frame, tablet, or TV on your network:</p>
           <div class="inline-row">
             <div class="url-box">{typeof window !== 'undefined' ? window.location.origin : 'http://perchframe:8082'}</div>
             <button type="button" class="action-btn" onclick={copyFrameUrl}>{copied ? 'Copied ✓' : 'Copy'}</button>
           </div>
 
-          <div class="inline-row" style="flex-wrap:wrap;gap:8px">
-            <a class="action-btn" href={localFlasherUrl} target="_blank" rel="noopener noreferrer">
+          <div class="quiet-links">
+            <a class="ext-link" href={localFlasherUrl} target="_blank" rel="noopener noreferrer">
               Flash an Android Frame ↗
             </a>
-            <span class="sub">Or pair a TRMNL / Raspberry Pi E-Ink display anytime under <strong>Yard → Frames</strong>.</span>
+            <span class="sep">·</span>
+            <span class="sub">Pair E-Ink displays or tune per-frame sound &amp; night sleep anytime in <strong>Yard → Frames</strong>.</span>
           </div>
 
-          <div class="pin-suggest-box">
-            <div class="row-between">
-              <div>
-                <div class="lbl-row">
-                  <span class="lbl">Admin Passcode</span>
-                  {#if envManagedPin}
-                    <span class="sug-pill ok">Environment Managed</span>
-                  {:else if hasPin && !removePinRequested}
-                    <span class="sug-pill ok">✓ Active</span>
-                  {:else}
-                    <span class="sug-pill">Suggested · Optional</span>
-                  {/if}
-                </div>
+          <details class="pin-drawer" bind:open={pinDrawerOpen}>
+            <summary>
+              <span class="lbl-row">
+                <span class="lbl">Admin Passcode</span>
+                {#if envManagedPin}
+                  <span class="sug-pill ok">Environment Managed</span>
+                {:else if hasPin && !removePinRequested}
+                  <span class="sug-pill ok">✓ Active</span>
+                {:else}
+                  <span class="sug-pill">Optional</span>
+                {/if}
+              </span>
+            </summary>
+
+            <div class="pin-drawer-body">
+              <div class="row-between">
                 <div class="sub">
                   {#if envManagedPin}
                     Managed via <code>PERCHFRAME_ADMIN_PIN</code> environment variable.
                   {:else}
-                    Protects Yard settings, remote frame controls, and Verify/Dismiss actions on shared Wi-Fi. Wall frames and Today/Badges views stay open.
+                    Protects Yard settings and remote frame controls on shared Wi-Fi. Live bird views stay open.
                   {/if}
                 </div>
+                {#if !envManagedPin && hasPin && !removePinRequested}
+                  <button
+                    type="button"
+                    class="action-btn sm"
+                    onclick={() => {
+                      removePinRequested = true;
+                      pinInput = '';
+                    }}
+                  >
+                    Remove Passcode
+                  </button>
+                {:else if !envManagedPin && removePinRequested}
+                  <button
+                    type="button"
+                    class="action-btn sm"
+                    onclick={() => {
+                      removePinRequested = false;
+                    }}
+                  >
+                    Keep Existing
+                  </button>
+                {/if}
               </div>
-              {#if !envManagedPin && hasPin && !removePinRequested}
-                <button
-                  type="button"
-                  class="action-btn"
-                  onclick={() => {
-                    removePinRequested = true;
-                    pinInput = '';
+
+              {#if !envManagedPin}
+                <input
+                  type="password"
+                  inputmode="numeric"
+                  pattern="[0-9]*"
+                  maxlength="12"
+                  autocomplete="new-password"
+                  aria-label="Optional Admin Passcode"
+                  value={pinInput}
+                  oninput={(e) => {
+                    pinInput = e.currentTarget.value.replace(/\D+/g, '');
+                    if (pinInput.length > 0) removePinRequested = false;
                   }}
-                >
-                  Remove Passcode
-                </button>
-              {:else if !envManagedPin && removePinRequested}
-                <button
-                  type="button"
-                  class="action-btn"
-                  onclick={() => {
-                    removePinRequested = false;
-                  }}
-                >
-                  Keep Existing Passcode
-                </button>
+                  placeholder={
+                    removePinRequested
+                      ? 'Passcode will be removed on Save (or enter 4+ digits for a new one)'
+                      : hasPin
+                        ? 'Enter new 4+ digit passcode to change, or leave blank to keep'
+                        : 'Optional 4+ digit passcode (leave blank to keep LAN-open)'
+                  }
+                />
+                {#if pinTooShort}
+                  <div class="pin-hint">Enter at least 4 digits, or clear the field to keep LAN-open.</div>
+                {/if}
               {/if}
             </div>
+          </details>
 
-            {#if !envManagedPin}
-              <input
-                type="password"
-                inputmode="numeric"
-                pattern="[0-9]*"
-                maxlength="12"
-                autocomplete="new-password"
-                aria-label="Optional Admin Passcode"
-                value={pinInput}
-                oninput={(e) => {
-                  pinInput = e.currentTarget.value.replace(/\D+/g, '');
-                  if (pinInput.length > 0) removePinRequested = false;
-                }}
-                placeholder={
-                  removePinRequested
-                    ? 'PIN will be removed on Save (or enter 4+ digits to set a new one)'
-                    : hasPin
-                      ? 'Enter new PIN (4+ digits) to change, or leave blank to keep current'
-                      : 'Optional PIN (4+ digits), or leave blank to keep LAN-open'
-                }
-              />
-              {#if pinTooShort}
-                <div class="pin-hint">Enter at least 4 digits, or clear the field to keep LAN-open.</div>
-              {/if}
-            {/if}
-          </div>
-
-          <p class="sub">You can pair more frames, configure Frigate or alerts, or update your passcode anytime under <strong>Yard → Settings</strong>.</p>
           {#if saveError}
             <div class="probe-msg err">✕ {saveError}</div>
           {/if}
@@ -1001,12 +653,12 @@
       </div>
 
       <footer class="wiz-ftr">
-        <button type="button" class="action-btn" onclick={skipWizard}>
+        <button type="button" class="action-btn ghost" onclick={skipWizard}>
           {settings.setup_completed ? 'Cancel' : 'Skip'}
         </button>
         <div class="inline-row">
           {#if step > 0}
-            <button type="button" class="action-btn" onclick={() => (step -= 1)}>Back</button>
+            <button type="button" class="action-btn" onclick={() => (step -= 1)}>← Back</button>
           {/if}
           {#if settings.setup_completed && step < STEPS.length - 1}
             <button type="button" class="action-btn" disabled={saving} onclick={finish}>
@@ -1044,7 +696,7 @@
 
   .wizard {
     width: 100%;
-    max-width: 800px;
+    max-width: 780px;
     max-height: calc(100dvh - 24px);
     background: var(--surface);
     border: 1px solid var(--border);
@@ -1077,7 +729,7 @@
   .wiz-hdr h2 {
     margin: 4px 0 0;
     font-family: var(--font-serif);
-    font-size: 28px;
+    font-size: 26px;
     font-weight: 700;
   }
 
@@ -1090,7 +742,7 @@
   .step-pill {
     font-size: 12px;
     font-weight: 600;
-    padding: 6px 11px;
+    padding: 6px 12px;
     border-radius: 999px;
     border: 1px solid var(--border);
     color: var(--muted);
@@ -1116,10 +768,10 @@
   }
 
   .wiz-body {
-    padding: 18px 24px;
+    padding: 20px 24px;
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 16px;
     min-height: 0;
     flex: 1;
     overflow-y: auto;
@@ -1135,9 +787,9 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 9px 12px;
+    padding: 10px 12px;
     border-radius: 12px;
-    border: 1px solid var(--border);
+    border: 1.5px solid var(--border);
     background: var(--surface-2);
     color: var(--text);
     font-size: 13px;
@@ -1157,8 +809,8 @@
   }
 
   .wiz-swatches span {
-    width: 12px;
-    height: 12px;
+    width: 13px;
+    height: 13px;
     border-radius: 50%;
     border: 1px solid rgba(128, 128, 128, 0.35);
   }
@@ -1172,23 +824,22 @@
 
   .source-grid {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 10px;
-  }
-
-  .art-grid {
-    margin-top: 4px;
-    display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
   }
 
-  .source-card,
-  .art-card {
+  .art-grid {
+    margin-top: 6px;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .source-card {
     text-align: left;
-    padding: 10px 13px;
+    padding: 13px 15px;
     border-radius: 13px;
-    border: 1px solid var(--border);
+    border: 1.5px solid var(--border);
     background: var(--surface-2);
     color: var(--text);
     cursor: pointer;
@@ -1198,18 +849,37 @@
     transition: border-color 0.15s ease, background 0.15s ease;
   }
 
-  .source-card:hover:not(:disabled) {
-    border-color: var(--accent);
+  .art-card {
+    text-align: left;
+    padding: 0;
+    border-radius: 14px;
+    border: 2px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+    cursor: pointer;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    transition: border-color 0.15s ease, transform 0.12s ease;
   }
 
-  .art-card:not(.active):hover {
+  .source-card:hover:not(:disabled),
+  .art-card:hover {
     border-color: color-mix(in srgb, var(--text) 28%, var(--border));
   }
 
-  .source-card.active,
-  .art-card.active {
+  .art-card:hover {
+    transform: translateY(-2px);
+  }
+
+  .source-card.active {
     border-color: var(--accent);
     background: color-mix(in srgb, var(--accent) 14%, var(--surface-2));
+  }
+
+  .art-card.active {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent);
   }
 
   .source-card:disabled {
@@ -1251,16 +921,16 @@
   input[type='password'] {
     flex: 1;
     min-width: 0;
-    padding: 11px 14px;
-    border-radius: 12px;
+    padding: 10px 13px;
+    border-radius: 11px;
     border: 1px solid var(--border);
     background: var(--surface-2);
     color: var(--text);
-    font-size: 15px;
+    font-size: 14px;
     font-family: inherit;
   }
 
-  .pin-suggest-box input[type='password'] {
+  .pin-drawer input[type='password'] {
     background: var(--surface);
   }
 
@@ -1275,7 +945,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 16px;
+    gap: 12px;
     flex-wrap: wrap;
   }
 
@@ -1284,90 +954,16 @@
     min-width: 200px;
   }
 
-  .seg {
-    display: inline-flex;
-    background: var(--surface-2);
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 3px;
-    gap: 3px;
-  }
-
-  .seg button {
-    border: 0;
-    background: transparent;
-    color: var(--muted);
-    padding: 8px 14px;
-    border-radius: 9px;
-    font-size: 14px;
-    font-weight: 600;
-    cursor: pointer;
-  }
-
-  .seg button.active {
-    background: var(--accent);
-    color: var(--accent-ink);
-  }
-
-  .hour-sel {
-    padding: 8px 10px;
-    border-radius: 10px;
-    border: 1px solid var(--border);
-    background: var(--surface-2);
-    color: var(--text);
-    font-size: 13px;
-    font-weight: 600;
-    cursor: pointer;
-  }
-
-  .night-block {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-
-  .night-rules {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 12px 14px;
-    border-radius: 12px;
-    background: var(--surface-2);
-    border: 1px solid var(--border);
-  }
-
-  .night-rule-row {
+  .quiet-links {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     flex-wrap: wrap;
+    font-size: 13px;
   }
 
-  .rule-lbl {
-    width: 42px;
-    font-size: 12px;
-    font-weight: 700;
-    color: var(--text);
-    flex-shrink: 0;
-  }
-
-  .off-item {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12px;
-    font-weight: 600;
+  .sep {
     color: var(--muted);
-  }
-
-  .link-btn {
-    border: 0;
-    background: transparent;
-    color: var(--accent);
-    font-size: 12px;
-    font-weight: 600;
-    cursor: pointer;
-    padding: 0;
   }
 
   .ext-link {
@@ -1399,24 +995,48 @@
 
   .url-box {
     flex: 1;
-    padding: 14px 16px;
-    border-radius: 14px;
+    padding: 12px 15px;
+    border-radius: 12px;
     background: var(--surface-2);
     border: 1px solid var(--border);
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 16px;
+    font-size: 15px;
     color: var(--accent);
     word-break: break-all;
   }
 
-  .pin-suggest-box {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 14px 16px;
+  .pin-drawer {
     border-radius: 14px;
     background: var(--surface-2);
     border: 1px solid var(--border);
+    padding: 12px 15px;
+  }
+
+  .pin-drawer summary {
+    cursor: pointer;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .pin-drawer summary::after {
+    content: '▸';
+    color: var(--muted);
+    font-size: 12px;
+  }
+
+  .pin-drawer[open] summary::after {
+    content: '▾';
+  }
+
+  .pin-drawer-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
   }
 
   .lbl-row {
@@ -1480,33 +1100,28 @@
     border-color: var(--accent);
   }
 
-  .art-card-row {
-    flex-direction: row;
-    align-items: center;
-    gap: 12px;
-  }
-
   .art-copy {
     display: flex;
     flex-direction: column;
-    gap: 3px;
-    min-width: 0;
-    flex: 1;
+    gap: 2px;
+    padding: 9px 10px 10px;
   }
 
   .wiz-check {
+    position: absolute;
+    top: 7px;
+    right: 7px;
     width: 22px;
     height: 22px;
     border-radius: 999px;
-    border: 1.5px solid var(--border);
-    background: var(--surface);
+    border: 1.5px solid rgba(255, 255, 255, 0.55);
+    background: rgba(11, 14, 13, 0.55);
     color: var(--accent-ink);
     font-size: 12px;
     font-weight: 800;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    flex-shrink: 0;
     transition: background 0.15s ease, border-color 0.15s ease;
   }
 
@@ -1516,13 +1131,11 @@
   }
 
   .wiz-art-thumb {
-    width: 58px;
-    height: 58px;
-    border-radius: 11px;
+    position: relative;
+    width: 100%;
+    aspect-ratio: 4 / 3;
     background: var(--surface);
-    border: 1px solid var(--border);
     overflow: hidden;
-    flex-shrink: 0;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -1536,7 +1149,7 @@
     width: 100%;
     height: 100%;
     object-fit: contain;
-    padding: 3px;
+    padding: 6px;
     box-sizing: border-box;
   }
 
@@ -1546,7 +1159,7 @@
   }
 
   .wiz-ftr {
-    padding: 16px 26px;
+    padding: 14px 24px;
     border-top: 1px solid var(--border);
     display: flex;
     align-items: center;
@@ -1557,11 +1170,27 @@
     border: 1px solid var(--border);
     background: var(--surface-2);
     color: var(--text);
-    padding: 10px 18px;
-    border-radius: 12px;
+    padding: 9px 16px;
+    border-radius: 11px;
     font-size: 14px;
     font-weight: 600;
     cursor: pointer;
+  }
+
+  .action-btn.sm {
+    padding: 6px 12px;
+    font-size: 12px;
+  }
+
+  .action-btn.ghost {
+    background: transparent;
+    border-color: transparent;
+    color: var(--muted);
+  }
+
+  .action-btn.ghost:hover {
+    color: var(--text);
+    background: var(--surface-2);
   }
 
   .action-btn.primary {
@@ -1575,7 +1204,7 @@
     cursor: default;
   }
 
-  @media (max-width: 640px) {
+  @media (max-width: 680px) {
     .source-grid,
     .art-grid,
     .wiz-theme-grid {
