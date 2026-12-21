@@ -99,7 +99,7 @@ async function clickButtonByText(page: Page, selector: string, pattern: RegExp):
     (sel, src, flags) => {
       const re = new RegExp(src, flags);
       const els = Array.from(document.querySelectorAll<HTMLButtonElement>(sel));
-      return els.some((el) => !el.disabled && re.test(el.textContent || ''));
+      return els.some((el) => !el.disabled && re.test((el.textContent || '').trim()));
     },
     { timeout: 10_000 },
     selector,
@@ -110,7 +110,7 @@ async function clickButtonByText(page: Page, selector: string, pattern: RegExp):
     (sel, src, flags) => {
       const re = new RegExp(src, flags);
       const els = Array.from(document.querySelectorAll<HTMLButtonElement>(sel));
-      const match = els.find((el) => !el.disabled && re.test(el.textContent || ''));
+      const match = els.find((el) => !el.disabled && re.test((el.textContent || '').trim()));
       if (!match) return false;
       match.click();
       return true;
