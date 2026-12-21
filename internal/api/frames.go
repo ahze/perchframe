@@ -26,14 +26,15 @@ type ViewArtRule struct {
 
 // FrameNow tracks what a physical frame is currently displaying on screen.
 type FrameNow struct {
-	View      string `json:"view,omitempty"`
-	Bird      string `json:"bird,omitempty"`
-	Style     string `json:"style,omitempty"`
-	Layout    string `json:"layout,omitempty"`
-	Night     bool   `json:"night,omitempty"`
-	OTAStatus string `json:"ota_status,omitempty"`
-	OTAAt     string `json:"ota_at,omitempty"`
-	UpdatedAt string `json:"updated_at,omitempty"`
+	View         string `json:"view,omitempty"`
+	Bird         string `json:"bird,omitempty"`
+	Style        string `json:"style,omitempty"`
+	Layout       string `json:"layout,omitempty"`
+	Night        bool   `json:"night,omitempty"`
+	HasRearLight bool   `json:"has_rear_light,omitempty"`
+	OTAStatus    string `json:"ota_status,omitempty"`
+	OTAAt        string `json:"ota_at,omitempty"`
+	UpdatedAt    string `json:"updated_at,omitempty"`
 }
 
 // FrameProfile holds per-device display settings for one physical frame or browser.
@@ -80,6 +81,7 @@ type FrameProfile struct {
 	HasAudio           *bool                  `json:"has_audio"`
 	HideDock           bool                   `json:"hide_dock"`
 	LockFrame          bool                   `json:"lock_frame,omitempty"`
+	RearLight          bool                   `json:"rear_light,omitempty"`
 	TVMat              bool                   `json:"tv_mat"`
 	UIScale            int                    `json:"ui_scale,omitempty"` // 85 | 100 | 115 | 130
 	WallPanelURL       string                 `json:"wallpanel_url,omitempty"`
@@ -696,6 +698,7 @@ func (s *Server) resolveEffectiveFrameLocked(f FrameProfile) FrameProfile {
 			eff.TVMat = f.TVMat
 			eff.HideDock = f.HideDock
 			eff.LockFrame = f.LockFrame
+			eff.RearLight = f.RearLight
 			eff.Chime = f.Chime
 			eff.DeviceType = f.DeviceType
 			eff.EInkPreset = f.EInkPreset
@@ -1414,6 +1417,9 @@ echo "PerchFrame Inky frame '$FRAME_ID' (script v$PF_SCRIPT_VERSION) installed a
 				nowState.Style = prev.Style
 				nowState.Layout = prev.Layout
 				nowState.Night = prev.Night
+			}
+			if !nowState.HasRearLight && prev.HasRearLight {
+				nowState.HasRearLight = true
 			}
 			if nowState.OTAStatus == "" && prev.OTAStatus != "" {
 				if t, err := time.Parse(time.RFC3339, prev.OTAAt); err == nil && nowUTC.Sub(t) < 5*time.Minute {

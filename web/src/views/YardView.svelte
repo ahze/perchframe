@@ -3273,6 +3273,19 @@
               </div>
             </div>
 
+            {#if editingFrame.current?.has_rear_light}
+              <div class="row-top" style="margin-top:8px;padding-top:10px;border-top:1px solid var(--border)">
+                <div>
+                  <div class="st-title" style="font-size:13px">Rear Ambient Light</div>
+                  <div class="st-sub">Hardware rear LED ring (automatically turns off on boot and during Night Mode)</div>
+                </div>
+                <div class="seg">
+                  <button class:active={!editingFrame.rear_light} onclick={() => patchFrame({ rear_light: false })}>Off</button>
+                  <button class:active={Boolean(editingFrame.rear_light)} onclick={() => patchFrame({ rear_light: true })}>On</button>
+                </div>
+              </div>
+            {/if}
+
             {#if editingFrame.native_app}
               <div class="apk-shell-box">
                 <div class="apk-shell-info">

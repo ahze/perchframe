@@ -387,6 +387,7 @@
     getInfo?: () => string;
     setBrightness?: (level: number) => void;
     setVolume?: (percent: number) => void;
+    setRearLight?: (on: boolean) => void;
     screenOff?: () => void;
     screenOn?: () => void;
     reload?: () => void;
@@ -410,6 +411,17 @@
     Boolean(activeFrame?.layout && ((activeFrame.layout.slides?.length ?? 0) > 0 || activeFrame.layout.tiles.length > 0))
   );
 
+  function nativeHasRearLight(): boolean {
+    const nb = nativeBridge();
+    if (!nb?.getInfo) return false;
+    try {
+      const info = JSON.parse(nb.getInfo()) as { has_rear_light?: boolean };
+      return Boolean(info?.has_rear_light);
+    } catch {
+      return false;
+    }
+  }
+
   let lastReportedNowKey = '';
   $effect(() => {
     if (isPreview || !data || view === 'yard') return;
@@ -418,14 +430,26 @@
       view === 'gallery' && hasReelLayout && reelNowInfo
         ? reelNowInfo.bird
         : (data.species[galleryIdx]?.common_name ?? galleryBirdName);
-    const key = `${frameId}|${repView}|${bird}|${nightActive}`;
+    const hasRearLight = nativeHasRearLight();
+    const key = `${frameId}|${repView}|${bird}|${nightActive}|${hasRearLight}`;
     if (key === lastReportedNowKey) return;
     lastReportedNowKey = key;
     void reportFrameNow(frameId, {
       view: repView,
       bird,
-      night: nightActive
+      night: nightActive,
+      ...(hasRearLight ? { has_rear_light: true } : {})
     });
+  });
+
+  let lastNativeRearLight: boolean | null = null;
+  $effect(() => {
+    const nb = nativeBridge();
+    if (!nb?.setRearLight || !data || !nativeHasRearLight()) return;
+    const desired = nightActive ? false : Boolean(activeFrame?.rear_light);
+    if (lastNativeRearLight === desired) return;
+    lastNativeRearLight = desired;
+    nb.setRearLight(desired);
   });
 
   let lastNativeNight: boolean | null = null;
