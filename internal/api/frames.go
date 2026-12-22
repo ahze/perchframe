@@ -100,11 +100,16 @@ type FrameProfile struct {
 	NightDimNotAfter   string                 `json:"night_dim_not_after,omitempty"`  // "" or "HH:MM"
 	NightWakeNotBefore string                 `json:"night_wake_not_before,omitempty"`
 	NightWakeNotAfter  string                 `json:"night_wake_not_after,omitempty"`
+	NightUseBounds     *bool                  `json:"night_use_bounds,omitempty"`
+	NightScreenOff     bool                   `json:"night_screen_off,omitempty"`
+	DayBrightness      int                    `json:"day_brightness,omitempty"`
+	NightBrightness    int                    `json:"night_brightness,omitempty"`
 	Chime              bool                   `json:"chime"`
 	HasAudio           *bool                  `json:"has_audio"`
 	HideDock           bool                   `json:"hide_dock"`
 	LockFrame          bool                   `json:"lock_frame,omitempty"`
 	RearLight          bool                   `json:"rear_light,omitempty"`
+	RearLightNight     bool                   `json:"rear_light_night,omitempty"`
 	TVMat              bool                   `json:"tv_mat"`
 	UIScale            int                    `json:"ui_scale,omitempty"` // 85 | 100 | 115 | 130
 	WallPanelURL       string                 `json:"wallpanel_url,omitempty"`
@@ -634,7 +639,7 @@ func (s *Server) listFramesLocked() []FrameProfile {
 	for _, fp := range s.frames {
 		fp = cloneFrameProfile(fp)
 		fp.Online = onlineSet[fp.ID]
-		fp.NativeApp = nativeSet[fp.ID]
+		fp.NativeApp = fp.NativeApp || nativeSet[fp.ID]
 		fp.NativeAppVersion = apkVerMap[fp.ID]
 		if fp.DeviceType == "eink" {
 			if tel, okTel := s.einkTelemetry[fp.ID]; okTel {
@@ -712,6 +717,10 @@ func (s *Server) resolveEffectiveFrameLocked(f FrameProfile) FrameProfile {
 			eff.NightDimNotAfter = f.NightDimNotAfter
 			eff.NightWakeNotBefore = f.NightWakeNotBefore
 			eff.NightWakeNotAfter = f.NightWakeNotAfter
+			eff.NightUseBounds = f.NightUseBounds
+			eff.NightScreenOff = f.NightScreenOff
+			eff.DayBrightness = f.DayBrightness
+			eff.NightBrightness = f.NightBrightness
 			eff.WallPanelURL = f.WallPanelURL
 			eff.Online = f.Online
 			eff.NativeApp = f.NativeApp
@@ -722,6 +731,7 @@ func (s *Server) resolveEffectiveFrameLocked(f FrameProfile) FrameProfile {
 			eff.HideDock = f.HideDock
 			eff.LockFrame = f.LockFrame
 			eff.RearLight = f.RearLight
+			eff.RearLightNight = f.RearLightNight
 			eff.Chime = f.Chime
 			eff.DeviceType = f.DeviceType
 			eff.EInkPreset = f.EInkPreset
@@ -924,12 +934,22 @@ func (s *Server) ensureNativeFrame(id, rawName string) {
 	}
 	s.mu.Lock()
 	// Never overwrite a frame whose config file exists on disk in a damaged state.
-	if _, exists := s.frames[id]; exists || s.corruptFrames[id] || len(s.frames) >= 50 {
+	if existing, exists := s.frames[id]; exists {
+		if !existing.NativeApp {
+			existing.NativeApp = true
+			s.frames[id] = existing
+			_ = s.saveFrameFileLocked(existing)
+		}
+		s.mu.Unlock()
+		return
+	}
+	if s.corruptFrames[id] || len(s.frames) >= 50 {
 		s.mu.Unlock()
 		return
 	}
 	fp := s.defaultFrameProfile()
 	fp.ID = id
+	fp.NativeApp = true
 	fp.SyncFrom = ""
 	fp.InheritArtwork = false
 	fp.WallPanelURL = ""

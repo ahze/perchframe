@@ -255,8 +255,8 @@ describe('PerchFrame live Chromium E2E', () => {
       timeout: 5_000
     });
 
-    // Yard dashboard view
-    await clickButtonByText(page, 'nav[aria-label="Primary views"] button', /^Yard$/);
+    // Manage dashboard view
+    await clickButtonByText(page, 'nav[aria-label="Primary views"] button', /^Manage$/);
     expect(new URL(page.url()).pathname).toBe('/yard');
     await page.waitForFunction(
       () => (document.body.textContent || '').includes('Frames'),

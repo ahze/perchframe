@@ -53,7 +53,11 @@ export async function fetchState(range: RangeMode, frameId = 'default'): Promise
   }
   const ctrl = new AbortController();
   activeStateAbort = ctrl;
-  const timer = setTimeout(() => ctrl.abort(), 10000);
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    ctrl.abort();
+  }, 10000);
   try {
     const q = new URLSearchParams({ range, frame: frameId });
     const res = await fetch(`/api/state?${q.toString()}`, {
@@ -64,6 +68,11 @@ export async function fetchState(range: RangeMode, frameId = 'default'): Promise
       throw new Error(`state failed: ${res.status}`);
     }
     return await res.json();
+  } catch (e) {
+    if (timedOut) {
+      throw new Error('Request timed out');
+    }
+    throw e;
   } finally {
     clearTimeout(timer);
     if (activeStateAbort === ctrl) {
