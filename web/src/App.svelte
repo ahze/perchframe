@@ -456,6 +456,9 @@
   let hasReelLayout = $derived(
     Boolean(activeFrame?.layout && ((activeFrame.layout.slides?.length ?? 0) > 0 || activeFrame.layout.tiles.length > 0))
   );
+  let hasMultiSlideReel = $derived(
+    Boolean(activeFrame?.layout?.slides && activeFrame.layout.slides.filter((s) => !s.disabled).length > 1)
+  );
 
   function nativeBridgeInfo(): { has_rear_light?: boolean; ip?: string } | null {
     const nb = nativeBridge();
@@ -1063,11 +1066,19 @@
     }
     viewCycleTimer = setInterval(() => {
       if (isPreview) return;
+      if (modalSpeciesName || setupOpen || nightActive) return;
+      if (view === 'yard') return;
+      if (hasMultiSlideReel) {
+        // When a guest taps Shadowbox/Journal/Species on a Reel frame, return to the Reel after 2m idle.
+        if (view !== 'gallery' && Date.now() - lastInteractionAt >= 120_000) {
+          view = 'gallery';
+          syncURL();
+        }
+        return;
+      }
       if (activeFrame?.layout && ((activeFrame.layout.slides?.length ?? 0) > 0 || activeFrame.layout.tiles.length > 0)) return;
       const vm = activeFrame?.view_mode ?? (activeFrame?.auto_cycle_views ? 'cycle' : 'single');
       if (vm === 'single') return;
-      if (modalSpeciesName || setupOpen || nightActive) return;
-      if (view === 'yard') return;
       const pool: ViewName[] = activeFrame?.cycle_views?.length ? activeFrame.cycle_views : ['gallery', 'shadowbox'];
       if (pool.length < 2) return;
       const now = Date.now();
@@ -1417,7 +1428,17 @@
       class:hidden={dockHidden && view === 'gallery' && !forceShowDock}
       inert={dockHidden && view === 'gallery' && !forceShowDock}
     >
-      <button class:active={view === 'gallery'} aria-current={view === 'gallery' ? 'page' : undefined} onclick={() => switchView('gallery')}>Gallery</button>
+      <button
+        class:active={view === 'gallery'}
+        aria-current={view === 'gallery' ? 'page' : undefined}
+        title={hasMultiSlideReel ? (view === 'gallery' ? 'Studio Reel playing' : 'Resume Studio Reel') : 'Gallery'}
+        onclick={() => switchView('gallery')}
+      >
+        Gallery
+        {#if hasMultiSlideReel}
+          <span class="dock-reel-pill" class:paused={view !== 'gallery'}>Reel</span>
+        {/if}
+      </button>
       <button class:active={view === 'shadowbox'} aria-current={view === 'shadowbox' ? 'page' : undefined} onclick={() => switchView('shadowbox')}>Shadowbox</button>
       <button class:active={view === 'journal'} aria-current={view === 'journal' ? 'page' : undefined} onclick={() => switchView('journal')}>Journal</button>
       <button class:active={view === 'species'} aria-current={view === 'species' ? 'page' : undefined} onclick={() => switchView('species')}>Species</button>
@@ -1697,6 +1718,25 @@
     vertical-align: -1px;
     margin-right: 4px;
     opacity: 0.8;
+  }
+
+  .dock-reel-pill {
+    display: inline-block;
+    margin-left: 5px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 9.5px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    vertical-align: 1px;
+    background: rgba(0, 0, 0, 0.22);
+    color: inherit;
+  }
+
+  .dock-reel-pill.paused {
+    background: rgba(96, 165, 250, 0.16);
+    color: var(--accent);
   }
 
   .dock-frame-sel {

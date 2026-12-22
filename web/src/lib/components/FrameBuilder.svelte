@@ -310,6 +310,8 @@
   let selectedId = $state('');
   let inspectorTab = $state<'slide' | 'widget'>('slide');
   let mode = $state<StudioMode>('edit');
+  let gridEditMode = $state(false);
+  let showGridChrome = $derived(mode === 'edit' && gridEditMode);
   let openMenu = $state<OpenMenu>('');
   let mobileDrawerOpen = $state(false);
   let inspectorDrawerOpen = $state(false);
@@ -1405,28 +1407,44 @@
 
       <div class="st-mid">
         {#if mode === 'edit'}
-          <div class="tb-pop-wrap">
-            {#if isCustomSlide}
+          {#if isCustomSlide}
+            <div class="seg seg-sm" role="group" aria-label="Studio editing mode">
               <button
                 type="button"
-                class="tb-tool"
-                class:active={openMenu === 'add_widget'}
-                onclick={() => (openMenu = openMenu === 'add_widget' ? '' : 'add_widget')}
+                class:active={!gridEditMode}
+                onclick={() => {
+                  gridEditMode = false;
+                  selectedId = '';
+                  inspectorTab = 'slide';
+                  if (openMenu === 'add_widget') openMenu = '';
+                }}
               >
-                <svg class="tb-svg-ico" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
-                  <path d="M8 3v10M3 8h10" />
-                </svg>
-                <span>Widget</span>
-                <span class="tb-caret">▾</span>
+                Slides
               </button>
-            {:else}
-              <span class="tb-view-tag" title="Full-screen live view. Click Layout to switch to a custom widget grid.">
-                {#if activeSlide.kind && activeSlide.kind !== 'custom'}
-                  {@render builtinGlyph(activeSlide.kind, 14)}
-                {/if}
-                <span>Full-Screen View</span>
-              </span>
-            {/if}
+              <button
+                type="button"
+                class:active={gridEditMode}
+                onclick={() => (gridEditMode = true)}
+              >
+                Customize Grid
+              </button>
+            </div>
+          {/if}
+
+          {#if isCustomSlide && gridEditMode}
+          <div class="tb-pop-wrap">
+            <button
+              type="button"
+              class="tb-tool"
+              class:active={openMenu === 'add_widget'}
+              onclick={() => (openMenu = openMenu === 'add_widget' ? '' : 'add_widget')}
+            >
+              <svg class="tb-svg-ico" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+                <path d="M8 3v10M3 8h10" />
+              </svg>
+              <span>Widget</span>
+              <span class="tb-caret">▾</span>
+            </button>
 
             {#if openMenu === 'add_widget' && isCustomSlide}
               <div class="kn-popover widget-popover" role="menu" aria-label="Add widget">
@@ -1506,6 +1524,14 @@
               </div>
             {/if}
           </div>
+          {:else if !isCustomSlide}
+            <span class="tb-view-tag" title="Full-screen live view. Click Layout to switch to a custom widget grid.">
+              {#if activeSlide.kind && activeSlide.kind !== 'custom'}
+                {@render builtinGlyph(activeSlide.kind, 14)}
+              {/if}
+              <span>Full-Screen View</span>
+            </span>
+          {/if}
 
           <div class="tb-pop-wrap">
             <button
@@ -2067,13 +2093,13 @@
                     if (m) addTile(m, pointToCell(e.clientX, e.clientY));
                   }}
                 >
-                  {#if !previewMode}
+                  {#if showGridChrome}
                     <div class="guides" aria-hidden="true">
                       {#each Array(COLS * ROWS) as _}<i></i>{/each}
                     </div>
                   {/if}
 
-                  {#if !previewMode && dragGhostRect}
+                  {#if showGridChrome && dragGhostRect}
                     <div
                       class="drag-ghost"
                       aria-hidden="true"
@@ -2084,25 +2110,26 @@
                   {#if !previewMode && sortedTiles.length === 0}
                     <div class="empty-canvas-cta">
                       <strong>Blank 12×8 Canvas</strong>
-                      <span>Click <b>+ Widget</b> above to drop widgets, or pick a <b>Layout</b></span>
+                      <span>Pick a <b>Layout</b> above, or switch to <b>Customize Grid</b> to drop widgets</span>
                     </div>
                   {/if}
 
                   {#each sortedTiles as t (t.id)}
                     {@const surf = tileSurface(t)}
-                    {@const isSelected = !previewMode && t.id === selectedId}
+                    {@const isSelected = showGridChrome && t.id === selectedId}
                     <div
                       class="w-tile"
+                      class:grid-editable={showGridChrome}
                       class:frameless={surf === 'frameless'}
                       class:glass={surf === 'glass'}
                       class:selected={isSelected}
                       style={`grid-column:${t.x + 1} / span ${t.w}; grid-row:${t.y + 1} / span ${t.h}; z-index:${t.z ?? 1}`}
                       role="button"
-                      tabindex="0"
-                      onpointerdown={(e) => startPointerDrag(e, 'move', t)}
-                      onkeydown={(e) => e.key === 'Enter' && selectTile(t.id)}
+                      tabindex={showGridChrome ? 0 : -1}
+                      onpointerdown={(e) => { if (showGridChrome) startPointerDrag(e, 'move', t); }}
+                      onkeydown={(e) => { if (showGridChrome && e.key === 'Enter') selectTile(t.id); }}
                     >
-                      {#if !previewMode}
+                      {#if showGridChrome}
                         {@const badge = tileSlotBadge(t)}
                         {#if badge}
                           <span class="slot-pill">{badge}</span>
@@ -2254,7 +2281,7 @@
       <!-- RIGHT RAIL: CONTEXT-AWARE FRAME STUDIO FORMAT INSPECTOR (SLIDE vs WIDGET) -->
       {#if !previewMode}
         <aside class="st-inspector" class:drawer-open={inspectorDrawerOpen}>
-          {#if isCustomSlide}
+          {#if isCustomSlide && gridEditMode}
             <div class="insp-tabs">
               <div class="seg full-seg">
                 <button
@@ -2280,7 +2307,7 @@
           {/if}
 
           <div class="insp-scroll">
-            {#if !isCustomSlide || inspectorTab === 'slide'}
+            {#if !isCustomSlide || !gridEditMode || inspectorTab === 'slide'}
               <div class="insp-section">
                 <div class="insp-sec-title">Slide #{slideIdx + 1}</div>
                 <label class="fld">
@@ -2356,7 +2383,7 @@
                   </select>
                 </label>
 
-                {#if !(frame.device_type === 'eink' && !isCustomSlide)}
+                {#if gridEditMode && !(frame.device_type === 'eink' && !isCustomSlide)}
                   <label class="fld">
                     <span>Frequency</span>
                     <select
@@ -3870,9 +3897,13 @@
     min-width: 0;
     min-height: 0;
     overflow: hidden;
-    cursor: grab;
+    cursor: default;
     user-select: none;
     touch-action: none;
+  }
+
+  .w-tile.grid-editable {
+    cursor: grab;
   }
 
   .preview-mode .w-tile {
