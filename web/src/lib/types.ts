@@ -31,6 +31,8 @@ export interface UISettings {
   title?: string;
   timezone?: string;
   temp_unit?: '' | 'F' | 'C';
+  time_format?: '' | '12h' | '24h';
+  date_format?: '' | 'mdy' | 'dmy' | 'iso';
   min_confidence?: number;
   birdnet_url?: string;
   go2rtc_url?: string;
@@ -269,11 +271,16 @@ export interface FrameProfile {
   night_dim_not_after?: string;
   night_wake_not_before?: string;
   night_wake_not_after?: string;
+  night_use_bounds?: boolean;
+  night_screen_off?: boolean;
+  day_brightness?: number;
+  night_brightness?: number;
   chime: boolean;
   has_audio: boolean;
   hide_dock: boolean;
   lock_frame?: boolean;
   rear_light?: boolean;
+  rear_light_night?: boolean;
   tv_mat?: boolean;
   ui_scale?: number;
   wallpanel_url?: string;

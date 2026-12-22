@@ -28,7 +28,7 @@
     return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   }
 
-  type YardTab = 'overview' | 'frames' | 'badges' | 'integrations';
+  type YardTab = 'overview' | 'frames' | 'integrations';
 
   const VALID_THEMES: ThemeMode[] = ['light', 'paper', 'sage', 'dark', 'slate', 'dusk'];
 
@@ -55,18 +55,23 @@
     let birdSlug = u.searchParams.get('bird') || '';
     let yardTab: YardTab = 'overview';
     let yardEditFrame = '';
+    let yardFrameTab: 'display' | 'schedule' | 'device' = 'display';
     let yardStudioOpen = false;
     let yardStudioSlide = Math.max(0, Number(u.searchParams.get('slide')) || 0);
     if (segs[0] === 'gallery' || segs[0] === 'shadowbox' || segs[0] === 'journal' || segs[0] === 'species' || segs[0] === 'yard') {
       view = segs[0];
+    } else if (segs[0] === 'manage') {
+      view = 'yard';
     } else if (qView === 'gallery' || qView === 'shadowbox' || qView === 'journal' || qView === 'species' || qView === 'yard') {
       view = qView;
+    } else if (qView === 'manage') {
+      view = 'yard';
     }
     if (segs[0] === 'species' && segs[1]) {
       birdSlug = segs[1];
     }
-    if (segs[0] === 'yard') {
-      if (segs[1] === 'frames' || segs[1] === 'badges' || segs[1] === 'integrations') {
+    if (segs[0] === 'yard' || segs[0] === 'manage') {
+      if (segs[1] === 'frames' || segs[1] === 'integrations') {
         yardTab = segs[1];
       } else if (segs[1] === 'settings') {
         yardTab = 'integrations';
@@ -75,10 +80,14 @@
         yardEditFrame = decodeURIComponent(segs[2]);
         if (segs[3] === 'studio') {
           yardStudioOpen = true;
+        } else if (segs[3] === 'day-night' || segs[3] === 'schedule') {
+          yardFrameTab = 'schedule';
+        } else if (segs[3] === 'device') {
+          yardFrameTab = 'device';
         }
       }
     }
-    return { frameId, artworkPage, artworkTheme, view, range, birdSlug, yardTab, yardEditFrame, yardStudioOpen, yardStudioSlide };
+    return { frameId, artworkPage, artworkTheme, view, range, birdSlug, yardTab, yardEditFrame, yardFrameTab, yardStudioOpen, yardStudioSlide };
   }
 
   const init = parseRoute();
@@ -94,6 +103,7 @@
   let pendingBirdSlug = $state(init.birdSlug);
   let yardTab = $state<YardTab>(init.yardTab);
   let yardEditFrame = $state(init.yardEditFrame);
+  let yardFrameTab = $state<'display' | 'schedule' | 'device'>(init.yardFrameTab);
   let yardStudioOpen = $state(init.yardStudioOpen);
   let yardStudioSlide = $state(init.yardStudioSlide);
   let yardStudioDirty = $state(false);
@@ -109,8 +119,6 @@
   let modalSpeciesName = $state('');
   let modalFallbackSpecies = $state<SpeciesSummary | null>(null);
   let arrival = $state<Detection | null>(null);
-  let badgeToast = $state<{ title: string; detail?: string; tier?: string } | null>(null);
-  let badgeToastTimer: ReturnType<typeof setTimeout> | null = null;
   let celebrateBird = $state('');
   let celebrateTimer: ReturnType<typeof setTimeout> | null = null;
   let loadError = $state('');
@@ -158,7 +166,11 @@
       : null
   );
 
-  let autoNight = $derived(isFrameNightNow(activeFrame, data?.weather, data?.local_hour, localMinutesNow));
+  let browsingViaSwitcher = $state(false);
+  let isPairedDisplay = $derived(Boolean(nativeBridge()) || (frameId !== 'default' && !browsingViaSwitcher));
+  let autoNight = $derived(
+    isPairedDisplay ? isFrameNightNow(activeFrame, data?.weather, data?.local_hour, localMinutesNow) : false
+  );
   let prevAutoNight: boolean | null = null;
   $effect(() => {
     const curAuto = autoNight;
@@ -175,6 +187,8 @@
 
   const isPreview =
     typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('preview') === '1';
+  const previewNight =
+    typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('night') === '1';
 
   function computeWindowDepth(): number {
     if (typeof window === 'undefined') return 0;
@@ -206,7 +220,11 @@
   });
 
   let nightActive = $derived(
-    artworkPage || isPreview || view === 'yard' || setupOpen ? false : (manualNight !== null ? manualNight : autoNight)
+    artworkPage || view === 'yard' || setupOpen
+      ? false
+      : isPreview
+        ? previewNight
+        : (manualNight !== null ? manualNight : autoNight)
   );
 
   function syncURL(push = false) {
@@ -224,7 +242,7 @@
     }
     const params = new URLSearchParams();
     if (ROUTE_BASE) params.set('view', view);
-    if (frameId && frameId !== 'default') params.set('frame', frameId);
+    if (frameId && frameId !== 'default' && !browsingViaSwitcher) params.set('frame', frameId);
     if (isPreview) params.set('preview', '1');
     if (view === 'species' && range !== 'today') params.set('range', range);
     let path = ROUTE_BASE ? `${ROUTE_BASE}/` : `/${view}`;
@@ -235,11 +253,9 @@
           if (yardStudioSlide > 0) params.set('slide', String(yardStudioSlide));
         } else {
           path = yardEditFrame
-            ? `/yard/frames/${encodeURIComponent(yardEditFrame)}`
+            ? `/yard/frames/${encodeURIComponent(yardEditFrame)}${yardFrameTab === 'schedule' ? '/day-night' : yardFrameTab === 'device' ? '/device' : ''}`
             : '/yard/frames';
         }
-      } else if (yardTab === 'badges') {
-        path = '/yard/badges';
       } else if (yardTab === 'integrations') {
         path = '/yard/integrations';
       }
@@ -258,19 +274,35 @@
     }
   }
 
+  function formatDisplayDate(d: Date, tz?: string): string {
+    const fmt = data?.settings?.date_format || 'mdy';
+    if (fmt === 'iso') {
+      const parts = new Intl.DateTimeFormat('en-CA', {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        ...(tz ? { timeZone: tz } : {})
+      }).formatToParts(d);
+      const y = parts.find((p) => p.type === 'year')?.value ?? '';
+      const mo = parts.find((p) => p.type === 'month')?.value ?? '';
+      const da = parts.find((p) => p.type === 'day')?.value ?? '';
+      if (y && mo && da) return `${y}-${mo}-${da}`;
+    }
+    const locale = fmt === 'dmy' ? 'en-GB' : 'en-US';
+    return d.toLocaleDateString(locale, {
+      weekday: 'long',
+      month: 'long',
+      day: 'numeric',
+      ...(tz ? { timeZone: tz } : {})
+    });
+  }
+
   function updateClock() {
     const now = new Date();
+    const use24h = data?.settings?.time_format === '24h';
     const tz = data?.timezone && data.timezone !== 'Local' ? data.timezone : undefined;
     if (tz) {
       try {
-        const full = now.toLocaleTimeString('en-US', {
-          hour: 'numeric',
-          minute: '2-digit',
-          hour12: true,
-          timeZone: tz
-        });
-        clockText = full;
-        clock24Short = full.replace(/\s*(AM|PM)$/i, '');
         const full24 = now.toLocaleTimeString('en-GB', {
           hour: '2-digit',
           minute: '2-digit',
@@ -278,16 +310,24 @@
           timeZone: tz
         });
         clock24Full = full24;
+        if (use24h) {
+          clockText = full24;
+          clock24Short = full24;
+        } else {
+          const full = now.toLocaleTimeString('en-US', {
+            hour: 'numeric',
+            minute: '2-digit',
+            hour12: true,
+            timeZone: tz
+          });
+          clockText = full;
+          clock24Short = full.replace(/\s*(AM|PM)$/i, '');
+        }
         const [hh, mm] = full24.split(':').map((x) => Number(x));
         if (Number.isFinite(hh) && Number.isFinite(mm)) {
           localMinutesNow = ((hh % 24) * 60 + mm) % 1440;
         }
-        dateText = now.toLocaleDateString('en-US', {
-          weekday: 'long',
-          month: 'long',
-          day: 'numeric',
-          timeZone: tz
-        });
+        dateText = formatDisplayDate(now, tz);
         return;
       } catch {
         // Fall through to server UTC offset
@@ -300,11 +340,17 @@
     const h = displayNow.getHours();
     const m = String(displayNow.getMinutes()).padStart(2, '0');
     const h12 = h % 12 || 12;
-    clockText = `${h12}:${m} ${h >= 12 ? 'PM' : 'AM'}`;
-    clock24Short = `${h12}:${m}`;
-    clock24Full = `${String(h).padStart(2, '0')}:${m}`;
+    const h24Str = `${String(h).padStart(2, '0')}:${m}`;
+    clock24Full = h24Str;
+    if (use24h) {
+      clockText = h24Str;
+      clock24Short = h24Str;
+    } else {
+      clockText = `${h12}:${m} ${h >= 12 ? 'PM' : 'AM'}`;
+      clock24Short = `${h12}:${m}`;
+    }
     localMinutesNow = h * 60 + displayNow.getMinutes();
-    dateText = displayNow.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
+    dateText = formatDisplayDate(displayNow);
   }
 
   function applyTheme(theme: string) {
@@ -433,6 +479,7 @@
 
   function switchFrame(nextId: string) {
     if (!nextId || nextId === frameId) return;
+    browsingViaSwitcher = true;
     frameId = nextId;
     userPickedView = false;
     manualNight = null;
@@ -442,7 +489,7 @@
 
   let lastReportedNowKey = '';
   $effect(() => {
-    if (isPreview || !data || view === 'yard') return;
+    if (isPreview || browsingViaSwitcher || !data || view === 'yard') return;
     const repView = view === 'gallery' && hasReelLayout && reelNowInfo ? reelNowInfo.view : view;
     const bird =
       view === 'gallery' && hasReelLayout && reelNowInfo
@@ -467,24 +514,34 @@
   $effect(() => {
     const nb = nativeBridge();
     if (!nb?.setRearLight || !data || !nativeBridgeInfo()?.has_rear_light) return;
-    const desired = nightActive ? false : Boolean(activeFrame?.rear_light);
+    const desired = nightActive ? Boolean(activeFrame?.rear_light_night) : Boolean(activeFrame?.rear_light);
     if (lastNativeRearLight === desired) return;
     lastNativeRearLight = desired;
     nb.setRearLight(desired);
   });
 
-  let lastNativeNight: boolean | null = null;
+  let lastNativeNightKey: string | null = null;
   $effect(() => {
     const nb = nativeBridge();
     if (!nb || !data) return;
-    if (lastNativeNight === nightActive) return;
-    lastNativeNight = nightActive;
-    if (nightActive) {
+    const screenOff = Boolean(activeFrame?.night_screen_off);
+    const nightBrt = activeFrame?.night_brightness || 8;
+    const dayBrt = activeFrame?.day_brightness || 0;
+    const key = nightActive ? (screenOff ? 'off' : `dim:${nightBrt}`) : `awake:${dayBrt}`;
+    if (lastNativeNightKey === key) return;
+    lastNativeNightKey = key;
+    if (key === 'off') {
       nb.setBrightness?.(1);
       nb.screenOff?.();
-    } else {
-      // MainActivity.screenOn() restores the user's saved daytime brightness automatically.
+    } else if (key.startsWith('dim:')) {
       nb.screenOn?.();
+      nb.setBrightness?.(nightBrt);
+      if (nativeBridgeInfo()?.has_rear_light) nb.setRearLight?.(Boolean(activeFrame?.rear_light_night));
+    } else {
+      nb.screenOn?.();
+      if (dayBrt >= 15) {
+        nb.setBrightness?.(dayBrt);
+      }
     }
   });
 
@@ -542,14 +599,19 @@
       ensureSlideTimer(false);
       syncURL();
     } catch (e) {
-      if (e instanceof DOMException && e.name === 'AbortError') {
+      if (seq !== loadSeq) {
         return;
       }
-      if (seq === loadSeq) {
-        loadError = e instanceof Error ? e.message : 'Unable to reach PerchFrame';
-        if (data) {
-          data = { ...data, birdnet_online: false };
-        }
+      loadError = e instanceof Error ? e.message : 'Unable to reach PerchFrame';
+      if (data) {
+        data = { ...data, birdnet_online: false };
+      } else {
+        // Auto-retry initial load so a transient timeout or server restart never leaves the screen stuck.
+        setTimeout(() => {
+          if (!data && seq === loadSeq) {
+            void load(r);
+          }
+        }, 3000);
       }
     }
   }
@@ -609,7 +671,7 @@
       nb && !isPreview
         ? `&native=1&name=${encodeURIComponent(nb.getDeviceName?.() || '')}${apkVer ? `&apk=${encodeURIComponent(apkVer)}` : ''}`
         : '';
-    const previewParam = isPreview ? '&preview=1' : '';
+    const previewParam = isPreview || browsingViaSwitcher ? '&preview=1' : '';
     const es = new EventSource(`/api/events?frame=${encodeURIComponent(frameId)}${nativeParam}${previewParam}`);
     sse = es;
     es.onerror = () => {
@@ -645,21 +707,6 @@
             if (match) galleryBirdName = match.common_name;
           }
         });
-      } catch {
-        // Ignore
-      }
-    });
-    sse.addEventListener('badge_unlocked', (ev) => {
-      try {
-        const b = JSON.parse((ev as MessageEvent).data) as { title?: string; detail?: string; tier?: string };
-        if (b.title) {
-          badgeToast = { title: b.title, detail: b.detail, tier: b.tier };
-          if (badgeToastTimer) clearTimeout(badgeToastTimer);
-          badgeToastTimer = setTimeout(() => (badgeToast = null), 9000);
-          if (!isPreview && !nightActive && activeFrame?.has_audio !== false && activeFrame?.chime) {
-            playGentleChime();
-          }
-        }
       } catch {
         // Ignore
       }
@@ -737,6 +784,10 @@
           sha256?: string;
         } = JSON.parse((ev as MessageEvent).data);
         if (cmd.action === 'brightness' && typeof cmd.value === 'number') {
+          if (nightActive && cmd.value >= 10) {
+            wakeFromNightPeek();
+            nb?.screenOn?.();
+          }
           nb?.setBrightness?.(cmd.value);
           return;
         }
@@ -784,11 +835,19 @@
           void safeReload();
         } else if (cmd.action === 'night') {
           manualNight = true;
-          nb?.setBrightness?.(1);
-          nb?.screenOff?.();
+          if (activeFrame?.night_screen_off) {
+            nb?.setBrightness?.(1);
+            nb?.screenOff?.();
+          } else {
+            nb?.setBrightness?.(activeFrame?.night_brightness || 8);
+            if (nativeBridgeInfo()?.has_rear_light) nb?.setRearLight?.(Boolean(activeFrame?.rear_light_night));
+          }
         } else if (cmd.action === 'wake') {
           wakeFromNightPeek();
           nb?.screenOn?.();
+          if ((activeFrame?.day_brightness || 0) >= 15) {
+            nb?.setBrightness?.(activeFrame!.day_brightness!);
+          }
         } else if (cmd.action === 'show_bird' && cmd.bird) {
           wakeFromNightPeek();
           userPickedView = true;
@@ -918,6 +977,7 @@
       view = r.view === 'yard' && isFrameLockedForGuest ? 'gallery' : (r.view ?? 'gallery');
       yardTab = r.yardTab;
       yardEditFrame = r.yardEditFrame;
+      yardFrameTab = r.yardFrameTab;
       yardStudioOpen = r.yardStudioOpen;
       yardStudioSlide = r.yardStudioSlide;
       const needReload = r.range !== range || r.frameId !== frameId;
@@ -1044,7 +1104,6 @@
     if (nightPeekTimer) clearTimeout(nightPeekTimer);
     if (slideTimer) clearInterval(slideTimer);
     if (toastTimer) clearTimeout(toastTimer);
-    if (badgeToastTimer) clearTimeout(badgeToastTimer);
     if (celebrateTimer) clearTimeout(celebrateTimer);
     if (pollTimer) clearInterval(pollTimer);
     if (clockTimer) clearInterval(clockTimer);
@@ -1074,27 +1133,6 @@
         <button type="button" class="action-btn" onclick={() => window.location.reload()}>Reload</button>
       {/if}
     </div>
-  {/if}
-
-  {#if badgeToast && !arrival}
-    <button
-      class="arrival badge-toast"
-      aria-live="polite"
-      onclick={() => {
-        badgeToast = null;
-        if (!isFrameLockedForGuest) {
-          yardTab = 'badges';
-          switchView('yard');
-        }
-      }}
-    >
-      <span class="badge-toast-seal" aria-hidden="true">★</span>
-      <div class="arrival-text">
-        <div class="kicker">BADGE UNLOCKED{badgeToast.tier ? ` · ${badgeToast.tier.toUpperCase()}` : ''}</div>
-        <div class="title">{badgeToast.title}</div>
-        {#if badgeToast.detail}<div class="sub">{badgeToast.detail}</div>{/if}
-      </div>
-    </button>
   {/if}
 
   {#if arrival}
@@ -1220,6 +1258,7 @@
         state={data}
         activeTab={yardTab}
         selectedFrameId={yardEditFrame}
+        frameSubTab={yardFrameTab}
         studioOpen={yardStudioOpen}
         studioSlideIdx={yardStudioSlide}
         {yardTheme}
@@ -1239,7 +1278,12 @@
         }}
         onSelectFrame={(id) => {
           yardEditFrame = id;
+          yardFrameTab = 'display';
           yardStudioOpen = false;
+          syncURL(true);
+        }}
+        onFrameSubTabChange={(sub) => {
+          yardFrameTab = sub;
           syncURL(true);
         }}
         onStudioChange={(open, slideIdx, push = false) => {
@@ -1362,7 +1406,7 @@
         <button class:active={view === 'journal'} onclick={() => switchView('journal')}>Journal</button>
         <button class:active={view === 'species'} onclick={() => switchView('species')}>Species</button>
         {#if !activeFrame?.lock_frame || (data?.has_pin && data?.admin_unlocked)}
-          <button class:active={view === 'yard'} onclick={() => switchView('yard')}>Yard</button>
+          <button class:active={view === 'yard'} onclick={() => switchView('yard')}>Manage</button>
         {/if}
       </nav>
     </div>
@@ -1385,7 +1429,7 @@
               <path d="M8 11V7a4 4 0 0 1 8 0v4" />
             </svg>
           {/if}
-          Yard
+          Manage
         </button>
       {/if}
       {#if !nativeBridge() && switchableFrames.length > 1 && view !== 'yard'}
@@ -1398,7 +1442,7 @@
           onchange={(e) => switchFrame((e.currentTarget as HTMLSelectElement).value)}
         >
           {#each switchableFrames as sf (sf.id)}
-            <option value={sf.id}>{sf.id === 'default' ? 'House Style' : sf.name}{sf.online ? ' ●' : ''}</option>
+            <option value={sf.id}>{sf.id === 'default' ? 'This Browser' : sf.name}</option>
           {/each}
         </select>
       {/if}
@@ -1733,12 +1777,6 @@
     }
   }
 
-  .arrival-text .sub {
-    font-size: 12px;
-    color: rgba(236, 253, 245, 0.78);
-    margin-top: 2px;
-  }
-
   .shell-life-celebration {
     position: absolute;
     inset: 0;
@@ -1785,24 +1823,5 @@
       transform: translateY(100vh) translateX(50px) rotate(260deg);
       opacity: 0;
     }
-  }
-
-  .arrival.badge-toast {
-    border-color: rgba(245, 196, 81, 0.65);
-    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(245, 196, 81, 0.25);
-  }
-
-  .badge-toast-seal {
-    width: 48px;
-    height: 48px;
-    border-radius: 50%;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    background: linear-gradient(135deg, #f5c451, #d97706);
-    color: #1f1302;
-    font-size: 24px;
-    font-weight: 800;
-    flex-shrink: 0;
   }
 </style>

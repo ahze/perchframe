@@ -20,6 +20,8 @@ type UISettings struct {
 	Title                   string        `json:"title,omitempty"`
 	Timezone                string        `json:"timezone,omitempty"`
 	TempUnit                string        `json:"temp_unit,omitempty"`      // "" ("F") | "F" | "C"
+	TimeFormat              string        `json:"time_format,omitempty"`    // "" ("12h") | "12h" | "24h"
+	DateFormat              string        `json:"date_format,omitempty"`    // "" ("mdy") | "mdy" | "dmy" | "iso"
 	MinConfidence           int           `json:"min_confidence,omitempty"` // 0 (off) or 40..95 display floor
 	BirdNETURL              string        `json:"birdnet_url,omitempty"`
 	Go2RTCURL               string        `json:"go2rtc_url,omitempty"`
