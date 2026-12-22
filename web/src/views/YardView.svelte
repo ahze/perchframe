@@ -2192,7 +2192,7 @@
               {@const followers = data.frames.filter((x) => x.sync_from === f.id)}
               {@const effView = f.current?.view && (f.current.view === 'gallery' || f.current.view === 'shadowbox' || f.current.view === 'journal' || f.current.view === 'species') ? f.current.view : f.default_view}
               {@const isOnline = f.id !== 'default' && Boolean(f.online || f.id === data.frame_id)}
-              {@const isNightNow = Boolean(f.current?.night) || (!isOnline && isFrameNightNow(f, data.weather, data.local_hour))}
+              {@const isNightNow = Boolean(f.manual_night || f.current?.night) || (!isOnline && isFrameNightNow(f, data.weather, data.local_hour))}
               {@const cardSrc = buildPreviewSrc(effView, f.id, isNightNow)}
               <div class="fleet-card">
                 <button type="button" class="fleet-card-top" aria-label={`Configure ${f.name}`} onclick={() => selectFrame(f.id)}>
@@ -2260,9 +2260,9 @@
                     <div class="ctrl-group">
                       {#if f.id !== 'default' && f.device_type !== 'eink'}
                         {#if isNightNow}
-                          <button class="action-btn sm-btn" onclick={() => sendCardCmd(f.id, f.name, 'wake')}>Wake Up</button>
+                          <button class="action-btn sm-btn" onclick={() => sendCardCmd(f.id, f.name, 'wake')}>☀ Wake Up</button>
                         {:else}
-                          <button class="action-btn sm-btn" onclick={() => sendCardCmd(f.id, f.name, 'night')}>{f.night_screen_off ? 'Screen Off' : 'Night Mode'}</button>
+                          <button class="action-btn sm-btn" onclick={() => sendCardCmd(f.id, f.name, 'night')}>{f.night_screen_off ? '⏻ Screen Off' : '☾ Sleep'}</button>
                         {/if}
                       {/if}
                       <button class="action-btn sm-btn" onclick={() => cloneFrame(f)}>Clone</button>
@@ -2352,6 +2352,15 @@
                 </div>
                 <div class="ctrl-group">
                   {#if editingFrame.device_type !== 'eink' && editingFrame.id !== 'default'}
+                    {#if editingFrame.manual_night || editingFrame.current?.night}
+                      <button class="action-btn sm-btn" onclick={() => remoteCmd('wake')}>
+                        {editingFrame.manual_night ? '☀ Wake Up' : '☀ Wake 5m'}
+                      </button>
+                    {:else}
+                      <button class="action-btn sm-btn" onclick={() => remoteCmd('night')}>
+                        {editingFrame.night_screen_off ? '⏻ Screen Off' : '☾ Sleep'}
+                      </button>
+                    {/if}
                     <button class="action-btn sm-btn" onclick={() => remoteCmd('reload')}>Reload</button>
                   {/if}
                   {#if editingFrame.id !== 'default'}
@@ -3324,7 +3333,8 @@
     {@const nowDate = new Date()}
     {@const nowMins = nowDate.getHours() * 60 + nowDate.getMinutes()}
     {@const nowPct = Math.max(1, Math.min(99, (nowMins / 1440) * 100))}
-    {@const isFrameSleeping = Boolean(editingFrame.current?.night)}
+    {@const isManualSleep = Boolean(editingFrame.manual_night)}
+    {@const isFrameSleeping = Boolean(isManualSleep || editingFrame.current?.night)}
     {@const hasHw = Boolean(editingFrame.native_app || editingFrame.wallpanel_url)}
     <div class="card">
       <div class="panel-hdr">
@@ -3338,9 +3348,15 @@
             {#if isFrameSleeping}
               <strong>{editingFrame.night_screen_off ? '⏻ Screen Off' : `☾ Night Clock (${nightPct}%)`}</strong>
               <span class="st-sub">
-                {curNightMode !== 'off' && curNightWindow.active
-                  ? `Scheduled until ${fmtClock(curNightWindow.wakeMin)}`
-                  : 'Manual Night Mode active'}
+                {#if isManualSleep}
+                  {curNightMode !== 'off' && curNightWindow.active
+                    ? `Manual Sleep · wakes at ${fmtClock(curNightWindow.wakeMin)}`
+                    : 'Manual Sleep active'}
+                {:else}
+                  {curNightMode !== 'off' && curNightWindow.active
+                    ? `Scheduled until ${fmtClock(curNightWindow.wakeMin)}`
+                    : 'Manual Night Mode active'}
+                {/if}
               </span>
             {:else}
               <strong>☀ Awake{hasHw ? ` · ${dayPct}% Brightness` : ''}</strong>
@@ -3354,10 +3370,12 @@
           {#if editingFrame.id !== 'default'}
             <div class="ctrl-group">
               {#if isFrameSleeping}
-                <button type="button" class="action-btn sm-btn" onclick={() => remoteCmd('wake')}>Wake for 5m</button>
+                <button type="button" class="action-btn sm-btn" onclick={() => remoteCmd('wake')}>
+                  {isManualSleep ? '☀ Wake Up' : 'Wake for 5m'}
+                </button>
               {:else}
                 <button type="button" class="action-btn sm-btn" onclick={() => remoteCmd('night')}>
-                  {editingFrame.night_screen_off ? 'Screen Off Now' : 'Night Mode Now'}
+                  {editingFrame.night_screen_off ? '⏻ Screen Off Now' : '☾ Sleep Now'}
                 </button>
               {/if}
             </div>

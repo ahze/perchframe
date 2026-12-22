@@ -181,8 +181,26 @@
         clearTimeout(nightPeekTimer);
         nightPeekTimer = null;
       }
+      if (!curAuto && activeFrame?.manual_night && !isPreview && !browsingViaSwitcher) {
+        void reportFrameNow(frameId, { night: false, clear_manual_night: true });
+      }
     }
     prevAutoNight = curAuto;
+  });
+
+  let prevServerManualNight: boolean | null = null;
+  $effect(() => {
+    const serverManual = Boolean(activeFrame?.manual_night);
+    if (serverManual && prevServerManualNight !== true) {
+      manualNight = true;
+      if (nightPeekTimer) {
+        clearTimeout(nightPeekTimer);
+        nightPeekTimer = null;
+      }
+    } else if (!serverManual && prevServerManualNight === true && manualNight === true) {
+      manualNight = null;
+    }
+    prevServerManualNight = serverManual;
   });
 
   const isPreview =
@@ -398,8 +416,15 @@
   let viewCycleTimer: ReturnType<typeof setInterval> | null = null;
 
   function wakeFromNightPeek() {
-    manualNight = false;
-    if (nightPeekTimer) clearTimeout(nightPeekTimer);
+    const hadServerManual = Boolean(activeFrame?.manual_night);
+    manualNight = autoNight ? false : null;
+    if (nightPeekTimer) {
+      clearTimeout(nightPeekTimer);
+      nightPeekTimer = null;
+    }
+    if (hadServerManual && !isPreview && !browsingViaSwitcher) {
+      void reportFrameNow(frameId, { night: false, clear_manual_night: true });
+    }
     if (autoNight) {
       nightPeekTimer = setTimeout(() => {
         if (autoNight && view !== 'yard') {
@@ -713,11 +738,24 @@
     });
     sse.addEventListener('frame_now', (ev) => {
       try {
-        const msg = JSON.parse((ev as MessageEvent).data) as { frame_id?: string; current?: FrameProfile['current'] };
+        const msg = JSON.parse((ev as MessageEvent).data) as {
+          frame_id?: string;
+          current?: FrameProfile['current'];
+          manual_night?: boolean;
+        };
         if (data && msg.frame_id && msg.current) {
+          const patch = (f: FrameProfile): FrameProfile =>
+            f.id === msg.frame_id
+              ? {
+                  ...f,
+                  current: msg.current,
+                  ...(typeof msg.manual_night === 'boolean' ? { manual_night: msg.manual_night } : {})
+                }
+              : f;
           data = {
             ...data,
-            frames: data.frames.map((f) => (f.id === msg.frame_id ? { ...f, current: msg.current } : f))
+            frame: patch(data.frame),
+            frames: data.frames.map(patch)
           };
         }
       } catch {
