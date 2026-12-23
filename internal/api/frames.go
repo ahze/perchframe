@@ -27,17 +27,17 @@ type ViewArtRule struct {
 
 // FrameNow tracks what a physical frame is currently displaying on screen.
 type FrameNow struct {
-	View         string `json:"view,omitempty"`
-	Bird         string `json:"bird,omitempty"`
-	Style        string `json:"style,omitempty"`
-	Layout       string `json:"layout,omitempty"`
+	View             string `json:"view,omitempty"`
+	Bird             string `json:"bird,omitempty"`
+	Style            string `json:"style,omitempty"`
+	Layout           string `json:"layout,omitempty"`
 	Night            bool   `json:"night,omitempty"`
 	ClearManualNight bool   `json:"clear_manual_night,omitempty"`
 	IP               string `json:"ip,omitempty"`
-	HasRearLight bool   `json:"has_rear_light,omitempty"`
-	OTAStatus    string `json:"ota_status,omitempty"`
-	OTAAt        string `json:"ota_at,omitempty"`
-	UpdatedAt    string `json:"updated_at,omitempty"`
+	HasRearLight     bool   `json:"has_rear_light,omitempty"`
+	OTAStatus        string `json:"ota_status,omitempty"`
+	OTAAt            string `json:"ota_at,omitempty"`
+	UpdatedAt        string `json:"updated_at,omitempty"`
 }
 
 func requestClientIP(r *http.Request) string {
