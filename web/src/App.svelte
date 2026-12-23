@@ -1011,13 +1011,19 @@
         void reportFrameNow(frameId, { ota_status: msg });
       }
     };
-    const winAny = window as unknown as { __perchframeNativeTick?: () => void };
+    const winAny = window as unknown as {
+      __perchframeNativeTick?: () => void;
+      __perchframeNativeWake?: () => void;
+    };
     if (!isPreview) {
       connectSSE();
       winAny.__perchframeNativeTick = () => {
         updateClock();
         ensureSSEConnected();
         void load(range);
+      };
+      winAny.__perchframeNativeWake = () => {
+        wakeFromNightPeek();
       };
       pollTimer = setInterval(() => {
         const nb = nativeBridge();
@@ -1100,6 +1106,7 @@
       if (isPreview) window.removeEventListener('message', onPreviewMsg);
       else {
         delete winAny.__perchframeNativeTick;
+        delete winAny.__perchframeNativeWake;
         document.removeEventListener('visibilitychange', onVisibility);
         window.removeEventListener('online', onOnline);
         window.removeEventListener('pagehide', onUnload);

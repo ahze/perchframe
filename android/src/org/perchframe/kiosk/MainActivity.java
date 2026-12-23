@@ -2,10 +2,13 @@ package org.perchframe.kiosk;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.AlarmManager;
 import android.app.AlertDialog;
 import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInstaller;
 import android.graphics.Bitmap;
@@ -22,6 +25,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.InputType;
 import android.view.Gravity;
@@ -81,6 +85,8 @@ public class MainActivity extends Activity {
     private static final String KEY_REAR_LIGHT = "rear_light";
     private static final String REAR_LIGHT_NODE = "/dev/kb_pwr";
     private static final String MDNS_TYPE = "_perchframe._tcp.";
+    private static final String ACTION_NIGHT_HEARTBEAT = "org.perchframe.kiosk.NIGHT_HEARTBEAT";
+    private static final long NIGHT_ALARM_INTERVAL_MS = 120_000L;
 
     private FrameLayout rootLayout;
     private WebView webView;
@@ -92,6 +98,43 @@ public class MainActivity extends Activity {
     private volatile boolean hasLoadedInitialPage = false;
     private volatile boolean nightScreenOff = false;
     private int reconnectDelayMs = 4000;
+    private int consecutiveLoadErrors = 0;
+    private boolean silentMdnsActive = false;
+    private long lastSilentMdnsMs = 0L;
+    private boolean receiversRegistered = false;
+    private final BroadcastReceiver nightAlarmReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (nightScreenOff) {
+                tickNightHeartbeat();
+            }
+        }
+    };
+    private final BroadcastReceiver screenOnReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (Intent.ACTION_SCREEN_ON.equals(intent != null ? intent.getAction() : null) && nightScreenOff) {
+                runOnUiThread(() -> {
+                    wakeScreenOnUI();
+                    if (webView != null) {
+                        try {
+                            webView.resumeTimers();
+                            webView.evaluateJavascript(
+                                "window.__perchframeNativeWake && window.__perchframeNativeWake()",
+                                null
+                            );
+                        } catch (Exception ignored) {
+                        }
+                    }
+                });
+            }
+        }
+    };
+    private final Runnable silentMdnsStopRunnable = () -> {
+        if (silentMdnsActive) {
+            stopMdnsDiscovery();
+        }
+    };
     private final Runnable reconnectRunnable = () -> {
         String u = getSavedUrl();
         if (u != null && !u.isEmpty() && webView != null) {
@@ -129,7 +172,9 @@ public class MainActivity extends Activity {
             }
         }
         if (nightScreenOff) {
+            handler.removeCallbacks(nightHeartbeatRunnable);
             handler.postDelayed(nightHeartbeatRunnable, 30000L);
+            scheduleNightAlarm();
         }
     }
     private int cornerTaps = 0;
@@ -227,6 +272,7 @@ public class MainActivity extends Activity {
         hasLoadError = false;
         hasLoadedInitialPage = false;
         reconnectDelayMs = 4000;
+        consecutiveLoadErrors = 0;
         handler.removeCallbacks(reconnectRunnable);
         handler.removeCallbacks(loadTimeoutRunnable);
         if (reconnectView != null) {
@@ -302,6 +348,7 @@ public class MainActivity extends Activity {
 
         setContentView(root);
         applyImmersiveMode();
+        registerKioskReceivers();
         handleIntentUrl(getIntent());
 
         String url = getSavedUrl();
@@ -346,6 +393,9 @@ public class MainActivity extends Activity {
         handler.removeCallbacks(reconnectRunnable);
         handler.removeCallbacks(loadTimeoutRunnable);
         handler.removeCallbacks(nightHeartbeatRunnable);
+        handler.removeCallbacks(silentMdnsStopRunnable);
+        cancelNightAlarm();
+        unregisterKioskReceivers();
         flushCookiesSafe();
         releaseNightWakeLock();
         hideReturnOverlay();
@@ -379,14 +429,78 @@ public class MainActivity extends Activity {
             if (nightWifiLock == null || !nightWifiLock.isHeld()) {
                 WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
                 if (wm != null) {
-                    int mode = Build.VERSION.SDK_INT >= 29
-                        ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-                        : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
-                    nightWifiLock = wm.createWifiLock(mode, "perchframe:night_wifi");
+                    // WIFI_MODE_FULL_LOW_LATENCY is ignored by Android 10+ as soon as the screen turns off;
+                    // WIFI_MODE_FULL_HIGH_PERF stays active while the screen is off so remote Wake stays reachable.
+                    nightWifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "perchframe:night_wifi");
                     nightWifiLock.setReferenceCounted(false);
                     nightWifiLock.acquire();
                 }
             }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private PendingIntent getNightAlarmPendingIntent() {
+        Intent i = new Intent(ACTION_NIGHT_HEARTBEAT).setPackage(getPackageName());
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= 23) {
+            flags |= PendingIntent.FLAG_IMMUTABLE;
+        }
+        return PendingIntent.getBroadcast(this, 4102, i, flags);
+    }
+
+    private void scheduleNightAlarm() {
+        try {
+            AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+            if (am == null) return;
+            long triggerAt = SystemClock.elapsedRealtime() + NIGHT_ALARM_INTERVAL_MS;
+            PendingIntent pi = getNightAlarmPendingIntent();
+            if (Build.VERSION.SDK_INT >= 23) {
+                am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+            } else {
+                am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void cancelNightAlarm() {
+        try {
+            AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+            if (am != null) {
+                am.cancel(getNightAlarmPendingIntent());
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
+    private void registerKioskReceivers() {
+        if (receiversRegistered) return;
+        try {
+            IntentFilter nightFilter = new IntentFilter(ACTION_NIGHT_HEARTBEAT);
+            IntentFilter screenFilter = new IntentFilter(Intent.ACTION_SCREEN_ON);
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(nightAlarmReceiver, nightFilter, Context.RECEIVER_NOT_EXPORTED);
+                registerReceiver(screenOnReceiver, screenFilter, Context.RECEIVER_EXPORTED);
+            } else {
+                registerReceiver(nightAlarmReceiver, nightFilter);
+                registerReceiver(screenOnReceiver, screenFilter);
+            }
+            receiversRegistered = true;
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void unregisterKioskReceivers() {
+        if (!receiversRegistered) return;
+        receiversRegistered = false;
+        try {
+            unregisterReceiver(nightAlarmReceiver);
+        } catch (Exception ignored) {
+        }
+        try {
+            unregisterReceiver(screenOnReceiver);
         } catch (Exception ignored) {
         }
     }
@@ -943,6 +1057,8 @@ public class MainActivity extends Activity {
     }
 
     private void stopMdnsDiscovery() {
+        handler.removeCallbacks(silentMdnsStopRunnable);
+        silentMdnsActive = false;
         try {
             if (nsdManager != null && discoveryListener != null) {
                 nsdManager.stopServiceDiscovery(discoveryListener);
@@ -961,11 +1077,74 @@ public class MainActivity extends Activity {
         discoveryDialog = null;
     }
 
+    private boolean isRawIpv4SavedUrl() {
+        String saved = getSavedUrl();
+        if (saved == null || saved.isEmpty()) return false;
+        try {
+            String host = Uri.parse(saved).getHost();
+            if (host == null || host.isEmpty()) return false;
+            String[] parts = host.split("\\.");
+            if (parts.length != 4) return false;
+            for (String p : parts) {
+                int v = Integer.parseInt(p);
+                if (v < 0 || v > 255) return false;
+            }
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private void startSilentMdnsHeal() {
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed() || discoveryListener != null || discoveryDialog != null) return;
+            long now = SystemClock.elapsedRealtime();
+            if (now - lastSilentMdnsMs < 45_000L) return;
+            if ("offline".equals(getDeviceIP())) return;
+            lastSilentMdnsMs = now;
+            silentMdnsActive = true;
+            try {
+                acquireMulticastLock();
+                nsdManager = (NsdManager) getSystemService(Context.NSD_SERVICE);
+                if (nsdManager != null) {
+                    discoveryListener = new DiscoveryListenerImpl(this, true, true);
+                    nsdManager.discoverServices(MDNS_TYPE, NsdManager.PROTOCOL_DNS_SD, discoveryListener);
+                    handler.removeCallbacks(silentMdnsStopRunnable);
+                    handler.postDelayed(silentMdnsStopRunnable, 15_000L);
+                } else {
+                    silentMdnsActive = false;
+                }
+            } catch (Exception ignored) {
+                stopMdnsDiscovery();
+            }
+        });
+    }
+
     private void onMdnsResolved(final String name, final String hostIp, final int port, final boolean autoConnect) {
         runOnUiThread(() -> {
             if (isFinishing() || isDestroyed() || webView == null) return;
+            final boolean wasSilent = silentMdnsActive;
             stopMdnsDiscovery();
-            final String foundUrl = withFrameParam("http://" + hostIp + ":" + port);
+            String scheme = "http";
+            String saved = getSavedUrl();
+            String oldHost = "";
+            if (saved != null && !saved.isEmpty()) {
+                try {
+                    Uri su = Uri.parse(saved);
+                    if ("https".equalsIgnoreCase(su.getScheme())) scheme = "https";
+                    if (su.getHost() != null) oldHost = su.getHost();
+                } catch (Exception ignored) {
+                }
+            }
+            final String foundUrl = withFrameParam(scheme + "://" + hostIp + ":" + port);
+            if (wasSilent) {
+                if (hostIp.equals(oldHost)) return;
+                saveUrl(foundUrl);
+                Toast.makeText(this, "PerchFrame server moved to " + hostIp, Toast.LENGTH_SHORT).show();
+                loadTargetUrl(foundUrl);
+                applyImmersiveMode();
+                return;
+            }
             if (autoConnect) {
                 saveUrl(foundUrl);
                 loadTargetUrl(foundUrl);
@@ -1022,10 +1201,16 @@ public class MainActivity extends Activity {
     private static class DiscoveryListenerImpl implements NsdManager.DiscoveryListener {
         private final MainActivity act;
         private final boolean autoConnect;
+        private final boolean silent;
 
         DiscoveryListenerImpl(MainActivity act, boolean autoConnect) {
+            this(act, autoConnect, false);
+        }
+
+        DiscoveryListenerImpl(MainActivity act, boolean autoConnect, boolean silent) {
             this.act = act;
             this.autoConnect = autoConnect;
+            this.silent = silent;
         }
 
         @Override public void onDiscoveryStarted(String regType) {}
@@ -1034,7 +1219,9 @@ public class MainActivity extends Activity {
         public void onStartDiscoveryFailed(String serviceType, int errorCode) {
             act.runOnUiThread(() -> {
                 act.stopMdnsDiscovery();
-                act.promptForUrl();
+                if (!silent) {
+                    act.promptForUrl();
+                }
             });
         }
         @Override public void onStopDiscoveryFailed(String serviceType, int errorCode) {}
@@ -1119,6 +1306,10 @@ public class MainActivity extends Activity {
             });
             int delay = act.reconnectDelayMs;
             act.reconnectDelayMs = Math.min(30000, act.reconnectDelayMs * 2);
+            act.consecutiveLoadErrors += 1;
+            if (act.consecutiveLoadErrors >= 2 && act.isRawIpv4SavedUrl()) {
+                act.startSilentMdnsHeal();
+            }
             act.handler.removeCallbacks(act.reconnectRunnable);
             act.handler.postDelayed(act.reconnectRunnable, delay);
         }
@@ -1137,6 +1328,7 @@ public class MainActivity extends Activity {
             if (!act.hasLoadError && act.isSameOriginAsSaved(url)) {
                 act.hasLoadedInitialPage = true;
                 act.reconnectDelayMs = 4000;
+                act.consecutiveLoadErrors = 0;
                 act.handler.removeCallbacks(act.loadTimeoutRunnable);
                 act.flushCookiesSafe();
                 act.runOnUiThread(() -> {
@@ -1278,6 +1470,7 @@ public class MainActivity extends Activity {
                 act.acquireNightWakeLock();
                 act.handler.removeCallbacks(act.nightHeartbeatRunnable);
                 act.handler.postDelayed(act.nightHeartbeatRunnable, 30000L);
+                act.scheduleNightAlarm();
                 act.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 WindowManager.LayoutParams lp = act.getWindow().getAttributes();
                 lp.screenBrightness = 0.005f;
@@ -1356,6 +1549,7 @@ public class MainActivity extends Activity {
     private void wakeScreenOnUI() {
         nightScreenOff = false;
         handler.removeCallbacks(nightHeartbeatRunnable);
+        cancelNightAlarm();
         releaseNightWakeLock();
         try {
             PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
