@@ -138,6 +138,7 @@ export interface FrameNow {
   style?: string;
   layout?: string;
   night?: boolean;
+  clear_manual_night?: boolean;
   ip?: string;
   has_rear_light?: boolean;
   ota_status?: string;
@@ -273,6 +274,7 @@ export interface FrameProfile {
   night_wake_not_after?: string;
   night_use_bounds?: boolean;
   night_screen_off?: boolean;
+  manual_night?: boolean;
   day_brightness?: number;
   night_brightness?: number;
   chime: boolean;

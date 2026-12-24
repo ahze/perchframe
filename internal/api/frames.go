@@ -27,16 +27,17 @@ type ViewArtRule struct {
 
 // FrameNow tracks what a physical frame is currently displaying on screen.
 type FrameNow struct {
-	View         string `json:"view,omitempty"`
-	Bird         string `json:"bird,omitempty"`
-	Style        string `json:"style,omitempty"`
-	Layout       string `json:"layout,omitempty"`
-	Night        bool   `json:"night,omitempty"`
-	IP           string `json:"ip,omitempty"`
-	HasRearLight bool   `json:"has_rear_light,omitempty"`
-	OTAStatus    string `json:"ota_status,omitempty"`
-	OTAAt        string `json:"ota_at,omitempty"`
-	UpdatedAt    string `json:"updated_at,omitempty"`
+	View             string `json:"view,omitempty"`
+	Bird             string `json:"bird,omitempty"`
+	Style            string `json:"style,omitempty"`
+	Layout           string `json:"layout,omitempty"`
+	Night            bool   `json:"night,omitempty"`
+	ClearManualNight bool   `json:"clear_manual_night,omitempty"`
+	IP               string `json:"ip,omitempty"`
+	HasRearLight     bool   `json:"has_rear_light,omitempty"`
+	OTAStatus        string `json:"ota_status,omitempty"`
+	OTAAt            string `json:"ota_at,omitempty"`
+	UpdatedAt        string `json:"updated_at,omitempty"`
 }
 
 func requestClientIP(r *http.Request) string {
@@ -102,6 +103,7 @@ type FrameProfile struct {
 	NightWakeNotAfter  string                 `json:"night_wake_not_after,omitempty"`
 	NightUseBounds     *bool                  `json:"night_use_bounds,omitempty"`
 	NightScreenOff     bool                   `json:"night_screen_off,omitempty"`
+	ManualNight        bool                   `json:"manual_night,omitempty"`
 	DayBrightness      int                    `json:"day_brightness,omitempty"`
 	NightBrightness    int                    `json:"night_brightness,omitempty"`
 	Chime              bool                   `json:"chime"`
@@ -719,6 +721,7 @@ func (s *Server) resolveEffectiveFrameLocked(f FrameProfile) FrameProfile {
 			eff.NightWakeNotAfter = f.NightWakeNotAfter
 			eff.NightUseBounds = f.NightUseBounds
 			eff.NightScreenOff = f.NightScreenOff
+			eff.ManualNight = f.ManualNight
 			eff.DayBrightness = f.DayBrightness
 			eff.NightBrightness = f.NightBrightness
 			eff.WallPanelURL = f.WallPanelURL
@@ -1453,6 +1456,9 @@ echo "PerchFrame Inky frame '$FRAME_ID' (script v$PF_SCRIPT_VERSION) installed a
 			nowState.OTAAt = nowState.UpdatedAt
 		}
 
+		clearManual := nowState.ClearManualNight
+		nowState.ClearManualNight = false
+
 		s.mu.Lock()
 		if id != "default" {
 			if _, exists := s.frames[id]; !exists {
@@ -1460,6 +1466,15 @@ echo "PerchFrame Inky frame '$FRAME_ID' (script v$PF_SCRIPT_VERSION) installed a
 				http.NotFound(w, r)
 				return
 			}
+		}
+		var manualNight bool
+		if fp, exists := s.frames[id]; exists {
+			if clearManual && fp.ManualNight {
+				fp.ManualNight = false
+				s.frames[id] = fp
+				_ = s.saveFrameFileLocked(fp)
+			}
+			manualNight = fp.ManualNight
 		}
 		if s.frameNow == nil {
 			s.frameNow = make(map[string]FrameNow)
@@ -1470,7 +1485,9 @@ echo "PerchFrame Inky frame '$FRAME_ID' (script v$PF_SCRIPT_VERSION) installed a
 				nowState.Bird = prev.Bird
 				nowState.Style = prev.Style
 				nowState.Layout = prev.Layout
-				nowState.Night = prev.Night
+				if !clearManual {
+					nowState.Night = prev.Night
+				}
 			}
 			if nowState.IP == "" && prev.IP != "" {
 				nowState.IP = prev.IP
@@ -1488,7 +1505,7 @@ echo "PerchFrame Inky frame '$FRAME_ID' (script v$PF_SCRIPT_VERSION) installed a
 		s.frameNow[id] = nowState
 		s.mu.Unlock()
 
-		s.broadcast("frame_now", map[string]any{"frame_id": id, "current": nowState})
+		s.broadcast("frame_now", map[string]any{"frame_id": id, "current": nowState, "manual_night": manualNight})
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		return
 	}
@@ -1545,6 +1562,25 @@ echo "PerchFrame Inky frame '$FRAME_ID' (script v$PF_SCRIPT_VERSION) installed a
 			return
 		}
 		fp := s.getFrame(id)
+		if cmd.Action == "night" || cmd.Action == "wake" {
+			wantNight := cmd.Action == "night"
+			nowUTC := time.Now().UTC().Format(time.RFC3339)
+			s.mu.Lock()
+			if stored, exists := s.frames[id]; exists {
+				stored.ManualNight = wantNight
+				s.frames[id] = stored
+				_ = s.saveFrameFileLocked(stored)
+			}
+			if s.frameNow == nil {
+				s.frameNow = make(map[string]FrameNow)
+			}
+			cur := s.frameNow[id]
+			cur.Night = wantNight
+			cur.UpdatedAt = nowUTC
+			s.frameNow[id] = cur
+			s.mu.Unlock()
+			s.broadcast("frame_now", map[string]any{"frame_id": id, "current": cur, "manual_night": wantNight})
+		}
 		if fp.WallPanelURL != "" {
 			wp := wallpanel.NewClient(fp.WallPanelURL)
 			switch cmd.Action {
