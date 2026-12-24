@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
@@ -125,13 +126,36 @@ func classifyProbeError(err error) string {
 	}
 	var dnsErr *net.DNSError
 	if errors.As(err, &dnsErr) {
+		name := strings.TrimSpace(dnsErr.Name)
+		lowName := strings.ToLower(name)
+		if strings.HasSuffix(lowName, ".local") {
+			return fmt.Sprintf("DNS lookup failed for %q. Containers usually cannot resolve .local mDNS names — enter the device's IP address instead.", name)
+		}
+		if name != "" && !strings.Contains(name, ".") && lowName != "localhost" {
+			return fmt.Sprintf("DNS lookup failed for %q. Make sure both containers share the same Docker/Podman network, or enter the host IP address.", name)
+		}
+		if name != "" {
+			return fmt.Sprintf("DNS lookup failed inside PerchFrame (cannot resolve %q). Check container DNS or VLAN firewall rules.", name)
+		}
 		return "DNS lookup failed inside PerchFrame (cannot resolve host). Check container DNS or VLAN firewall rules."
+	}
+	var unknownAuth x509.UnknownAuthorityError
+	var hostErr x509.HostnameError
+	var certInvalid x509.CertificateInvalidError
+	if errors.As(err, &unknownAuth) || errors.As(err, &hostErr) || errors.As(err, &certInvalid) {
+		return "TLS certificate verification failed. If your bird source uses a self-signed or LAN certificate, try http:// on your local network or verify the server certificate."
 	}
 	var netErr net.Error
 	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
 		return "Connection timed out. Verify the address/port is reachable and container DNS or VLAN firewall rules allow outbound access."
 	}
 	low := strings.ToLower(msg)
+	if strings.Contains(low, "server gave http response to https client") {
+		return "HTTPS handshake failed because the server replied with plain HTTP. Try changing https:// to http://."
+	}
+	if strings.Contains(low, "x509:") || strings.Contains(low, "tls:") {
+		return "TLS handshake or certificate verification failed. Try http:// on your local network or verify the server certificate."
+	}
 	if strings.Contains(low, "connection refused") {
 		return "Connection refused. Make sure BirdNET-Go or BirdNET-Pi is running and listening on that port."
 	}

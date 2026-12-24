@@ -555,8 +555,24 @@ func TestDualTLSListenerHTTPAndHTTPSOnSamePort(t *testing.T) {
 
 func TestClassifyProbeErrorsAndProbeEndpoint(t *testing.T) {
 	dnsMsg := classifyProbeError(&net.DNSError{Err: "no such host", Name: "app.birdweather.com"})
-	if !strings.Contains(dnsMsg, "DNS lookup failed") {
-		t.Fatalf("expected DNS guidance, got %q", dnsMsg)
+	if !strings.Contains(dnsMsg, "DNS lookup failed") || !strings.Contains(dnsMsg, "app.birdweather.com") {
+		t.Fatalf("expected DNS guidance with host, got %q", dnsMsg)
+	}
+	mdnsMsg := classifyProbeError(&net.DNSError{Err: "no such host", Name: "birdnetpi.local"})
+	if !strings.Contains(mdnsMsg, ".local") || !strings.Contains(mdnsMsg, "IP address") {
+		t.Fatalf("expected .local mDNS guidance, got %q", mdnsMsg)
+	}
+	svcMsg := classifyProbeError(&net.DNSError{Err: "no such host", Name: "birdnet-go"})
+	if !strings.Contains(svcMsg, "Docker/Podman network") {
+		t.Fatalf("expected container network guidance, got %q", svcMsg)
+	}
+	tlsMsg := classifyProbeError(errors.New("Get \"https://192.168.1.10:8080\": http: server gave HTTP response to HTTPS client"))
+	if !strings.Contains(tlsMsg, "plain HTTP") {
+		t.Fatalf("expected plain HTTP mismatch guidance, got %q", tlsMsg)
+	}
+	certMsg := classifyProbeError(errors.New("tls: failed to verify certificate: x509: certificate signed by unknown authority"))
+	if !strings.Contains(certMsg, "TLS") {
+		t.Fatalf("expected TLS guidance, got %q", certMsg)
 	}
 	toMsg := classifyProbeError(context.DeadlineExceeded)
 	if !strings.Contains(toMsg, "timed out") {
