@@ -418,7 +418,7 @@
   function handlePointerDown(e: PointerEvent) {
     if (slideCount <= 1) return;
     if (e.button !== 0 && e.pointerType === 'mouse') return;
-    if ((e.target as HTMLElement | null)?.closest('.reel-dots, input, select, textarea, a')) return;
+    if ((e.target as HTMLElement | null)?.closest('.reel-dots, .acorn-btn, input, select, textarea, a')) return;
     dragStart = { x: e.clientX, y: e.clientY, id: e.pointerId };
   }
 
@@ -468,7 +468,7 @@
 >
 {#if activeSlide?.kind === 'shadowbox'}
   <div class="builtin-slide">
-    <ShadowboxView state={data} styleOverride={activeSlide.media_style || undefined} inReel={true} {dockHidden} {onOpenModal} />
+    <ShadowboxView state={data} styleOverride={activeSlide.media_style || undefined} inReel={true} {dockHidden} {paused} {playingUrl} {isPlaying} {onPlay} {onOpenModal} />
   </div>
 {:else if activeSlide?.kind === 'journal'}
   <div class="builtin-slide">
