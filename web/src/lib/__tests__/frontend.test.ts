@@ -457,6 +457,80 @@ describe('paperbirb helpers', () => {
       expect(leftPx).toBeGreaterThan(260);
     }
   });
+
+  it('lifts Shadowbox base birds, labels, and Details pill above the floating navigation dock', () => {
+    const pondCatalog = projectRawPaperCatalog({
+      schema_version: 2,
+      canonical_anchors: { feet: [265, 416] },
+      species: [
+        { common_name: 'Mourning Dove', zones: ['canopy'] },
+        { common_name: 'American Crow', zones: ['canopy'] },
+        { common_name: 'Dark-eyed Junco', zones: ['canopy'] },
+        { common_name: 'Carolina Wren', zones: ['canopy'] },
+        { common_name: 'Eastern Bluebird', zones: ['canopy'] },
+        { common_name: 'Northern Cardinal', zones: ['canopy'] },
+        { common_name: 'American Robin', zones: ['canopy'] },
+        { common_name: 'House Finch', zones: ['canopy'] },
+        {
+          common_name: 'Black-crowned Night Heron',
+          zones: ['water', 'shore'],
+          biomes: ['wetland'],
+          anchors: { feet: [268, 434] }
+        }
+      ],
+      props: [
+        {
+          slug: 'scene-pond',
+          name: 'Woodland Pond',
+          layer: 'back',
+          category: 'scene',
+          anchor: 'none',
+          contexts: ['shadowbox'],
+          zones: ['water', 'shore'],
+          biomes: ['wetland'],
+          surface_y: 0.72,
+          file: 'props/scene-pond.svg'
+        }
+      ]
+    });
+
+    const species = [
+      'Mourning Dove',
+      'American Crow',
+      'Dark-eyed Junco',
+      'Carolina Wren',
+      'Eastern Bluebird',
+      'Northern Cardinal',
+      'American Robin',
+      'House Finch',
+      'Black-crowned Night Heron'
+    ];
+
+    // Visible dock reserves 168 stage units below base bird feet (42 bird tail/feet pad + 50 pill/details + 76 dock)
+    const layout = computeShadowboxLayout(pondCatalog, species, 1000, { minBaseFeetClearancePx: 168 });
+    const heron = layout.placements.get('Black-crowned Night Heron')!;
+    const robin = layout.placements.get('American Robin')!;
+
+    expect(heron.zone).toBe('water');
+    expect(layout.sceneProp?.slug).toBe('scene-pond');
+    expect(layout.habitatKind).toBe('pond');
+    expect(layout.hasRightBaseBirds).toBe(true);
+    // Heron stands directly inside the right-side woodland pond cove (x ~ 744..1186), never over the oak trunk (x ~ 552..734)
+    expect(heron.cx).toBeGreaterThan(760);
+    expect(heron.cx).toBeLessThan(1170);
+    expect(layout.sceneBandBottomPx).toBeGreaterThanOrEqual(100);
+    expect(layout.groundLiftPx).toBeGreaterThanOrEqual(90);
+
+    // Heron feet + bottom box padding (30px) + species pill & Details button (48px) stay strictly above the 76px dock
+    const treeH = Math.max(layout.baseTreeH, 1000);
+    const heronBottomWithDetails = heron.anchorY + heron.sizePx * (1 - 434 / 512) + 48;
+    expect(heronBottomWithDetails).toBeLessThanOrEqual(treeH - 76);
+
+    // Heron crown stays cleanly below Tier 1 canopy bird species pill
+    const heronTopY = heron.anchorY - heron.sizePx * (434 / 512);
+    const robinPillBottomY = robin.anchorY + robin.sizePx * (1 - 416 / 512) + 24;
+    expect(heronTopY).toBeGreaterThan(robinPillBottomY);
+  });
 });
 
 describe('night schedule math', () => {

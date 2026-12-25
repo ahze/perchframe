@@ -328,6 +328,7 @@ export function selectPortraitBackProp(
 }
 
 export type ShadowboxZone = 'canopy' | 'trunk' | 'ground' | 'shore' | 'water';
+export type ShadowboxHabitatKind = 'pond' | 'coast' | 'ice' | 'log' | null;
 
 export interface ShadowboxPlacement {
   speciesName: string;
@@ -342,11 +343,24 @@ export interface ShadowboxPlacement {
   sizePx: number;
 }
 
+export interface ShadowboxLayoutOptions {
+  /** Minimum stage-unit clearance required from baseSurfaceY (bird feet) to treeH. */
+  minBaseFeetClearancePx?: number;
+}
+
 export interface ShadowboxLayoutResult {
   tierCount: number;
   baseTreeH: number;
+  contentStageH: number;
   sceneProp: PaperPropDef | null;
+  habitatKind: ShadowboxHabitatKind;
+  baseSurfaceY: number;
+  hasLeftWaterPool: boolean;
+  hasLeftBaseBirds: boolean;
+  hasRightBaseBirds: boolean;
   sceneBandHeightPx: number;
+  sceneBandBottomPx: number;
+  groundLiftPx: number;
   placements: Map<string, ShadowboxPlacement>;
 }
 
@@ -393,15 +407,58 @@ function buildTrunkSlots(tierCount: number): Array<{ barkX: number; anchorY: num
   return out;
 }
 
-// Base ground/shore/water slots stay strictly clear of the draggable acorn at left: 15.2% (x ~ 195..241).
-const BASE_SLOTS: Array<{ cx: number; sizePx: number; flip: boolean }> = [
-  { cx: 400, sizePx: 196, flip: false },
-  { cx: 880, sizePx: 196, flip: true },
-  { cx: 1100, sizePx: 196, flip: true },
-  { cx: 640, sizePx: 196, flip: false },
-  { cx: 520, sizePx: 190, flip: false },
-  { cx: 760, sizePx: 190, flip: true }
-];
+// Base habitat slots stay strictly clear of the draggable acorn at left: 15.2% (x ~ 195..241)
+// and clear of the rooted central oak trunk (x ~ 552..732).
+// Right cove (x ~ 742..1194) cradles water/shore habitats; left glade (x ~ 264..544) holds forest-floor ground birds.
+function buildWaterCoveSlots(count: number): Array<{ cx: number; sizePx: number; flip: boolean; side: 'right' | 'left' }> {
+  if (count <= 1) {
+    return [{ cx: 964, sizePx: 196, flip: false, side: 'right' }];
+  }
+  if (count === 2) {
+    return [
+      { cx: 866, sizePx: 192, flip: true, side: 'right' },
+      { cx: 1066, sizePx: 192, flip: false, side: 'right' }
+    ];
+  }
+  const rightThree: Array<{ cx: number; sizePx: number; flip: boolean; side: 'right' | 'left' }> = [
+    { cx: 820, sizePx: 184, flip: true, side: 'right' },
+    { cx: 966, sizePx: 184, flip: false, side: 'right' },
+    { cx: 1112, sizePx: 184, flip: false, side: 'right' }
+  ];
+  if (count === 3) return rightThree;
+  if (count === 4) {
+    return [...rightThree, { cx: 412, sizePx: 188, flip: true, side: 'left' }];
+  }
+  return [
+    ...rightThree,
+    { cx: 356, sizePx: 182, flip: true, side: 'left' },
+    { cx: 496, sizePx: 182, flip: false, side: 'left' }
+  ];
+}
+
+function buildGroundGladeSlots(
+  groundCount: number,
+  rightCoveOccupied: boolean
+): Array<{ cx: number; sizePx: number; flip: boolean; side: 'left' | 'right' }> {
+  if (groundCount <= 0) return [];
+  if (groundCount === 1) {
+    return [{ cx: 416, sizePx: 192, flip: true, side: 'left' }];
+  }
+  const leftTwo: Array<{ cx: number; sizePx: number; flip: boolean; side: 'left' | 'right' }> = [
+    { cx: 356, sizePx: 184, flip: true, side: 'left' },
+    { cx: 500, sizePx: 184, flip: false, side: 'left' }
+  ];
+  if (groundCount === 2 || rightCoveOccupied) {
+    return leftTwo;
+  }
+  return [
+    ...leftTwo,
+    { cx: 876, sizePx: 188, flip: true, side: 'right' },
+    { cx: 1064, sizePx: 188, flip: false, side: 'right' }
+  ];
+}
+
+const MAX_BASE_SLOTS = 5;
 
 export function selectShadowboxScene(
   catalog: PaperCatalog | null,
@@ -473,7 +530,8 @@ export function selectShadowboxScene(
 export function computeShadowboxLayout(
   catalog: PaperCatalog | null,
   speciesNames: string[],
-  minViewportTreeH = 800
+  minViewportTreeH = 800,
+  options: ShadowboxLayoutOptions = {}
 ): ShadowboxLayoutResult {
   const sceneProp = selectShadowboxScene(catalog, speciesNames);
 
@@ -483,12 +541,13 @@ export function computeShadowboxLayout(
 
   let canopyCount = 0;
   let trunkCount = 0;
-  let baseCount = 0;
+  let waterShoreCount = 0;
+  let groundCount = 0;
 
   // Estimate initial trunk capacity (grows if canopy tiers grow).
   const initialCanopyEstimate = Math.max(2, Math.ceil(speciesNames.length / 4));
   const maxTrunkSlots = buildTrunkSlots(initialCanopyEstimate).length;
-  const maxBaseSlots = BASE_SLOTS.length;
+  const maxBaseSlots = MAX_BASE_SLOTS;
 
   for (const name of speciesNames) {
     const spKey = name.toLowerCase().trim();
@@ -510,10 +569,19 @@ export function computeShadowboxLayout(
         }
         continue;
       }
-      if (z === 'ground' || z === 'shore' || z === 'water') {
-        if (baseCount < maxBaseSlots) {
+      if (z === 'water' || z === 'shore') {
+        if (waterShoreCount + groundCount < maxBaseSlots) {
           chosen = z;
-          baseCount++;
+          waterShoreCount++;
+          break;
+        }
+        continue;
+      }
+      if (z === 'ground') {
+        const groundCap = waterShoreCount > 0 ? 2 : 4;
+        if (groundCount < groundCap && waterShoreCount + groundCount < maxBaseSlots) {
+          chosen = 'ground';
+          groundCount++;
           break;
         }
         continue;
@@ -526,22 +594,58 @@ export function computeShadowboxLayout(
     assignments.push({ name, zone: chosen });
   }
 
+  const baseCount = waterShoreCount + groundCount;
   const tierCount = Math.max(2, Math.ceil(canopyCount / 4));
-  const baseTreeH = Math.max(800, 320 + tierCount * SB_TIER_STEP + 140);
-  const treeH = Math.max(baseTreeH, minViewportTreeH);
-
   const canopySlots = buildCanopySlots(tierCount);
   const trunkSlots = buildTrunkSlots(tierCount);
 
-  const rawSurfaceY =
-    sceneProp && typeof sceneProp.surface_y === 'number' && sceneProp.surface_y >= 0 && sceneProp.surface_y <= 1
-      ? treeH - SB_SCENE_BAND_H + SB_SCENE_BAND_H * sceneProp.surface_y
-      : treeH - 72;
-  const baseSurfaceY = Math.max(treeH - SB_SCENE_BAND_H + 24, Math.min(treeH - 42, rawSurfaceY));
+  const minFeetClearance = Math.max(96, Math.round(options.minBaseFeetClearancePx ?? 96));
+  const minBaseFromCanopy = 345 + tierCount * SB_TIER_STEP;
+  const contentStageH =
+    baseCount > 0 ? minBaseFromCanopy : 388 + tierCount * SB_TIER_STEP;
+  const baseTreeH = Math.max(800, contentStageH + minFeetClearance);
+  const treeH = Math.max(baseTreeH, minViewportTreeH);
+
+  let sceneBandBottomPx = Math.max(0, minFeetClearance - 72);
+  let baseSurfaceY = treeH - minFeetClearance;
+  if (
+    sceneProp &&
+    typeof sceneProp.surface_y === 'number' &&
+    sceneProp.surface_y >= 0 &&
+    sceneProp.surface_y <= 1
+  ) {
+    const surfaceAboveBandBottom = (1 - sceneProp.surface_y) * SB_SCENE_BAND_H;
+    sceneBandBottomPx = Math.max(0, Math.round(minFeetClearance - surfaceAboveBandBottom));
+    const rawSurfaceY =
+      treeH - sceneBandBottomPx - SB_SCENE_BAND_H + SB_SCENE_BAND_H * sceneProp.surface_y;
+    baseSurfaceY = Math.max(
+      treeH - sceneBandBottomPx - SB_SCENE_BAND_H + 24,
+      Math.min(treeH - minFeetClearance, rawSurfaceY)
+    );
+  }
+  const groundLiftPx = Math.max(0, Math.round(treeH - baseSurfaceY - 72));
+
+  let habitatKind: ShadowboxHabitatKind = null;
+  if (sceneProp?.slug === 'scene-ice-floe') {
+    habitatKind = 'ice';
+  } else if (sceneProp?.slug === 'scene-coastal-rock') {
+    habitatKind = 'coast';
+  } else if (waterShoreCount > 0 || sceneProp?.slug === 'scene-pond') {
+    habitatKind = 'pond';
+  } else if (groundCount > 0 || sceneProp?.slug === 'scene-fallen-log') {
+    habitatKind = 'log';
+  }
+
+  const waterSlots = buildWaterCoveSlots(waterShoreCount);
+  const groundSlots = buildGroundGladeSlots(groundCount, waterShoreCount > 0 || habitatKind === 'pond' || habitatKind === 'coast' || habitatKind === 'ice');
 
   let canopyIdx = 0;
   let trunkIdx = 0;
-  let baseIdx = 0;
+  let waterIdx = 0;
+  let groundIdx = 0;
+  let hasLeftWaterPool = false;
+  let hasLeftBaseBirds = false;
+  let hasRightBaseBirds = false;
 
   const placements = new Map<string, ShadowboxPlacement>();
 
@@ -570,8 +674,38 @@ export function computeShadowboxLayout(
       continue;
     }
 
-    if ((item.zone === 'ground' || item.zone === 'shore' || item.zone === 'water') && baseIdx < BASE_SLOTS.length) {
-      const slot = BASE_SLOTS[baseIdx++];
+    if ((item.zone === 'water' || item.zone === 'shore') && waterIdx < waterSlots.length) {
+      const slot = waterSlots[waterIdx++];
+      if (slot.side === 'left') {
+        hasLeftWaterPool = true;
+        hasLeftBaseBirds = true;
+      } else {
+        hasRightBaseBirds = true;
+      }
+      const effectiveFeetXRatio = slot.flip ? 1 - feetXRatio : feetXRatio;
+      const leftPx = slot.cx - slot.sizePx / 2;
+      placements.set(item.name, {
+        speciesName: item.name,
+        zone: item.zone,
+        leftPct: (leftPx / SB_STAGE_W) * 100,
+        topPct: ((baseSurfaceY - slot.sizePx * feetYRatio) / treeH) * 100,
+        widthPct: (slot.sizePx / SB_STAGE_W) * 100,
+        flip: slot.flip,
+        transformOrigin: `${(effectiveFeetXRatio * 100).toFixed(2)}% ${(feetYRatio * 100).toFixed(2)}%`,
+        cx: slot.cx,
+        anchorY: baseSurfaceY,
+        sizePx: slot.sizePx
+      });
+      continue;
+    }
+
+    if (item.zone === 'ground' && groundIdx < groundSlots.length) {
+      const slot = groundSlots[groundIdx++];
+      if (slot.side === 'left') {
+        hasLeftBaseBirds = true;
+      } else {
+        hasRightBaseBirds = true;
+      }
       const effectiveFeetXRatio = slot.flip ? 1 - feetXRatio : feetXRatio;
       const leftPx = slot.cx - slot.sizePx / 2;
       placements.set(item.name, {
@@ -610,8 +744,16 @@ export function computeShadowboxLayout(
   return {
     tierCount,
     baseTreeH,
+    contentStageH,
     sceneProp,
+    habitatKind,
+    baseSurfaceY,
+    hasLeftWaterPool,
+    hasLeftBaseBirds,
+    hasRightBaseBirds,
     sceneBandHeightPx: SB_SCENE_BAND_H,
+    sceneBandBottomPx,
+    groundLiftPx,
     placements
   };
 }

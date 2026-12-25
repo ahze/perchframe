@@ -75,30 +75,61 @@
     isPaperTree ? data.species : data.species.slice(safePage * pageSize, (safePage + 1) * pageSize)
   );
   let speciesNames = $derived(birds.map((sp) => sp.common_name));
+  let reserveBottomVpPx = $derived(dockHidden ? 60 : 126);
   let layoutSizing = $derived(computeShadowboxLayout(catalog, speciesNames, 800));
   let tierCount = $derived(layoutSizing.tierCount);
-  let baseTreeH = $derived(layoutSizing.baseTreeH);
+  let contentStageH = $derived(layoutSizing.contentStageH);
   let stageWidthPx = $derived.by(() => {
     const maxW = treeViewW > 0 ? Math.min(treeViewW, STAGE_W) : STAGE_W;
     if (tierCount <= 2 && treeViewH > 0) {
-      const fitW = Math.floor((treeViewH * STAGE_W) / baseTreeH);
+      const availH = Math.max(180, treeViewH - reserveBottomVpPx);
+      const fitW = Math.floor((availH * STAGE_W) / (contentStageH + 42));
       return Math.max(320, Math.min(maxW, fitW));
     }
     return maxW;
   });
+  let minFeetClearanceStagePx = $derived.by(() => {
+    const pxToStage = stageWidthPx > 0 ? STAGE_W / stageWidthPx : 1;
+    return Math.max(96, 42 + Math.ceil(reserveBottomVpPx * pxToStage));
+  });
+  let baseTreeH = $derived(Math.max(800, contentStageH + minFeetClearanceStagePx));
   let minViewportTreeH = $derived(
     stageWidthPx > 0 && treeViewH > 0 ? Math.ceil((treeViewH / stageWidthPx) * STAGE_W) : 800
   );
   let treeH = $derived(Math.max(baseTreeH, minViewportTreeH));
   let lowerTiers = $derived(Array.from({ length: Math.max(1, tierCount - 1) }, (_, idx) => idx + 1));
-  let shadowboxLayout = $derived(computeShadowboxLayout(catalog, speciesNames, treeH));
+  let shadowboxLayout = $derived(
+    computeShadowboxLayout(catalog, speciesNames, treeH, {
+      minBaseFeetClearancePx: minFeetClearanceStagePx
+    })
+  );
+  let groundLiftPct = $derived((shadowboxLayout.groundLiftPx / treeH) * 100);
+  let meadowY = $derived(shadowboxLayout.baseSurfaceY);
+  let rootY = $derived(Math.round(shadowboxLayout.baseSurfaceY + 12));
+  let groundPropBottomPct = $derived(
+    Math.max(0, ((treeH - (shadowboxLayout.baseSurfaceY + 22)) / treeH) * 100)
+  );
+  let waterBirdRipples = $derived.by(() => {
+    const out: Array<{ cx: number; cy: number }> = [];
+    for (const pl of shadowboxLayout.placements.values()) {
+      if (pl.zone === 'water') {
+        out.push({ cx: pl.cx, cy: pl.anchorY + 2 });
+      }
+    }
+    return out;
+  });
   let sky = $derived(skyPhase(data.local_hour, data.weather));
 
   let shadowboxScenery = $derived.by(() => {
     const props = (catalog?.props ?? []).filter(
       (p) => p.category === 'scenery' && (!p.contexts || p.contexts.includes('shadowbox'))
     );
-    if (props.length === 0) return { skyProp: null as PaperPropDef | null, groundProps: [] as PaperPropDef[] };
+    if (props.length === 0) {
+      return {
+        skyProp: null as PaperPropDef | null,
+        groundSlots: [null, null, null, null] as Array<PaperPropDef | null>
+      };
+    }
 
     const month = new Date().getMonth();
     const season =
@@ -115,7 +146,36 @@
     const ordered = [...seasonal, ...evergreen];
     const dayOffset = new Date().getDate() % Math.max(1, ordered.length);
     const rotated = [...ordered.slice(dayOffset), ...ordered.slice(0, dayOffset)];
-    return { skyProp, groundProps: rotated.slice(0, 4) };
+
+    const isTallTree = (p: PaperPropDef) => /tree|birch|pine|oak/.test(p.slug);
+    const tallPool = rotated.filter(isTallTree);
+    const lowPool = rotated.filter((p) => !isTallTree(p));
+
+    const leftOuter = tallPool[0] ?? rotated[0] ?? null;
+    const rightOuter =
+      lowPool.find((p) => p.slug !== leftOuter?.slug) ??
+      rotated.find((p) => p.slug !== leftOuter?.slug) ??
+      null;
+    const usedSlugs = new Set([leftOuter?.slug, rightOuter?.slug].filter(Boolean));
+    const innerCandidates = lowPool.filter((p) => !usedSlugs.has(p.slug));
+
+    const leftOccupied =
+      shadowboxLayout.hasLeftBaseBirds ||
+      shadowboxLayout.hasLeftWaterPool ||
+      shadowboxLayout.habitatKind === 'log';
+    const rightOccupied =
+      shadowboxLayout.hasRightBaseBirds ||
+      shadowboxLayout.habitatKind === 'pond' ||
+      shadowboxLayout.habitatKind === 'coast' ||
+      shadowboxLayout.habitatKind === 'ice';
+
+    const leftInner = leftOccupied ? null : (innerCandidates[0] ?? null);
+    const rightInner = rightOccupied ? null : (innerCandidates[1] ?? null);
+
+    return {
+      skyProp,
+      groundSlots: [leftOuter, leftInner, rightInner, rightOuter] as Array<PaperPropDef | null>
+    };
   });
 
   let treeScrollEl = $state<HTMLDivElement | null>(null);
@@ -443,13 +503,13 @@
             </clipPath>
           </defs>
 
-          <!-- Rolling woodland hills anchored at the tree roots -->
+          <!-- Smooth C1-continuous cut-paper woodland hills bleeding edge-to-edge on widescreen displays -->
           <path
-            d={`M -40 ${treeH + 10} Q 260 ${treeH - 125} 610 ${treeH - 60} Q 980 ${treeH + 5} 1320 ${treeH - 105} L 1320 ${treeH + 10} Z`}
+            d={`M -720 ${treeH + 10} L -720 ${meadowY - 36} C -470 ${meadowY - 82}, -210 ${meadowY - 22}, 50 ${meadowY - 56} S 430 ${meadowY - 98}, 670 ${meadowY - 48} S 1050 ${meadowY - 18}, 1330 ${meadowY - 66} S 1730 ${meadowY - 92}, 2040 ${meadowY - 38} L 2040 ${treeH + 10} Z`}
             class="sb-hill-back"
           />
           <path
-            d={`M -40 ${treeH + 10} Q 340 ${treeH - 75} 690 ${treeH - 35} Q 1020 ${treeH + 10} 1320 ${treeH - 65} L 1320 ${treeH + 10} Z`}
+            d={`M -720 ${treeH + 10} L -720 ${meadowY + 8} C -450 ${meadowY - 28}, -170 ${meadowY + 14}, 90 ${meadowY - 10} S 390 ${meadowY - 26}, 640 ${meadowY + 2} S 975 ${meadowY + 16}, 1275 ${meadowY - 12} S 1675 ${meadowY - 36}, 2040 ${meadowY + 4} L 2040 ${treeH + 10} Z`}
             class="sb-hill"
           />
 
@@ -464,16 +524,160 @@
             class="sb-canopy-front"
           />
 
-          <!-- Continuous oak trunk growing from the canopy all the way to the roots -->
+          <!-- Oak trunk growing from the canopy and rooting organically into the hillside crest -->
           <path
-            d={`M 590 ${treeH + 10} C 602 ${treeH - 120}, 610 ${Math.round(treeH * 0.55)}, 612 365 C 612 340, 618 322, 640 318 C 662 322, 668 340, 670 365 C 674 ${Math.round(treeH * 0.55)}, 684 ${treeH - 120}, 706 ${treeH + 10} Z`}
+            d={`M 548 ${rootY + 4} C 578 ${rootY - 8}, 596 ${rootY - 32}, 602 ${rootY - 72} C 608 ${Math.round(rootY * 0.58)}, 611 430, 612 365 C 612 340, 618 322, 640 318 C 662 322, 668 340, 670 365 C 673 430, 676 ${Math.round(rootY * 0.58)}, 682 ${rootY - 72} C 688 ${rootY - 32}, 706 ${rootY - 8}, 734 ${rootY + 4} Q 696 ${rootY + 13} 670 ${rootY + 3} Q 641 ${rootY + 17} 612 ${rootY + 3} Q 586 ${rootY + 13} 548 ${rootY + 4} Z`}
             class="sb-trunk"
             filter="url(#sb-tree-drop)"
           />
           <path
-            d={`M 622 ${treeH + 5} L 632 375 L 646 375 L 656 ${treeH + 5} Z`}
+            d={`M 618 ${rootY - 12} L 632 375 L 646 375 L 658 ${rootY - 12} Q 638 ${rootY + 2} 618 ${rootY - 12} Z`}
             class="sb-trunk-hl"
           />
+          <!-- Foreground mossy earth collar tucking the oak roots into the hill -->
+          <path
+            d={`M 526 ${rootY + 9} Q 586 ${rootY - 3} 641 ${rootY + 4} Q 696 ${rootY - 3} 756 ${rootY + 9} Q 641 ${rootY + 24} 526 ${rootY + 9} Z`}
+            class="sb-root-turf"
+          />
+
+          <!-- Cut-paper base habitat cove nestled beside the oak roots (never overlapping the trunk) -->
+          {#if shadowboxLayout.habitatKind === 'pond'}
+            <g class="sb-habitat-pond" filter="url(#sb-tree-drop)">
+              <!-- Mossy pond bank cradle in the right hillside hollow (x ~ 744..1186) -->
+              <path
+                d={`M 744 ${meadowY + 4} C 742 ${meadowY - 22}, 834 ${meadowY - 32}, 962 ${meadowY - 28} C 1088 ${meadowY - 24}, 1188 ${meadowY - 16}, 1186 ${meadowY + 8} C 1184 ${meadowY + 30}, 1084 ${meadowY + 36}, 958 ${meadowY + 34} C 836 ${meadowY + 32}, 746 ${meadowY + 26}, 744 ${meadowY + 4} Z`}
+                class="sb-pond-bank"
+              />
+              <!-- Deep woodland water basin -->
+              <path
+                d={`M 762 ${meadowY + 4} C 762 ${meadowY - 16}, 846 ${meadowY - 24}, 964 ${meadowY - 20} C 1078 ${meadowY - 17}, 1168 ${meadowY - 10}, 1168 ${meadowY + 7} C 1168 ${meadowY + 23}, 1076 ${meadowY + 28}, 960 ${meadowY + 26} C 846 ${meadowY + 25}, 762 ${meadowY + 20}, 762 ${meadowY + 4} Z`}
+                class="sb-pond-deep"
+              />
+              <!-- Stepped inner sky-reflection paper layer -->
+              <path
+                d={`M 792 ${meadowY + 4} C 794 ${meadowY - 10}, 866 ${meadowY - 15}, 966 ${meadowY - 13} C 1062 ${meadowY - 11}, 1138 ${meadowY - 6}, 1138 ${meadowY + 6} C 1138 ${meadowY + 17}, 1060 ${meadowY + 20}, 962 ${meadowY + 19} C 866 ${meadowY + 18}, 790 ${meadowY + 14}, 792 ${meadowY + 4} Z`}
+                class="sb-pond-mid"
+              />
+              <!-- Gentle cut-paper surface shimmer lines -->
+              <path
+                d={`M 832 ${meadowY + 1} Q 896 ${meadowY - 5} 962 ${meadowY + 1} T 1094 ${meadowY}`}
+                class="sb-pond-ripple"
+              />
+              <path
+                d={`M 874 ${meadowY + 11} Q 942 ${meadowY + 7} 1012 ${meadowY + 11}`}
+                class="sb-pond-ripple"
+              />
+              <!-- Wading concentric water rings around each water-zone bird's feet -->
+              {#each waterBirdRipples as wr, wi (wi)}
+                {#if wr.cx > 700}
+                  <ellipse cx={wr.cx} cy={wr.cy} rx="44" ry="7.5" class="sb-wading-ring" />
+                  <ellipse cx={wr.cx} cy={wr.cy} rx="24" ry="4" class="sb-wading-ring-inner" />
+                {/if}
+              {/each}
+              <!-- Left pond bank river stones & swaying cattails -->
+              <ellipse cx="776" cy={meadowY + 15} rx="18" ry="7" class="sb-pond-stone" />
+              <ellipse cx="796" cy={meadowY + 19} rx="12" ry="5" class="sb-pond-stone-hl" />
+              <path
+                d={`M 762 ${meadowY + 10} Q 752 ${meadowY - 28} 744 ${meadowY - 62} M 774 ${meadowY + 12} Q 774 ${meadowY - 24} 782 ${meadowY - 54}`}
+                class="sb-reed-stem"
+              />
+              <rect
+                x="741"
+                y={meadowY - 58}
+                width="7.5"
+                height="21"
+                rx="3.75"
+                transform={`rotate(-10 745 ${meadowY - 48})`}
+                class="sb-cattail-head"
+              />
+              <!-- Right pond bank floating lilypads, water-lily blossom & marsh reeds -->
+              <path
+                d={`M 1106 ${meadowY + 9} A 20 8 0 1 1 1126 ${meadowY + 15} L 1114 ${meadowY + 9} Z`}
+                class="sb-lilypad"
+              />
+              <ellipse cx="1080" cy={meadowY + 15} rx="13" ry="5" class="sb-lilypad-dark" />
+              <circle cx="1114" cy={meadowY + 4} r="5.5" fill="#f472b6" />
+              <circle cx="1114" cy={meadowY + 4} r="2.6" fill="#facc15" />
+              <path
+                d={`M 1160 ${meadowY + 8} Q 1170 ${meadowY - 26} 1180 ${meadowY - 56} M 1148 ${meadowY + 11} Q 1150 ${meadowY - 18} 1143 ${meadowY - 44}`}
+                class="sb-reed-stem"
+              />
+              <rect
+                x="1173"
+                y={meadowY - 52}
+                width="7.5"
+                height="20"
+                rx="3.75"
+                transform={`rotate(12 1177 ${meadowY - 42})`}
+                class="sb-cattail-head"
+              />
+            </g>
+            {#if shadowboxLayout.hasLeftWaterPool}
+              <!-- Overflow left creek bend when 4+ water/shore birds visit at once -->
+              <g class="sb-habitat-pond" filter="url(#sb-tree-drop)">
+                <path
+                  d={`M 262 ${meadowY + 5} C 262 ${meadowY - 18}, 334 ${meadowY - 24}, 418 ${meadowY - 22} C 500 ${meadowY - 20}, 556 ${meadowY - 12}, 556 ${meadowY + 6} C 556 ${meadowY + 24}, 496 ${meadowY + 28}, 414 ${meadowY + 27} C 332 ${meadowY + 26}, 262 ${meadowY + 21}, 262 ${meadowY + 5} Z`}
+                  class="sb-pond-bank"
+                />
+                <path
+                  d={`M 278 ${meadowY + 5} C 278 ${meadowY - 12}, 342 ${meadowY - 17}, 418 ${meadowY - 15} C 490 ${meadowY - 13}, 540 ${meadowY - 7}, 540 ${meadowY + 6} C 540 ${meadowY + 18}, 488 ${meadowY + 22}, 414 ${meadowY + 21} C 340 ${meadowY + 20}, 278 ${meadowY + 16}, 278 ${meadowY + 5} Z`}
+                  class="sb-pond-deep"
+                />
+                <path
+                  d={`M 304 ${meadowY + 5} C 306 ${meadowY - 6}, 356 ${meadowY - 10}, 418 ${meadowY - 9} C 478 ${meadowY - 8}, 516 ${meadowY - 3}, 516 ${meadowY + 5} C 516 ${meadowY + 13}, 476 ${meadowY + 15}, 416 ${meadowY + 14} C 356 ${meadowY + 14}, 304 ${meadowY + 11}, 304 ${meadowY + 5} Z`}
+                  class="sb-pond-mid"
+                />
+                {#each waterBirdRipples as wr, wi (wi)}
+                  {#if wr.cx < 600}
+                    <ellipse cx={wr.cx} cy={wr.cy} rx="38" ry="6.5" class="sb-wading-ring" />
+                  {/if}
+                {/each}
+              </g>
+            {/if}
+          {:else if shadowboxLayout.habitatKind === 'coast'}
+            <g class="sb-habitat-coast" filter="url(#sb-tree-drop)">
+              <path
+                d={`M 744 ${meadowY + 8} C 744 ${meadowY - 14}, 842 ${meadowY - 20}, 966 ${meadowY - 18} C 1090 ${meadowY - 16}, 1188 ${meadowY - 8}, 1188 ${meadowY + 10} C 1188 ${meadowY + 28}, 1088 ${meadowY + 33}, 964 ${meadowY + 32} C 842 ${meadowY + 30}, 744 ${meadowY + 24}, 744 ${meadowY + 8} Z`}
+                class="sb-pond-deep"
+              />
+              <path
+                d={`M 776 ${meadowY + 14} L 802 ${meadowY - 10} Q 884 ${meadowY - 18} 972 ${meadowY - 12} Q 1062 ${meadowY - 18} 1138 ${meadowY - 6} L 1160 ${meadowY + 16} Q 968 ${meadowY + 24} 776 ${meadowY + 14} Z`}
+                class="sb-pond-stone"
+              />
+              <path
+                d={`M 812 ${meadowY + 12} L 834 ${meadowY - 6} Q 920 ${meadowY - 12} 1042 ${meadowY - 8} L 1114 ${meadowY - 1} L 1130 ${meadowY + 13} Z`}
+                class="sb-pond-stone-hl"
+              />
+              <path
+                d={`M 792 ${meadowY + 20} Q 880 ${meadowY + 15} 968 ${meadowY + 20} T 1142 ${meadowY + 19}`}
+                class="sb-pond-ripple"
+              />
+            </g>
+          {:else if shadowboxLayout.habitatKind === 'ice'}
+            <g class="sb-habitat-ice" filter="url(#sb-tree-drop)">
+              <ellipse cx="966" cy={meadowY + 12} rx="220" ry="24" class="sb-pond-deep" />
+              <polygon
+                points={`776,${meadowY + 4} 814,${meadowY - 10} 966,${meadowY - 13} 1122,${meadowY - 10} 1158,${meadowY + 4} 1144,${meadowY + 18} 966,${meadowY + 22} 790,${meadowY + 18}`}
+                fill="#9bc3da"
+              />
+              <polygon
+                points={`788,${meadowY} 820,${meadowY - 11} 966,${meadowY - 14} 1114,${meadowY - 11} 1146,${meadowY} 1112,${meadowY + 8} 966,${meadowY + 10} 822,${meadowY + 8}`}
+                fill="#e8f3f8"
+              />
+            </g>
+          {:else if shadowboxLayout.habitatKind === 'log'}
+            <g class="sb-habitat-log" filter="url(#sb-tree-drop)">
+              <path
+                d={`M 304 ${meadowY - 4} Q 418 ${meadowY - 14} 532 ${meadowY - 5} L 530 ${meadowY + 16} Q 418 ${meadowY + 9} 306 ${meadowY + 15} Z`}
+                fill="#5c4433"
+              />
+              <ellipse cx="306" cy={meadowY + 5} rx="8" ry="10" fill="#8c6e52" />
+              <path
+                d={`M 336 ${meadowY - 7} Q 388 ${meadowY - 13} 442 ${meadowY - 8} Q 486 ${meadowY - 12} 510 ${meadowY - 5} Q 450 ${meadowY - 1} 336 ${meadowY - 7} Z`}
+                class="sb-lilypad"
+              />
+            </g>
+          {/if}
 
           <!-- Cut-paper oak knot hollow with a curious little squirrel peeking out -->
           <g class="sb-knot" bind:this={knotEl} transform="translate(640 438)">
@@ -583,7 +787,7 @@
           </g>
         </svg>
 
-        {#if shadowboxScenery.skyProp || shadowboxScenery.groundProps.length > 0}
+        {#if shadowboxScenery.skyProp || shadowboxScenery.groundSlots.some(Boolean)}
           <div class="sb-scenery" aria-hidden="true">
             {#if shadowboxScenery.skyProp}
               <img
@@ -593,28 +797,18 @@
                 loading="lazy"
               />
             {/if}
-            {#each shadowboxScenery.groundProps as gp, gi (gp.slug)}
-              <img
-                class={`sb-scene-ground sb-ground-${gi}`}
-                src={`/api/paperbirb/prop/${encodeURIComponent(gp.slug)}.svg`}
-                alt=""
-                loading="lazy"
-              />
+            {#each shadowboxScenery.groundSlots as gp, gi (gi)}
+              {#if gp}
+                <img
+                  class={`sb-scene-ground sb-ground-${gi}`}
+                  class:beside-cove={gi === 3 && Boolean(shadowboxLayout.habitatKind && shadowboxLayout.habitatKind !== 'log')}
+                  style:bottom={`${groundPropBottomPct.toFixed(2)}%`}
+                  src={`/api/paperbirb/prop/${encodeURIComponent(gp.slug)}.svg`}
+                  alt=""
+                  loading="lazy"
+                />
+              {/if}
             {/each}
-          </div>
-        {/if}
-
-        {#if shadowboxLayout.sceneProp}
-          <div
-            class="sb-zone-scene"
-            style:height={`${((shadowboxLayout.sceneBandHeightPx / treeH) * 100).toFixed(2)}%`}
-            aria-hidden="true"
-          >
-            <img
-              src={`/api/paperbirb/prop/${encodeURIComponent(shadowboxLayout.sceneProp.slug)}.svg`}
-              alt=""
-              loading="lazy"
-            />
           </div>
         {/if}
 
@@ -622,6 +816,7 @@
           <button
             type="button"
             class="acorn-btn"
+            style:bottom={`calc(${groundPropBottomPct.toFixed(2)}% + 4px)`}
             aria-label="Pick up acorn and drag to the squirrel"
             title="Pick up acorn and drag it to the squirrel"
             onpointerdown={pickUpAcorn}
@@ -644,6 +839,7 @@
               {@const singing = Boolean(sp.audio_url && playingUrl === sp.audio_url && isPlaying)}
               <div
                 class={`perched-wrap zone-${slot.zone}`}
+                class:active={activePerchBird === sp.common_name}
                 class:singing={singing}
                 style:left={`${slot.leftPct.toFixed(2)}%`}
                 style:top={`${slot.topPct.toFixed(2)}%`}
@@ -797,7 +993,7 @@
   }
 
   .tree-scroll.single-screen {
-    overflow: hidden;
+    overscroll-behavior: contain;
   }
 
   .tree-scroll.holding-acorn {
@@ -822,6 +1018,7 @@
     inset: 0;
     width: 100%;
     height: 100%;
+    overflow: visible;
   }
 
   .sb-scenery {
@@ -829,23 +1026,6 @@
     inset: 0;
     pointer-events: none;
     z-index: 1;
-  }
-
-  .sb-zone-scene {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    width: 100%;
-    pointer-events: none;
-    z-index: 2;
-  }
-
-  .sb-zone-scene img {
-    width: 100%;
-    height: 100%;
-    object-fit: fill;
-    display: block;
   }
 
   .sb-scene-sky {
@@ -863,23 +1043,81 @@
   }
 
   .sb-ground-0 {
-    left: 2%;
-    width: 17%;
+    left: 1.5%;
+    width: 15.5%;
   }
 
   .sb-ground-1 {
-    left: 19%;
-    width: 12%;
+    left: 22%;
+    width: 11%;
   }
 
   .sb-ground-2 {
-    right: 19%;
-    width: 12%;
+    right: 22%;
+    width: 11%;
   }
 
   .sb-ground-3 {
-    right: 2%;
-    width: 17%;
+    right: 1.5%;
+    width: 14%;
+  }
+
+  .sb-ground-3.beside-cove {
+    right: -0.8%;
+    width: 10.5%;
+  }
+
+  .sb-root-turf {
+    fill: #24362d;
+  }
+  .sb-pond-bank {
+    fill: #2d4638;
+  }
+  .sb-pond-deep {
+    fill: #214a60;
+  }
+  .sb-pond-mid {
+    fill: #316987;
+  }
+  .sb-pond-ripple {
+    fill: none;
+    stroke: #cbe4f2;
+    stroke-width: 2.6;
+    stroke-linecap: round;
+    opacity: 0.46;
+  }
+  .sb-wading-ring {
+    fill: none;
+    stroke: #d6ecf7;
+    stroke-width: 2.2;
+    opacity: 0.55;
+  }
+  .sb-wading-ring-inner {
+    fill: none;
+    stroke: #d6ecf7;
+    stroke-width: 1.6;
+    opacity: 0.35;
+  }
+  .sb-pond-stone {
+    fill: #515f66;
+  }
+  .sb-pond-stone-hl {
+    fill: #6d7c84;
+  }
+  .sb-reed-stem {
+    fill: none;
+    stroke: #3f704e;
+    stroke-width: 4.2;
+    stroke-linecap: round;
+  }
+  .sb-cattail-head {
+    fill: #6d472b;
+  }
+  .sb-lilypad {
+    fill: #497f57;
+  }
+  .sb-lilypad-dark {
+    fill: #396646;
   }
 
   .sb-bg {
@@ -1093,6 +1331,24 @@
   .shadowbox.light-palette .sb-leaf {
     fill: #5b8a66;
   }
+  .shadowbox.light-palette .sb-root-turf {
+    fill: #cfc3ab;
+  }
+  .shadowbox.light-palette .sb-pond-bank {
+    fill: #a5bc9e;
+  }
+  .shadowbox.light-palette .sb-pond-deep {
+    fill: #4d83a3;
+  }
+  .shadowbox.light-palette .sb-pond-mid {
+    fill: #6ca1c0;
+  }
+  .shadowbox.light-palette .sb-pond-stone {
+    fill: #7d8991;
+  }
+  .shadowbox.light-palette .sb-pond-stone-hl {
+    fill: #98a4ac;
+  }
 
   .sb-top {
     position: absolute;
@@ -1197,8 +1453,9 @@
   }
 
   .perched-wrap:hover,
+  .perched-wrap.active,
   .perched-wrap.singing {
-    z-index: 10;
+    z-index: 12;
   }
 
   .perched {
@@ -1252,7 +1509,7 @@
     font-size: clamp(9px, 1.05cqw, 12.5px);
     font-weight: 700;
     white-space: nowrap;
-    max-width: 118%;
+    max-width: 132%;
     overflow: hidden;
     text-overflow: ellipsis;
   }
